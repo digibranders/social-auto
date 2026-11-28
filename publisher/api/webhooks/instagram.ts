@@ -105,24 +105,30 @@ export async function POST(request: Request): Promise<Response> {
     }
     try {
       const token = decrypt(channel.token, key);
-      if (rule.requireFollow) {
-        await sendFollowGatePrompt(
-          channel.userId,
-          token,
-          { comment_id: event.commentId },
-          FOLLOW_PROMPT_TEXT,
-          'Get the Link',
-          `${AUTODM_PAYLOAD_PREFIX}${rule.id}`,
-        );
-      } else {
-        await sendPrivateReply(channel.userId, token, event.commentId, rule.message);
-      }
-      sent++;
-      console.log(`Auto-DM sent (${rule.requireFollow ? 'follow-gate' : 'direct'}) for ${channel.brand} comment=${event.commentId}`);
+      const dmTask = rule.requireFollow
+        ? sendFollowGatePrompt(
+            channel.userId,
+            token,
+            { comment_id: event.commentId },
+            FOLLOW_PROMPT_TEXT,
+            'Get the Link',
+            `${AUTODM_PAYLOAD_PREFIX}${rule.id}`,
+          )
+        : sendPrivateReply(channel.userId, token, event.commentId, rule.message);
+
+      const tasks: Promise<unknown>[] = [dmTask];
       if (rule.commentReply) {
-        await replyToComment(event.commentId, token, rule.commentReply).catch((err) => {
-          console.error(`Auto-DM public comment reply failed for ${channel.brand} (${event.commentId}): ${describeError(err)}`);
-        });
+        tasks.push(replyToComment(event.commentId, token, rule.commentReply));
+      }
+      const [dmResult, replyResult] = await Promise.allSettled(tasks);
+      if (dmResult?.status === 'fulfilled') {
+        sent++;
+        console.log(`Auto-DM sent (${rule.requireFollow ? 'follow-gate' : 'direct'}) for ${channel.brand} comment=${event.commentId}`);
+      } else if (dmResult?.status === 'rejected') {
+        console.error(`Auto-DM comment reply failed for ${channel.brand} (${event.commentId}): ${describeError(dmResult.reason)}`);
+      }
+      if (replyResult?.status === 'rejected') {
+        console.error(`Auto-DM public comment reply failed for ${channel.brand} (${event.commentId}): ${describeError(replyResult.reason)}`);
       }
     } catch (error) {
       console.error(`Auto-DM comment reply failed for ${channel.brand} (${event.commentId}): ${describeError(error)}`);
