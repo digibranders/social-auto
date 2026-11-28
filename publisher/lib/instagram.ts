@@ -364,3 +364,10 @@ export async function subscribeAccountWebhooks(
   const body = await graph('subscribe webhooks', `/${userId}/subscribed_apps`, { method: 'POST', body: form });
   return body['success'] === true;
 }
+
+/** Posts a public reply right under an Instagram comment (requires `instagram_business_manage_comments`). */
+export async function replyToComment(commentId: string, token: string, message: string): Promise<{ id: string | null }> {
+  const form = new URLSearchParams({ message, access_token: token });
+  const body = await graph('reply to comment', `/${commentId}/replies`, { method: 'POST', body: form });
+  return { id: typeof body['id'] === 'string' ? body['id'] : null };
+}

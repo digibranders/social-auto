@@ -8,6 +8,7 @@ interface AutoDmRuleView {
   keyword: string;
   message: string;
   mediaId?: string;
+  commentReply?: string;
   requireFollow?: boolean;
   enabled: boolean;
   createdAt: string;
@@ -102,6 +103,14 @@ export function autoDmPanel(client: ClientSummary): HTMLElement {
     'aria-label': 'DM message',
   }) as HTMLTextAreaElement;
 
+  const commentReplyInput = h('input', {
+    class: 'link-field',
+    type: 'text',
+    placeholder: 'Optional public reply under the comment (e.g. Sent you a DM! 📩)',
+    maxlength: '300',
+    'aria-label': 'Public comment reply',
+  }) as HTMLInputElement;
+
   const requireFollowInput = h('input', {
     type: 'checkbox',
     'aria-label': 'Require follow before sending link',
@@ -172,6 +181,7 @@ export function autoDmPanel(client: ClientSummary): HTMLElement {
             { class: 'channel-meta' },
             h('b', {}, `Keyword: ${rule.keyword}`, postScopeText(rule.mediaId), rule.requireFollow ? ' · Follow-gated' : ''),
             h('span', {}, rule.message),
+            rule.commentReply ? h('span', { class: 'muted' }, `Comment reply: "${rule.commentReply}"`) : null,
             h('span', { class: 'status-line muted' }, statusMark(rule.enabled), rule.enabled ? 'Active' : 'Paused'),
           ),
           h('div', { class: 'actions' }, toggleBtn, deleteBtn),
@@ -207,12 +217,14 @@ export function autoDmPanel(client: ClientSummary): HTMLElement {
         keyword: keywordInput.value,
         message: messageInput.value,
         requireFollow: requireFollowInput.checked,
+        ...(commentReplyInput.value.trim() ? { commentReply: commentReplyInput.value.trim() } : {}),
         ...(specificPostId ? { mediaId: specificPostId } : {}),
       }),
     })
       .then(() => {
         keywordInput.value = '';
         messageInput.value = '';
+        commentReplyInput.value = '';
         scopeSelect.value = 'all';
         postPicker.value = '';
         mediaIdInput.value = '';
@@ -245,6 +257,7 @@ export function autoDmPanel(client: ClientSummary): HTMLElement {
       postPickerBox,
       h('label', { class: 'label' }, 'Trigger keyword(s) (comma-separated)', keywordInput),
       h('label', { class: 'label' }, 'DM message & link', messageInput),
+      h('label', { class: 'label' }, 'Public comment reply (optional)', commentReplyInput),
       h('label', { class: 'status-line' }, requireFollowInput, 'Require follow before sending link (2-step button)'),
       h('div', { class: 'actions' }, addBtn),
       statusEl,

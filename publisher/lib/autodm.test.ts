@@ -97,11 +97,17 @@ test('parseInstagramCommentEvents extracts comment webhook events and ignores no
   ]);
 });
 
-test('requireFollow persists across round-trips and parseInstagramPostbackEvents extracts AUTODM payloads', () => {
+test('requireFollow and commentReply persist across round-trips and parseInstagramPostbackEvents extracts AUTODM payloads', () => {
   const now = Date.parse('2026-11-28T10:00:00Z');
-  const { file, rule } = addAutoDmRule({ rules: [] }, 'acme', { keyword: 'LINK', message: 'https://example.com', requireFollow: true }, now);
+  const { file, rule } = addAutoDmRule(
+    { rules: [] },
+    'acme',
+    { keyword: 'LINK', message: 'https://example.com', commentReply: 'Sent you a DM!', requireFollow: true },
+    now,
+  );
   const parsed = parseAutoDmFile(JSON.parse(JSON.stringify(file)));
   assert.equal(parsed.rules[0]?.requireFollow, true);
+  assert.equal(parsed.rules[0]?.commentReply, 'Sent you a DM!');
 
   const events = parseInstagramPostbackEvents({
     object: 'instagram',

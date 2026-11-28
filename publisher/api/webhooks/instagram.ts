@@ -18,7 +18,7 @@ import {
 import type { InstagramChannel } from '../../lib/channels.js';
 import { decrypt, parseKey } from '../../lib/crypto.js';
 import { describeError, json } from '../../lib/http.js';
-import { isUserFollowing, sendDirectMessage, sendFollowGatePrompt, sendPrivateReply } from '../../lib/instagram.js';
+import { isUserFollowing, replyToComment, sendDirectMessage, sendFollowGatePrompt, sendPrivateReply } from '../../lib/instagram.js';
 import { loadAutoDm, loadChannels, storeConfigured } from '../../lib/store.js';
 
 const MAX_WEBHOOK_BYTES = 128 * 1024;
@@ -119,6 +119,11 @@ export async function POST(request: Request): Promise<Response> {
       }
       sent++;
       console.log(`Auto-DM sent (${rule.requireFollow ? 'follow-gate' : 'direct'}) for ${channel.brand} comment=${event.commentId}`);
+      if (rule.commentReply) {
+        await replyToComment(event.commentId, token, rule.commentReply).catch((err) => {
+          console.error(`Auto-DM public comment reply failed for ${channel.brand} (${event.commentId}): ${describeError(err)}`);
+        });
+      }
     } catch (error) {
       console.error(`Auto-DM comment reply failed for ${channel.brand} (${event.commentId}): ${describeError(error)}`);
     }

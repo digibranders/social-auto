@@ -10,6 +10,8 @@ export interface AutoDmRule {
   message: string;
   /** Optional Instagram media ID to restrict this rule to one post; empty/undefined means all posts. */
   mediaId?: string;
+  /** Optional public reply posted under the triggering comment (e.g. "Sent you a DM!"). */
+  commentReply?: string;
   /** When true, sends a 2-step button first and verifies `is_user_follow_business` before sending `message`. */
   requireFollow?: boolean;
   enabled: boolean;
@@ -40,6 +42,7 @@ export const AUTODM_PAYLOAD_PREFIX = 'AUTODM:';
 
 export const MAX_KEYWORD_LENGTH = 120;
 export const MAX_DM_MESSAGE_LENGTH = 1000;
+export const MAX_COMMENT_REPLY_LENGTH = 300;
 
 export function parseAutoDmFile(raw: unknown): AutoDmFile {
   const list = (raw as { rules?: unknown } | null)?.rules;
@@ -62,6 +65,7 @@ export function parseAutoDmFile(raw: unknown): AutoDmFile {
       keyword: item['keyword'] as string,
       message: item['message'] as string,
       ...(typeof item['mediaId'] === 'string' && item['mediaId'].trim() ? { mediaId: item['mediaId'].trim() } : {}),
+      ...(typeof item['commentReply'] === 'string' && item['commentReply'].trim() ? { commentReply: item['commentReply'].trim() } : {}),
       ...(item['requireFollow'] === true ? { requireFollow: true } : {}),
       enabled: item['enabled'] as boolean,
       createdAt: item['createdAt'] as string,
@@ -71,25 +75,32 @@ export function parseAutoDmFile(raw: unknown): AutoDmFile {
   return { rules };
 }
 
-export function validateRuleInput(keywordRaw: unknown, messageRaw: unknown, mediaIdRaw?: unknown): { keyword: string; message: string; mediaId?: string } {
+export function validateRuleInput(
+  keywordRaw: unknown,
+  messageRaw: unknown,
+  mediaIdRaw?: unknown,
+  commentReplyRaw?: unknown,
+): { keyword: string; message: string; mediaId?: string; commentReply?: string } {
   const keyword = typeof keywordRaw === 'string' ? keywordRaw.trim() : '';
   const message = typeof messageRaw === 'string' ? messageRaw.trim() : '';
   const mediaId = typeof mediaIdRaw === 'string' ? mediaIdRaw.trim() : '';
+  const commentReply = typeof commentReplyRaw === 'string' ? commentReplyRaw.trim() : '';
   if (!keyword) throw new Error('Keyword is required');
   if (keyword.length > MAX_KEYWORD_LENGTH) throw new Error(`Keyword must be ${MAX_KEYWORD_LENGTH} characters or less`);
   if (!message) throw new Error('DM message is required');
   if (message.length > MAX_DM_MESSAGE_LENGTH) throw new Error(`DM message must be ${MAX_DM_MESSAGE_LENGTH} characters or less`);
   if (mediaId && !/^[0-9_]+$/.test(mediaId)) throw new Error('Post ID must be a numeric Instagram media ID');
-  return { keyword, message, ...(mediaId ? { mediaId } : {}) };
+  if (commentReply.length > MAX_COMMENT_REPLY_LENGTH) throw new Error(`Public comment reply must be ${MAX_COMMENT_REPLY_LENGTH} characters or less`);
+  return { keyword, message, ...(mediaId ? { mediaId } : {}), ...(commentReply ? { commentReply } : {}) };
 }
 
 export function addAutoDmRule(
   file: AutoDmFile,
   brand: string,
-  input: { keyword: string; message: string; mediaId?: string; requireFollow?: boolean; enabled?: boolean },
+  input: { keyword: string; message: string; mediaId?: string; commentReply?: string; requireFollow?: boolean; enabled?: boolean },
   now: number,
 ): { file: AutoDmFile; rule: AutoDmRule } {
-  const clean = validateRuleInput(input.keyword, input.message, input.mediaId);
+  const clean = validateRuleInput(input.keyword, input.message, input.mediaId, input.commentReply);
   const iso = new Date(now).toISOString();
   const rule: AutoDmRule = {
     id: randomUUID(),
@@ -97,6 +108,7 @@ export function addAutoDmRule(
     keyword: clean.keyword,
     message: clean.message,
     ...(clean.mediaId ? { mediaId: clean.mediaId } : {}),
+    ...(clean.commentReply ? { commentReply: clean.commentReply } : {}),
     ...(input.requireFollow === true ? { requireFollow: true } : {}),
     enabled: input.enabled ?? true,
     createdAt: iso,
@@ -108,7 +120,7 @@ export function addAutoDmRule(
 export function updateAutoDmRule(
   file: AutoDmFile,
   id: string,
-  patch: { keyword?: unknown; message?: unknown; mediaId?: unknown; requireFollow?: unknown; enabled?: unknown },
+  patch: { keyword?: unknown; message?: unknown; mediaId?: unknown; commentReply?: unknown; requireFollow?: unknown; enabled?: unknown },
   now: number,
 ): { file: AutoDmFile; rule: AutoDmRule } {
   const existing = file.rules.find((r) => r.id === id);
@@ -117,6 +129,7 @@ export function updateAutoDmRule(
     patch.keyword !== undefined ? patch.keyword : existing.keyword,
     patch.message !== undefined ? patch.message : existing.message,
     patch.mediaId !== undefined ? patch.mediaId : existing.mediaId,
+    patch.commentReply !== undefined ? patch.commentReply : existing.commentReply,
   );
   const enabled = typeof patch.enabled === 'boolean' ? patch.enabled : existing.enabled;
   const requireFollow = typeof patch.requireFollow === 'boolean' ? patch.requireFollow : existing.requireFollow === true;
@@ -129,6 +142,8 @@ export function updateAutoDmRule(
   };
   if (clean.mediaId) updated.mediaId = clean.mediaId;
   else delete updated.mediaId;
+  if (clean.commentReply) updated.commentReply = clean.commentReply;
+  else delete updated.commentReply;
   if (requireFollow) updated.requireFollow = true;
   else delete updated.requireFollow;
   return { file: { rules: file.rules.map((r) => (r.id === id ? updated : r)) }, rule: updated };
