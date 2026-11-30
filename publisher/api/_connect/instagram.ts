@@ -73,6 +73,8 @@ export async function POST(request: Request): Promise<Response> {
     const verdict = checkHolders(file, clients, brand, approved.accounts.map((a) => `instagram:${a.userId}`), holderOptions(body));
     if (!verdict.ok) return accountInUse(verdict);
     await saveChannels(withAccounts(file, brand, approved, key, Date.now()), etag);
+    // One line for the server log, so a connect can be followed from the dashboard's `start` and `callback` lines to here. No code, token or username.
+    console.log(`connect platform=instagram step=saved mode=${unifiedLogin() ? 'facebook' : 'instagram'} brand=${brand} accounts=${approved.accounts.length}`);
     for (const acc of approved.accounts) {
       await subscribeAccountWebhooks(acc.userId, approved.token).catch((err) => {
         console.error(`Instagram webhook subscription failed for ${brand} (${acc.userId}): ${describeError(err)}`);

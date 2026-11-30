@@ -5,6 +5,15 @@ export type Outcome = 'connected' | 'denied' | 'failed' | 'expired' | 'nolocatio
 
 const NAME: Record<Platform, string> = { facebook: 'Facebook', linkedin: 'LinkedIn', instagram: 'Instagram', google: 'Google Business listing' };
 
+/** What helps a person who got stuck on Meta's screens, which give no reason of their own. */
+const META_TIP: Partial<Record<Platform, string>> = {
+  instagram:
+    'When Meta asks how to log in, choose "Continue with Instagram". If your browser is already logged in to Facebook, Meta may skip that choice, so try again in a private window. If Meta says "App not active" or "Could not connect", tell the person who sent you the link: your account may still need to be added.',
+  facebook: 'When Meta asks how to log in, choose "Continue with Facebook". If Meta says "App not active" or "Could not connect", tell the person who sent you the link: your account may still need to be added.',
+};
+
+const sentences = (...parts: (string | undefined)[]): string => parts.filter(Boolean).join(' ');
+
 function messageFor(platform: Platform, outcome: Outcome): { title: string; body: string } {
   const name = NAME[platform];
   switch (outcome) {
@@ -19,7 +28,7 @@ function messageFor(platform: Platform, outcome: Outcome): { title: string; body
     case 'inuse':
       return { title: 'That account is already connected', body: `This ${name} is already connected somewhere else, so we did not change anything. Go back and choose whether to move it, or connect a different account.` };
     case 'failed':
-      return { title: 'That did not work', body: 'The connection could not be completed. Please open the link again and press Allow. If it keeps failing, tell the person who sent it.' };
+      return { title: 'That did not work', body: sentences('The connection could not be completed. Please open the link again and press Allow.', META_TIP[platform], 'If it keeps failing, tell the person who sent it.') };
   }
 }
 
