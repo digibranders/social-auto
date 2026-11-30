@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { EMPTY_ANALYTICS, hashtagsOf, parseAnalytics, parseRange, recordAccount, recordPost, forgetBrand, viewFor, type AnalyticsFile } from './analytics.ts';
-import { collectAnalytics, type AnalyticsReaders } from './analytics-collect.ts';
+import { collectAnalytics, connectionWithdrawn, type AnalyticsReaders } from './analytics-collect.ts';
 import type { Channel, PostedLog } from './channels.ts';
 import { encrypt, parseKey } from './crypto.ts';
 
@@ -166,6 +166,24 @@ test('a Google connection the network withdrew is recorded as "reconnect" instea
   assert.equal(report.failures.length, 1);
   assert.deepEqual(file.accounts['google:9']?.needs, ['reconnect']);
   assert.equal(viewFor(file, 'b', '2026-11-01', '2026-11-12', [{ id: 'google:9', platform: 'google', label: 'Shop' }]).channels[0]?.status, 'reconnect');
+});
+
+test('an Instagram or Facebook login Meta no longer accepts is recorded as "reconnect" too, and a passing failure is not', async () => {
+  const meta = JSON.stringify({ message: 'Invalid OAuth access token - Cannot parse access token', code: 190, type: 'OAuthException' });
+  const { file, report } = await collectAnalytics({ file: EMPTY_ANALYTICS, channels: [ig, fb], posted: {}, key: KEY, googleApp: null, readers: readers([], { instagramAccount: async () => { throw new Error(`Instagram account failed: ${meta}`); }, facebookAccount: async () => { throw new Error('Facebook page failed: timed out'); } }), now: NOW });
+  assert.equal(report.failures.length, 2);
+  assert.deepEqual(file.accounts['instagram:1']?.needs, ['reconnect']);
+  assert.equal(file.accounts['facebook:7'], undefined, 'a timeout is tried again at the next check, not blamed on the customer');
+  assert.equal(viewFor(file, 'b', '2026-11-01', '2026-11-12', [{ id: 'instagram:1', platform: 'instagram', label: 'shop' }]).channels[0]?.status, 'reconnect');
+});
+
+test('which failures mean the customer must connect again', () => {
+  assert.equal(connectionWithdrawn('instagram', 'Instagram account failed: {"message":"Error validating access token: Session has expired","code":190}'), true);
+  assert.equal(connectionWithdrawn('facebook', 'Facebook page failed: {"message":"Invalid OAuth access token","code":190}'), true);
+  assert.equal(connectionWithdrawn('instagram', 'Instagram account failed: {"message":"An unknown error","code":2}'), false);
+  assert.equal(connectionWithdrawn('instagram', 'request timed out'), false);
+  assert.equal(connectionWithdrawn('google', 'Google sign-in refresh failed: access was withdrawn or expired. Connect Google again from the dashboard.'), true);
+  assert.equal(connectionWithdrawn('linkedin', 'Invalid OAuth access token'), false);
 });
 
 test('a check a few hours later reads again the same day, so a new like shows; one within three hours reads nothing', async () => {
