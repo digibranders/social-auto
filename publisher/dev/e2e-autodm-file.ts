@@ -29,6 +29,7 @@ const PDF = Buffer.from('%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2
 // The pretend Graph: records every message; can be told to refuse attachments.
 const messages: Array<{ recipient: any; message: any }> = [];
 let refuseAttachments = false;
+let refuseButtons = false;
 const graph = createServer((req, res) => {
   const chunks: Buffer[] = [];
   req.on('data', (c: Buffer) => chunks.push(c));
@@ -38,7 +39,8 @@ const graph = createServer((req, res) => {
     if (url.pathname.endsWith('/messages') && req.method === 'POST') {
       const body = JSON.parse(Buffer.concat(chunks).toString() || '{}') as { recipient: any; message: any };
       messages.push(body);
-      if (refuseAttachments && body.message?.attachment) return send(400, { error: { message: 'attachment type not supported' } });
+      if (refuseButtons && body.message?.attachment?.type === 'template') return send(400, { error: { message: 'template not supported' } });
+      if (refuseAttachments && body.message?.attachment?.type === 'file') return send(400, { error: { message: 'attachment type not supported' } });
       return send(200, { message_id: `m${messages.length}`, recipient_id: '99' });
     }
     if (url.pathname.endsWith('/subscribed_apps')) return send(200, { success: true });
@@ -74,6 +76,7 @@ const stop = (): void => {
   graph.close();
 };
 let failed = 0;
+
 const check = (ok: boolean, what: string, detail?: unknown): void => {
   if (!ok) failed += 1;
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${what}${ok || detail === undefined ? '' : `  ${JSON.stringify(detail)}`}`);
@@ -112,28 +115,35 @@ try {
   const listed = (await (await dashboard('/api/autodm?brand=acme')).json()) as { rules: Array<{ file?: { name: string } }> };
   check(listed.rules[0]?.file?.name === 'Our Brochure.pdf', 'the dashboard lists the rule with its file', listed.rules[0]?.file);
 
-  // A comment with the keyword: one private reply with the words and the address; the address opens the PDF.
+  // A comment with the keyword: one private reply with the words and a button that opens the PDF.
   const first = await webhook(commentEvent('Can you send the BROCHURE?', 'comment-1'));
   check(first.status === 200, 'the signed comment is accepted', first.status);
   const reply = messages.find((m) => m.recipient?.comment_id === 'comment-1');
-  check(reply?.message?.text?.startsWith('Here is our brochure, thanks for asking!') === true && reply?.message?.text?.includes(`Our Brochure.pdf: ${link}`) === true, 'the commenter is sent the words and the file\'s address in one private reply', reply?.message);
-  check(reply?.message?.attachment === undefined, 'no attachment rides in the one-shot private reply');
-  const inDm = /(http:\/\/\S+autodm-file\?k=[0-9a-f]{32})/.exec(reply?.message?.text ?? '')?.[1] ?? '';
-  const opened = inDm ? await fetch(inDm) : null;
-  check(opened?.status === 200 && Buffer.from(await (opened as Response).arrayBuffer()).equals(PDF), 'the address in the DM opens the PDF', inDm);
+  const button = reply?.message?.attachment?.payload;
+  check(reply?.message?.attachment?.type === 'template' && button?.text === 'Here is our brochure, thanks for asking!' && button?.buttons?.[0]?.url === link && button?.buttons?.[0]?.title === 'Open the PDF', 'the commenter is sent the words with a button that opens the file, in one private reply', reply?.message);
+  const opened = await fetch(button?.buttons?.[0]?.url ?? link);
+  check(opened.status === 200 && Buffer.from(await opened.arrayBuffer()).equals(PDF), 'the button address opens the PDF');
 
-  // A person who messages the keyword: the words with the address, then the file as an attachment.
+  // Instagram refusing the button in the private reply: the same comment gets the words with the address.
+  refuseButtons = true;
+  await webhook(commentEvent('BROCHURE please', 'comment-2'));
+  const textReply = messages.filter((m) => m.recipient?.comment_id === 'comment-2').at(-1);
+  check(textReply?.message?.text?.startsWith('Here is our brochure, thanks for asking!') === true && textReply?.message?.text?.includes(`Our Brochure.pdf: ${link}`) === true, 'when the button is refused the commenter still gets the words and the address', textReply?.message);
+  refuseButtons = false;
+
+  // A person who messages the keyword: the words, then the file as an attachment.
   const before = messages.length;
   await webhook(dmEvent('BROCHURE'));
   const direct = messages.slice(before);
-  check(direct.length === 2 && direct[0]?.recipient?.id === '99' && direct[0]?.message?.text?.includes(link) === true, 'a direct DM gets the words with the address', direct[0]?.message?.text);
+  check(direct.length === 2 && direct[0]?.recipient?.id === '99' && direct[0]?.message?.text === 'Here is our brochure, thanks for asking!', 'a direct DM gets the words', direct[0]?.message?.text);
   check(direct[1]?.message?.attachment?.type === 'file' && direct[1]?.message?.attachment?.payload?.url === link, 'then the PDF itself as an attachment', direct[1]?.message);
 
-  // Instagram refusing the attachment costs only the attachment.
+  // Instagram refusing the attachment: the file follows as a button.
   refuseAttachments = true;
   const refusedBefore = messages.length;
   const answer = (await (await webhook(dmEvent('BROCHURE'))).json()) as { sent: number };
-  check(answer.sent === 1 && messages.length - refusedBefore === 2, 'when Instagram refuses the attachment the DM with the address has still gone', { sent: answer.sent, tried: messages.length - refusedBefore });
+  const afterRefusal = messages.slice(refusedBefore);
+  check(answer.sent === 1 && afterRefusal.length === 3 && afterRefusal[2]?.message?.attachment?.payload?.buttons?.[0]?.url === link, 'when the attachment is refused the file follows as a button', { sent: answer.sent, tried: afterRefusal.length });
   refuseAttachments = false;
 
   // Replacing the file: the old address stops working, the new one works.

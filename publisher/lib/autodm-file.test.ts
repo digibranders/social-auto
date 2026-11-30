@@ -195,15 +195,16 @@ async function webhookSetup(rule: { message: string; requireFollow?: boolean; wi
       const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, any>) : {};
       sent.push({ url, body });
       if (url.includes('is_user_follow_business')) return Response.json({ is_user_follow_business: true });
-      if (process.env['REFUSE_ATTACHMENT'] === '1' && body['message']?.attachment) return Response.json({ error: { message: 'attachment type not supported' } }, { status: 400 });
+      if (process.env['REFUSE_BUTTON'] === '1' && body['message']?.attachment?.type === 'template') return Response.json({ error: { message: 'template not supported' } }, { status: 400 });
+      if (process.env['REFUSE_ATTACHMENT'] === '1' && body['message']?.attachment?.type === 'file') return Response.json({ error: { message: 'attachment type not supported' } }, { status: 400 });
       return Response.json({ message_id: 'm1', recipient_id: '99' });
     }
     return new Response('{}', { status: 404 });
   });
-  return { sent, ruleFile, post: (raw) => webhook(new Request('https://social.example.com/api/webhooks/instagram', { method: 'POST', headers: { 'x-hub-signature-256': sign(raw) }, body: raw })), restore: () => { fetchMock.mock.restore(); for (const name of ['INSTAGRAM_APP_SECRET', 'PUBLIC_ORIGIN', 'INSTAGRAM_GRAPH_URL', 'REFUSE_ATTACHMENT']) delete process.env[name]; } };
+  return { sent, ruleFile, post: (raw) => webhook(new Request('https://social.example.com/api/webhooks/instagram', { method: 'POST', headers: { 'x-hub-signature-256': sign(raw) }, body: raw })), restore: () => { fetchMock.mock.restore(); for (const name of ['INSTAGRAM_APP_SECRET', 'PUBLIC_ORIGIN', 'INSTAGRAM_GRAPH_URL', 'REFUSE_ATTACHMENT', 'REFUSE_BUTTON']) delete process.env[name]; } };
 }
 
-test('a comment with the keyword gets one private reply: the words and the file\'s public address (no attachment in the one-shot reply)', async () => {
+test('a comment with the keyword gets one private reply: the words with a button that opens the file (no attachment in the one-shot reply)', async () => {
   await withStore(async () => {
     const s = await webhookSetup({ message: 'Here is the brochure', withFile: true });
     try {
@@ -211,8 +212,27 @@ test('a comment with the keyword gets one private reply: the words and the file\
       const messages = s.sent.filter((c) => c.url.includes('/messages'));
       assert.equal(messages.length, 1);
       assert.deepEqual(messages[0]?.body['recipient'], { comment_id: 'c1' });
-      assert.equal(messages[0]?.body['message'].text, `Here is the brochure\n\nBrochure.pdf: https://social.example.com/api/autodm-file?k=${s.ruleFile?.key}`);
-      assert.equal(messages[0]?.body['message'].attachment, undefined);
+      assert.deepEqual(messages[0]?.body['message'].attachment, {
+        type: 'template',
+        payload: { template_type: 'button', text: 'Here is the brochure', buttons: [{ type: 'web_url', url: `https://social.example.com/api/autodm-file?k=${s.ruleFile?.key}`, title: 'Open the PDF' }] },
+      });
+      assert.equal(messages[0]?.body['message'].text, undefined);
+    } finally {
+      s.restore();
+    }
+  });
+});
+
+test('when Instagram refuses the button in the private reply, the same comment gets the words with the file\'s address', async () => {
+  await withStore(async () => {
+    const s = await webhookSetup({ message: 'Here is the brochure', withFile: true });
+    process.env['REFUSE_BUTTON'] = '1';
+    try {
+      assert.equal((await s.post(comment('LINK'))).status, 200);
+      const messages = s.sent.filter((c) => c.url.includes('/messages'));
+      assert.equal(messages.length, 2, 'the button was tried, then the text');
+      assert.deepEqual(messages[1]?.body['recipient'], { comment_id: 'c1' });
+      assert.equal(messages[1]?.body['message'].text, `Here is the brochure\n\nBrochure.pdf: https://social.example.com/api/autodm-file?k=${s.ruleFile?.key}`);
     } finally {
       s.restore();
     }
@@ -231,7 +251,7 @@ test('a rule with no file sends exactly its words, as before', async () => {
   });
 });
 
-test('a person who messages the keyword gets the words with the address and then the file itself as an attachment', async () => {
+test('a person who messages the keyword gets the words and then the file itself as an attachment', async () => {
   await withStore(async () => {
     const s = await webhookSetup({ message: 'Here is the brochure', withFile: true });
     try {
@@ -239,7 +259,7 @@ test('a person who messages the keyword gets the words with the address and then
       const messages = s.sent.filter((c) => c.url.includes('/messages'));
       assert.equal(messages.length, 2);
       assert.deepEqual(messages[0]?.body['recipient'], { id: '99' });
-      assert.match(messages[0]?.body['message'].text, /Brochure\.pdf: https:\/\/social\.example\.com\/api\/autodm-file\?k=/);
+      assert.equal(messages[0]?.body['message'].text, 'Here is the brochure');
       assert.deepEqual(messages[1]?.body['message'].attachment, { type: 'file', payload: { url: `https://social.example.com/api/autodm-file?k=${s.ruleFile?.key}` } });
     } finally {
       s.restore();
@@ -247,7 +267,7 @@ test('a person who messages the keyword gets the words with the address and then
   });
 });
 
-test('when Instagram refuses the attachment the DM with the address has already gone, and nothing fails', async () => {
+test('when Instagram refuses the attachment the file follows as a button, and as an address if it refuses that too; nothing fails', async () => {
   await withStore(async () => {
     const s = await webhookSetup({ message: 'Here is the brochure', withFile: true });
     process.env['REFUSE_ATTACHMENT'] = '1';
@@ -255,8 +275,15 @@ test('when Instagram refuses the attachment the DM with the address has already 
       const answer = await s.post(dm('99', 'LINK'));
       assert.equal(answer.status, 200);
       assert.equal(((await answer.json()) as { sent: number }).sent, 1);
-      assert.equal(s.sent.filter((c) => c.url.includes('/messages')).length, 2, 'the attachment was tried');
-      assert.match(s.sent.find((c) => c.url.includes('/messages'))?.body['message'].text, /autodm-file\?k=/);
+      const messages = s.sent.filter((c) => c.url.includes('/messages'));
+      assert.equal(messages.length, 3, 'words, the attachment tried, then the button');
+      assert.equal(messages[2]?.body['message'].attachment.payload.buttons[0].title, 'Open the PDF');
+      process.env['REFUSE_BUTTON'] = '1';
+      s.sent.length = 0;
+      await s.post(dm('99', 'LINK'));
+      const again = s.sent.filter((c) => c.url.includes('/messages'));
+      assert.equal(again.length, 4);
+      assert.match(again[3]?.body['message'].text, /^Brochure\.pdf: https:\/\/social\.example\.com\/api\/autodm-file\?k=/);
     } finally {
       s.restore();
     }
@@ -278,7 +305,7 @@ test('a picture rule attaches an image, and a follow-gated rule sends the file o
       await s.post(rawPostback);
       const after = s.sent.filter((c) => c.url.includes('/messages'));
       assert.equal(after.length, 2);
-      assert.match(after[0]?.body['message'].text, /autodm-file\?k=/);
+      assert.equal(after[0]?.body['message'].text, 'Here is the menu');
       assert.equal(after[1]?.body['message'].attachment.type, 'file');
     } finally {
       s.restore();
