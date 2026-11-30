@@ -320,6 +320,20 @@ export async function sendDirectMessage(userId: string, token: string, recipient
   return { messageId: typeof body['message_id'] === 'string' ? body['message_id'] : null };
 }
 
+/**
+ * Sends a file or a picture as an attachment in a direct DM, from its public address (Instagram fetches it). Only to a person who can be messaged directly (not the one-shot
+ * private reply to a comment, where whether an attachment is allowed is not documented): the caller sends the file's address in the text as well and ignores a refusal here.
+ */
+export async function sendDirectAttachment(userId: string, token: string, recipientId: string, attachment: { type: 'file' | 'image'; url: string }): Promise<{ messageId: string | null }> {
+  const params = new URLSearchParams({ access_token: token });
+  const body = await graph('send direct attachment', `/${userId}/messages?${params}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ recipient: { id: recipientId }, message: { attachment: { type: attachment.type, payload: { url: attachment.url } } } }),
+  });
+  return { messageId: typeof body['message_id'] === 'string' ? body['message_id'] : null };
+}
+
 /** Sends a Quick Reply prompt (works on both Private Replies and direct DMs for 2-step follow-gate prompts). */
 export async function sendFollowGatePrompt(
   userId: string,

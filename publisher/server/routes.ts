@@ -45,6 +45,13 @@ export const routes: Record<string, { method: string; load: () => Promise<Handle
               : m.GET(request);
     },
   },
+  '/api/autodm-file': {
+    method: 'ANY',
+    load: async () => {
+      const m = await import('../api/autodm-file.js');
+      return (request) => (request.method === 'PUT' ? m.PUT(request) : request.method === 'DELETE' ? m.DELETE(request) : m.GET(request));
+    },
+  },
   '/api/webhooks/instagram': {
     method: 'ANY',
     load: async () => {

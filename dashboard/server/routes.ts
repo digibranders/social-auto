@@ -42,6 +42,13 @@ export const routes: Record<string, { method: string | string[]; load: () => Pro
               : m.GET(request);
     },
   },
+  '/api/autodm-file': {
+    method: ['PUT', 'DELETE'],
+    load: async () => {
+      const m = await import('../api/autodm-file.js');
+      return (request: Request) => (request.method === 'PUT' ? m.PUT(request) : m.DELETE(request));
+    },
+  },
 };
 
 export type Match = { kind: 'ok'; route: NonNullable<(typeof routes)[string]> } | { kind: 'not-found' } | { kind: 'method-not-allowed' };

@@ -1,4 +1,5 @@
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
+import { fileUrl, isFileKey, isFileKind, type RuleFile } from './autodm-file.js';
 
 /** One keyword-triggered Instagram Auto-DM rule for a client brand. */
 export interface AutoDmRule {
@@ -14,6 +15,8 @@ export interface AutoDmRule {
   commentReply?: string;
   /** When true, sends a 2-step button first and verifies `is_user_follow_business` before sending `message`. */
   requireFollow?: boolean;
+  /** A file sent with the words: its address goes in the DM, and where Instagram allows it the file itself is attached too. */
+  file?: RuleFile;
   enabled: boolean;
   createdAt: string;
   updatedAt: string;
@@ -59,6 +62,7 @@ export function parseAutoDmFile(raw: unknown): AutoDmFile {
     if (item['mediaId'] !== undefined && typeof item['mediaId'] !== 'string') {
       throw new Error(`rules[${i}].mediaId must be a string`);
     }
+    const file = parseRuleFile(item['file']);
     return {
       id: item['id'] as string,
       brand: item['brand'] as string,
@@ -67,12 +71,32 @@ export function parseAutoDmFile(raw: unknown): AutoDmFile {
       ...(typeof item['mediaId'] === 'string' && item['mediaId'].trim() ? { mediaId: item['mediaId'].trim() } : {}),
       ...(typeof item['commentReply'] === 'string' && item['commentReply'].trim() ? { commentReply: item['commentReply'].trim() } : {}),
       ...(item['requireFollow'] === true ? { requireFollow: true } : {}),
+      ...(file ? { file } : {}),
       enabled: item['enabled'] as boolean,
       createdAt: item['createdAt'] as string,
       updatedAt: item['updatedAt'] as string,
     };
   });
   return { rules };
+}
+
+/** Reads a rule's file back from storage; a malformed one is dropped rather than blocking every rule. */
+function parseRuleFile(raw: unknown): RuleFile | undefined {
+  if (typeof raw !== 'object' || raw === null) return undefined;
+  const f = raw as Record<string, unknown>;
+  if (!isFileKey(f['key']) || !isFileKind(f['kind']) || typeof f['name'] !== 'string' || !f['name'] || typeof f['bytes'] !== 'number' || !Number.isFinite(f['bytes'])) return undefined;
+  return { key: f['key'], name: f['name'], kind: f['kind'], bytes: f['bytes'] };
+}
+
+/** The DM text a rule sends: its words, then the file's name and public address when it has one. Instagram takes at most 1000 characters in a message. */
+export function dmTextFor(rule: Pick<AutoDmRule, 'message' | 'file'>, origin: string): string {
+  return rule.file ? `${rule.message}\n\n${rule.file.name}: ${fileUrl(origin, rule.file)}` : rule.message;
+}
+
+/** Throws when a rule's words and its file's line together would not fit in one DM. */
+export function assertDmFits(message: string, file: RuleFile | undefined): void {
+  const length = dmTextFor({ message, ...(file ? { file } : {}) }, 'https://social.example.com').length;
+  if (length > MAX_DM_MESSAGE_LENGTH) throw new Error(`The DM is ${length} characters with the file's address; at most ${MAX_DM_MESSAGE_LENGTH} fit. Shorten the message by ${length - MAX_DM_MESSAGE_LENGTH}.`);
 }
 
 export function validateRuleInput(
@@ -133,6 +157,7 @@ export function updateAutoDmRule(
   );
   const enabled = typeof patch.enabled === 'boolean' ? patch.enabled : existing.enabled;
   const requireFollow = typeof patch.requireFollow === 'boolean' ? patch.requireFollow : existing.requireFollow === true;
+  assertDmFits(clean.message, existing.file);
   const updated: AutoDmRule = {
     ...existing,
     keyword: clean.keyword,
@@ -149,9 +174,28 @@ export function updateAutoDmRule(
   return { file: { rules: file.rules.map((r) => (r.id === id ? updated : r)) }, rule: updated };
 }
 
-export function deleteAutoDmRule(file: AutoDmFile, id: string): { file: AutoDmFile; removed: boolean } {
+export function deleteAutoDmRule(file: AutoDmFile, id: string): { file: AutoDmFile; removed: boolean; rule?: AutoDmRule } {
+  const gone = file.rules.find((r) => r.id === id);
   const next = file.rules.filter((r) => r.id !== id);
-  return { file: { rules: next }, removed: next.length !== file.rules.length };
+  return { file: { rules: next }, removed: next.length !== file.rules.length, ...(gone ? { rule: gone } : {}) };
+}
+
+/** Puts a file on a rule (replacing its earlier one). The rule's words and the file's line must fit in one DM. */
+export function attachRuleFile(file: AutoDmFile, id: string, ruleFile: RuleFile, now: number): { file: AutoDmFile; rule: AutoDmRule; replaced?: RuleFile } {
+  const existing = file.rules.find((r) => r.id === id);
+  if (!existing) throw new Error('Auto-DM rule not found');
+  assertDmFits(existing.message, ruleFile);
+  const rule: AutoDmRule = { ...existing, file: ruleFile, updatedAt: new Date(now).toISOString() };
+  return { file: { rules: file.rules.map((r) => (r.id === id ? rule : r)) }, rule, ...(existing.file ? { replaced: existing.file } : {}) };
+}
+
+/** Takes a rule's file off it. */
+export function removeRuleFile(file: AutoDmFile, id: string, now: number): { file: AutoDmFile; rule: AutoDmRule; removed?: RuleFile } {
+  const existing = file.rules.find((r) => r.id === id);
+  if (!existing) throw new Error('Auto-DM rule not found');
+  const { file: removed, ...rest } = existing;
+  const rule: AutoDmRule = { ...rest, updatedAt: new Date(now).toISOString() };
+  return { file: { rules: file.rules.map((r) => (r.id === id ? rule : r)) }, rule, ...(removed ? { removed } : {}) };
 }
 
 /** Splits comma-separated keywords into normalized lowercase terms. */

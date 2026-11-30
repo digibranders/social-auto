@@ -52,7 +52,7 @@ test('engine: every code path that schedules or exports checks the switch', () =
 test('dashboard: the routes that talk to the publisher are exactly the known ones, and those that create or change a post are behind the switch', () => {
   const api = join(REPO, 'dashboard', 'api');
   const reaching = sources(api, () => true).filter((p) => /EDIT_URL|EDIT_SECRET/.test(text(p))).map(rel).sort();
-  // Connection and client management and pausing (pausing only stops sending, so the switch never blocks it; no post is created or changed by these) and the two routes that do create or change posts. A new route that talks to
+  // Connection and client management, pausing (pausing only stops sending, so the switch never blocks it), the Auto-DM rules and the file a rule sends (they set up replies to comments; no scheduled post is created or changed by these) and the routes that do create or change posts. A new route that talks to
   // the publisher fails here until it is looked at and added to this list.
   assert.deepEqual(reaching, [
     'dashboard/api/_connect/facebook-callback.ts',
@@ -60,6 +60,7 @@ test('dashboard: the routes that talk to the publisher are exactly the known one
     'dashboard/api/_connect/linkedin-callback.ts',
     'dashboard/api/_google/callback.ts',
     'dashboard/api/analytics-refresh.ts',
+    'dashboard/api/autodm-file.ts',
     'dashboard/api/autodm.ts',
     'dashboard/api/clients.ts',
     'dashboard/api/disconnect.ts',
