@@ -63,6 +63,17 @@ export interface CollectInput {
 
 const reasonOf = (error: unknown): string => (error instanceof Error ? error.message : String(error)).slice(0, 200);
 
+/**
+ * Whether a failed check means the network no longer accepts the saved login, so only the customer connecting again can fix it: Google withdrew or expired it,
+ * or Meta answered that the token is invalid or has expired (error 190, "Invalid OAuth access token", "Session has expired", "Error validating access token").
+ * Any other failure (a timeout, a server error) is left to try again at the next check.
+ */
+export function connectionWithdrawn(platform: Channel['platform'], reason: string): boolean {
+  if (platform === 'google') return /connect google again|withdrawn|expired/i.test(reason);
+  if (platform === 'instagram' || platform === 'facebook') return /"code":\s*190\b|invalid oauth access token|cannot parse access token|session has expired|error validating access token/i.test(reason);
+  return false;
+}
+
 /** A log entry that is a real post on the network (not held, repeated or dropped because the account was gone). */
 const isSent = (entry: PostedLog[string]): boolean => entry.skipped !== true && entry.duplicateOf === undefined && entry.reason === undefined && entry.remoteId !== '' && !['held', 'duplicate', 'account-disconnected'].includes(entry.remoteId);
 
@@ -124,8 +135,8 @@ export async function collectAnalytics(input: CollectInput): Promise<{ file: Ana
       report.accounts += 1;
     } catch (error) {
       report.failures.push({ id: channel.id, reason: reasonOf(error) });
-      // A connection the network withdrew is for the customer to connect again: say so, rather than showing "waiting" for ever.
-      if (/connect google again|withdrawn|expired/i.test(reasonOf(error)) && channel.platform === 'google') {
+      // A connection the network withdrew or no longer accepts is for the customer to connect again: say so, rather than showing "waiting" for ever.
+      if ((channel.platform === 'instagram' || channel.platform === 'facebook' || channel.platform === 'google') && connectionWithdrawn(channel.platform, reasonOf(error))) {
         file = recordAccount(file, channel.id, { brand: channel.brand, channel: channel.id, platform: channel.platform, label: channelLabel(channel), needs: ['reconnect'], checkedAt: new Date(now).toISOString() }, {}, now);
       }
     }
