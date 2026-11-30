@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { GET as analyticsGet } from '../api/_v1/analytics.ts';
+import { GET as analyticsGet, readInBackground } from '../api/_v1/analytics.ts';
 import { GET as collectGet } from '../api/analytics-collect.ts';
 import { POST as workspacesPost } from '../api/_v1/workspaces.ts';
 import { call, OTHER_KEY, withProducts } from '../dev/product-test-kit.ts';
@@ -74,4 +74,28 @@ test('while analytics is switched off, the read and the daily check both refuse 
       }
     });
   });
+});
+
+test('looking at accounts never read starts one background read for that workspace, however many look at once', async () => {
+  const runs: Array<{ brand: string | undefined; minRereadMs: number | undefined }> = [];
+  const finishers: Array<() => void> = [];
+  const run = (_now: number, options: { brand?: string; minRereadMs?: number } = {}): Promise<{ posts: number; accounts: number; failures: never[] }> => {
+    runs.push({ brand: options.brand, minRereadMs: options.minRereadMs });
+    return new Promise((done) => { finishers.push(() => done({ posts: 0, accounts: 0, failures: [] })); });
+  };
+  assert.equal(readInBackground('shop-1', run as never), true);
+  assert.equal(readInBackground('shop-1', run as never), false, 'a read for this workspace is already going');
+  assert.equal(readInBackground('shop-2', run as never), true, 'another workspace is its own read');
+  assert.deepEqual(runs.map((r) => r.brand), ['shop-1', 'shop-2']);
+  assert.equal(runs[0]?.minRereadMs, 5 * 60_000, 'nothing read in the last few minutes is read again');
+  finishers.forEach((finish) => finish());
+  await new Promise((done) => setTimeout(done, 5));
+  assert.equal(readInBackground('shop-1', (() => Promise.resolve({ posts: 0, accounts: 0, failures: [] })) as never), true, 'after it ends a new read can start');
+});
+
+test('a read that fails is logged and does not break the page or block the next read', async () => {
+  const failing = (): Promise<never> => Promise.reject(new Error('network down'));
+  assert.equal(readInBackground('shop-3', failing as never), true);
+  await new Promise((done) => setTimeout(done, 5));
+  assert.equal(readInBackground('shop-3', (() => Promise.resolve({ posts: 0, accounts: 0, failures: [] })) as never), true);
 });
