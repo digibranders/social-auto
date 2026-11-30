@@ -15,7 +15,25 @@ import { json } from '../../lib/http.js';
 import { workspaceFor } from '../../lib/product-workspace.js';
 import { connectedFor } from '../../lib/analytics-channels.js';
 import { loadAnalytics } from '../../lib/store.js';
+import { runAnalyticsCheck } from '../../lib/analytics-service.js';
 import { analyticsEnabled } from '../analytics-collect.js';
+import { REFRESH_GAP_MS } from '../analytics-refresh.js';
+
+/** The workspaces being read right now, so a page opened twice (or a few people looking) starts one read, not several. */
+const reading = new Set<string>();
+
+/**
+ * Starts reading a workspace's numbers from the networks without making the caller wait for them (a read takes a few seconds per account): used when its accounts
+ * have never been read, so the first numbers appear within a minute of looking, not at the next scheduled check. Returns whether a read was started.
+ */
+export function readInBackground(brand: string, run: typeof runAnalyticsCheck = runAnalyticsCheck): boolean {
+  if (reading.has(brand)) return false;
+  reading.add(brand);
+  void run(Date.now(), { brand, minRereadMs: REFRESH_GAP_MS })
+    .catch((error: unknown) => console.error(`analytics read for ${brand} failed: ${error instanceof Error ? error.message : String(error)}`))
+    .finally(() => reading.delete(brand));
+  return true;
+}
 
 export async function GET(request: Request): Promise<Response> {
   const params = new URL(request.url).searchParams;
@@ -26,7 +44,9 @@ export async function GET(request: Request): Promise<Response> {
   if (typeof range === 'string') return apiError(400, 'INVALID_REQUEST', range);
   try {
     const { file } = await loadAnalytics();
-    return json(200, { ...viewFor(file, caller.workspace.brand, range.from, range.to, await connectedFor(caller.workspace.brand)) });
+    const view = viewFor(file, caller.workspace.brand, range.from, range.to, await connectedFor(caller.workspace.brand));
+    if (view.channels.some((channel) => channel.status === 'waiting')) readInBackground(caller.workspace.brand);
+    return json(200, { ...view });
   } catch (error) {
     return errorResponse(error, 'read the analytics');
   }
