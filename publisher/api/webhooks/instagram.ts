@@ -16,66 +16,29 @@ import {
   ruleIdFromPayload,
   verifyMetaSignature,
 } from '../../lib/autodm.js';
-import { attachmentTypeOf, fileUrl, type RuleFile } from '../../lib/autodm-file.js';
+import { attachmentTypeOf, fileUrl } from '../../lib/autodm-file.js';
 import type { AutoDmRule } from '../../lib/autodm.js';
 import type { InstagramChannel } from '../../lib/channels.js';
 import { decrypt, parseKey } from '../../lib/crypto.js';
 import { describeError, json } from '../../lib/http.js';
-import { BUTTON_TEXT_MAX, isUserFollowing, replyToComment, sendDirectAttachment, sendDirectMessage, sendFollowGatePrompt, sendLinkButton, sendPrivateReply } from '../../lib/instagram.js';
+import { isUserFollowing, replyToComment, sendDirectAttachment, sendDirectMessage, sendFollowGatePrompt, sendPrivateReply } from '../../lib/instagram.js';
 import { loadAutoDm, loadChannels, storeConfigured } from '../../lib/store.js';
 
 const MAX_WEBHOOK_BYTES = 128 * 1024;
 const FOLLOW_PROMPT_TEXT = "Hey! Tap 'Get the Link' below (or reply YES) to get your link 👇";
 const FOLLOW_RETRY_TEXT = "Looks like you aren’t following yet! Follow our page and tap 'I've Followed' (or reply YES) to try again.";
 
-/** What the button says: Instagram allows 20 characters. */
-const buttonTitleFor = (file: RuleFile): string => (file.kind === 'pdf' ? 'Open the PDF' : 'Open the picture');
-
 /**
- * Sends a rule's words with its file as a button that opens it, so the person reads a button and not a long address. Whether Instagram takes a button in a message (and in the
- * one-shot private reply to a comment) is not documented, so a refusal falls back to the words with the file's name and address in the text, and a message the button cannot
- * hold (over 640 characters) goes that way at once. A rule with no file sends its words.
- */
-async function sendRuleMessage(userId: string, token: string, recipient: { comment_id: string } | { id: string }, rule: AutoDmRule, origin: string): Promise<void> {
-  const plain = (): Promise<unknown> => ('comment_id' in recipient ? sendPrivateReply(userId, token, recipient.comment_id, dmTextFor(rule, origin)) : sendDirectMessage(userId, token, recipient.id, dmTextFor(rule, origin)));
-  if (!rule.file || rule.message.length > BUTTON_TEXT_MAX) {
-    await plain();
-    return;
-  }
-  try {
-    await sendLinkButton(userId, token, recipient, rule.message, { title: buttonTitleFor(rule.file), url: fileUrl(origin, rule.file) });
-  } catch (error) {
-    console.error(`Auto-DM button refused for rule ${rule.id}, sending the words with the file's address instead: ${describeError(error)}`);
-    await plain();
-  }
-}
-
-/**
- * Sends a rule's DM to a person who can be messaged directly. With a file: the words, then the file itself as an attachment; if Instagram refuses the attachment (it may not take
- * that file type, or the account may not be allowed it yet) the file goes as a button or, failing that, as its address, so the person always gets the file.
+ * Sends a rule's DM to a person who can be messaged directly: the words with the file's address, then the file itself as an attachment. The address is already in the words, so
+ * a refusal of the attachment (Instagram may not take that file type, or the account may not be allowed it yet) only costs the attachment, never the DM.
  */
 async function sendRuleDirect(userId: string, token: string, recipientId: string, rule: AutoDmRule, origin: string): Promise<void> {
-  if (!rule.file) {
-    await sendDirectMessage(userId, token, recipientId, rule.message);
-    return;
-  }
-  await sendDirectMessage(userId, token, recipientId, rule.message);
+  await sendDirectMessage(userId, token, recipientId, dmTextFor(rule, origin));
+  if (!rule.file) return;
   try {
     await sendDirectAttachment(userId, token, recipientId, { type: attachmentTypeOf(rule.file.kind), url: fileUrl(origin, rule.file) });
   } catch (error) {
-    console.error(`Auto-DM file attachment refused for rule ${rule.id}, sending the file as a link instead: ${describeError(error)}`);
-    await sendLinkAsButtonOrText(userId, token, recipientId, rule.file, origin);
-  }
-}
-
-/** The file's address as a button (or, when Instagram refuses that, as text), after the words have gone. */
-async function sendLinkAsButtonOrText(userId: string, token: string, recipientId: string, file: RuleFile, origin: string): Promise<void> {
-  const url = fileUrl(origin, file);
-  try {
-    await sendLinkButton(userId, token, { id: recipientId }, file.name, { title: buttonTitleFor(file), url });
-  } catch (error) {
-    console.error(`Auto-DM button refused, sending the address as text: ${describeError(error)}`);
-    await sendDirectMessage(userId, token, recipientId, `${file.name}: ${url}`);
+    console.error(`Auto-DM file attachment refused for rule ${rule.id}, the DM carries its address: ${describeError(error)}`);
   }
 }
 
@@ -170,7 +133,7 @@ export async function POST(request: Request): Promise<Response> {
             'Get the Link',
             `${AUTODM_PAYLOAD_PREFIX}${rule.id}`,
           )
-        : sendRuleMessage(channel.userId, token, { comment_id: event.commentId }, rule, origin);
+        : sendPrivateReply(channel.userId, token, event.commentId, dmTextFor(rule, origin));
 
       const tasks: Promise<unknown>[] = [dmTask];
       if (rule.commentReply) {
