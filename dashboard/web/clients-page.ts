@@ -592,7 +592,7 @@ export function channelPicker(
     }
     if (kind === 'instagram') {
       note.replaceChildren(
-        'A client connects their own Instagram (a Business or Creator account) by pressing Allow on their own account. Make a link and send it to the client. Our own account is connected with a token: the guide lists every step.',
+        'A client connects their own Instagram (a Business or Creator account) by pressing Allow on their own account. Make a link and send it to the client. On Meta\'s screen they choose "Continue with Instagram"; if their browser is already logged in to Facebook, Meta may skip that choice, and a private window fixes it. Our own account is connected with a token: the guide lists every step.',
         inviteLinkBox(who.value, 'Get a link for the client', 'instagram'),
         button('Open the guide', 'btn', () => { close(); ctx.go({ page: 'help', channel: GUIDE_FOR[kind] }); }),
       );

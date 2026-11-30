@@ -40,3 +40,16 @@ test('a product is told why a connection failed, and more than one cookie can be
   const fine = finishConnect({ request, platform: 'google', outcome: 'connected', clearCookie: 'a=', returnUrl: 'http://localhost:3198/social' });
   assert.equal(new URL(fine.headers.get('location') as string).searchParams.has('reason'), false);
 });
+
+test('a client whose Instagram or Facebook connection failed is told which Meta choice to make and what to do when Meta gives no reason', async () => {
+  const instagram = await finishConnect({ request, platform: 'instagram', outcome: 'failed', clearCookie: 'c=' }).text();
+  assert.match(instagram, /Continue with Instagram/);
+  assert.match(instagram, /private window/);
+  assert.match(instagram, /App not active/);
+  const facebook = await finishConnect({ request, platform: 'facebook', outcome: 'failed', clearCookie: 'c=' }).text();
+  assert.match(facebook, /Continue with Facebook/);
+  assert.doesNotMatch(facebook, /private window/);
+  // LinkedIn and Google have no Meta screens, so their wording is unchanged.
+  const linkedin = await finishConnect({ request, platform: 'linkedin', outcome: 'failed', clearCookie: 'c=' }).text();
+  assert.doesNotMatch(linkedin, /Meta/);
+});

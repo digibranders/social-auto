@@ -5,6 +5,7 @@
  * decided in lib/connect-result.ts.
  */
 import { guardFor, refusal } from '../../lib/connect-guard.js';
+import { connectLog, type ConnectLogFields, type ConnectReason } from '../../lib/connect-log.js';
 import { describeError } from '../../lib/http.js';
 import { callbackUrl, clearedConnectCookie, CONNECT_COOKIE, parseConnectCookie, statesMatch } from '../../lib/facebook-flow.js';
 import { finishConnect, type Outcome } from '../../lib/connect-result.js';
@@ -15,19 +16,41 @@ const TIMEOUT_MS = 25_000;
 const finish = (request: Request, outcome: Outcome, brand?: string, returnUrl: string | null = null, heldBy?: string): Response =>
   finishConnect({ request, platform: 'facebook', outcome, clearCookie: clearedConnectCookie(), ...(brand ? { brand } : {}), returnUrl, ...(heldBy ? { heldBy } : {}) });
 
+/** Writes what was decided to the server log, with the reason when it was not a success. */
+const record = (outcome: Outcome, reason?: ConnectReason, extra: Pick<ConnectLogFields, 'brand' | 'status' | 'providerError'> = {}): void =>
+  connectLog({ platform: 'facebook', step: 'callback', result: outcome, ...(reason ? { reason } : {}), ...extra });
+
 export async function GET(request: Request): Promise<Response> {
   const params = new URL(request.url).searchParams;
   const saved = parseConnectCookie(readCookie(request.headers.get('cookie'), CONNECT_COOKIE));
-  if (params.get('error')) return finish(request, 'denied', undefined, saved?.returnUrl ?? null);
+  const providerError = params.get('error');
+  if (providerError) {
+    const reason = params.get('error_reason');
+    record('denied', 'meta-error', { providerError: reason ? `${providerError}:${reason}` : providerError, ...(saved ? { brand: saved.brand } : {}) });
+    return finish(request, 'denied', undefined, saved?.returnUrl ?? null);
+  }
 
   const code = params.get('code');
   // No cookie at all means the 30 minutes ran out (or the page was reopened in another browser).
-  if (!saved) return finish(request, 'expired');
-  if (!code || !statesMatch(params.get('state'), saved.state)) return finish(request, 'failed', undefined, saved.returnUrl);
+  if (!saved) {
+    record('expired', 'no-cookie');
+    return finish(request, 'expired');
+  }
+  if (!code) {
+    record('failed', 'no-code', { brand: saved.brand });
+    return finish(request, 'failed', undefined, saved.returnUrl);
+  }
+  if (!statesMatch(params.get('state'), saved.state)) {
+    record('failed', 'state-mismatch', { brand: saved.brand });
+    return finish(request, 'failed', undefined, saved.returnUrl);
+  }
 
   const target = process.env['EDIT_URL'];
   const secret = process.env['EDIT_SECRET'];
-  if (!target || !secret) return finish(request, 'failed', undefined, saved.returnUrl);
+  if (!target || !secret) {
+    record('failed', 'not-configured', { brand: saved.brand });
+    return finish(request, 'failed', undefined, saved.returnUrl);
+  }
 
   try {
     const response = await fetch(new URL('/api/facebook-connect', target), {
@@ -37,11 +60,16 @@ export async function GET(request: Request): Promise<Response> {
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
     const refused = await refusal(response);
-    if (refused) return finish(request, 'inuse', saved.brand, saved.returnUrl, refused.heldBy);
+    if (refused) {
+      record('inuse', 'publisher-refused', { brand: saved.brand, status: response.status });
+      return finish(request, 'inuse', saved.brand, saved.returnUrl, refused.heldBy);
+    }
     if (!response.ok) console.error(`facebook-connect answered ${response.status}`);
+    record(response.ok ? 'connected' : 'failed', response.ok ? undefined : 'publisher-failed', { brand: saved.brand, status: response.status });
     return finish(request, response.ok ? 'connected' : 'failed', saved.brand, saved.returnUrl);
   } catch (error) {
     console.error(describeError(error));
+    record('failed', 'exception', { brand: saved.brand });
     return finish(request, 'failed', undefined, saved.returnUrl);
   }
 }
