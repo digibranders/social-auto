@@ -8,6 +8,7 @@
 import { timingSafeEqual } from 'node:crypto';
 import {
   AUTODM_PAYLOAD_PREFIX,
+  dmTextFor,
   matchAutoDmRule,
   parseInstagramCommentEvents,
   parseInstagramPostbackEvents,
@@ -15,15 +16,31 @@ import {
   ruleIdFromPayload,
   verifyMetaSignature,
 } from '../../lib/autodm.js';
+import { attachmentTypeOf, fileUrl } from '../../lib/autodm-file.js';
+import type { AutoDmRule } from '../../lib/autodm.js';
 import type { InstagramChannel } from '../../lib/channels.js';
 import { decrypt, parseKey } from '../../lib/crypto.js';
 import { describeError, json } from '../../lib/http.js';
-import { isUserFollowing, replyToComment, sendDirectMessage, sendFollowGatePrompt, sendPrivateReply } from '../../lib/instagram.js';
+import { isUserFollowing, replyToComment, sendDirectAttachment, sendDirectMessage, sendFollowGatePrompt, sendPrivateReply } from '../../lib/instagram.js';
 import { loadAutoDm, loadChannels, storeConfigured } from '../../lib/store.js';
 
 const MAX_WEBHOOK_BYTES = 128 * 1024;
 const FOLLOW_PROMPT_TEXT = "Hey! Tap 'Get the Link' below (or reply YES) to get your link 👇";
 const FOLLOW_RETRY_TEXT = "Looks like you aren’t following yet! Follow our page and tap 'I've Followed' (or reply YES) to try again.";
+
+/**
+ * Sends a rule's DM to a person who can be messaged directly: the words with the file's address, then the file itself as an attachment. The address is already in the words, so
+ * a refusal of the attachment (Instagram may not take that file type, or the account may not be allowed it yet) only costs the attachment, never the DM.
+ */
+async function sendRuleDirect(userId: string, token: string, recipientId: string, rule: AutoDmRule, origin: string): Promise<void> {
+  await sendDirectMessage(userId, token, recipientId, dmTextFor(rule, origin));
+  if (!rule.file) return;
+  try {
+    await sendDirectAttachment(userId, token, recipientId, { type: attachmentTypeOf(rule.file.kind), url: fileUrl(origin, rule.file) });
+  } catch (error) {
+    console.error(`Auto-DM file attachment refused for rule ${rule.id}, the DM carries its address: ${describeError(error)}`);
+  }
+}
 
 function matchesVerifyToken(provided: string | null, expected: string | undefined): boolean {
   if (!provided || !expected) return false;
@@ -87,6 +104,8 @@ export async function POST(request: Request): Promise<Response> {
   }
 
   let sent = 0;
+  // The address of this site as the people who get a DM must open it (the file's link is in the DM).
+  const origin = process.env['PUBLIC_ORIGIN'] ?? new URL(request.url).origin;
 
   for (const event of commentEvents) {
     if (event.fromId && event.fromId === event.accountId) {
@@ -114,7 +133,7 @@ export async function POST(request: Request): Promise<Response> {
             'Get the Link',
             `${AUTODM_PAYLOAD_PREFIX}${rule.id}`,
           )
-        : sendPrivateReply(channel.userId, token, event.commentId, rule.message);
+        : sendPrivateReply(channel.userId, token, event.commentId, dmTextFor(rule, origin));
 
       const tasks: Promise<unknown>[] = [dmTask];
       if (rule.commentReply) {
@@ -146,7 +165,7 @@ export async function POST(request: Request): Promise<Response> {
       const token = decrypt(channel.token, key);
       const following = await isUserFollowing(event.senderId, token);
       if (following) {
-        await sendDirectMessage(channel.userId, token, event.senderId, rule.message);
+        await sendRuleDirect(channel.userId, token, event.senderId, rule, origin);
       } else {
         await sendFollowGatePrompt(
           channel.userId,
@@ -176,7 +195,7 @@ export async function POST(request: Request): Promise<Response> {
       if (rule.requireFollow) {
         const following = await isUserFollowing(event.senderId, token);
         if (following) {
-          await sendDirectMessage(channel.userId, token, event.senderId, rule.message);
+          await sendRuleDirect(channel.userId, token, event.senderId, rule, origin);
         } else {
           await sendFollowGatePrompt(
             channel.userId,
@@ -188,7 +207,7 @@ export async function POST(request: Request): Promise<Response> {
           );
         }
       } else {
-        await sendDirectMessage(channel.userId, token, event.senderId, rule.message);
+        await sendRuleDirect(channel.userId, token, event.senderId, rule, origin);
       }
       sent++;
       console.log(`Auto-DM text-DM reply handled for ${channel.brand} sender=${event.senderId}`);

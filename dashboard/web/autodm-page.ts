@@ -10,6 +10,8 @@ interface AutoDmRuleView {
   mediaId?: string;
   commentReply?: string;
   requireFollow?: boolean;
+  /** A file sent with the words (a PDF or a picture); its address goes in the DM. */
+  file?: { name: string; kind: 'pdf' | 'jpg' | 'png'; bytes: number };
   enabled: boolean;
   createdAt: string;
   updatedAt: string;
@@ -34,6 +36,32 @@ async function apiJson<T>(url: string, init?: RequestInit): Promise<T> {
   return (body ?? {}) as T;
 }
 
+/** The most a file may be: the same 8 MB the publisher takes, checked here first so a big file is refused before it is sent. */
+const MAX_FILE_BYTES = 8 * 1024 * 1024;
+
+const sizeText = (bytes: number): string => (bytes >= 1024 * 1024 ? `${(bytes / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`);
+
+/** Why a chosen file cannot be sent, or null when it can: the publisher judges what it really is, this only catches the plain mistakes early. */
+export function fileProblem(file: { name: string; size: number }): string | null {
+  if (file.size === 0) return 'That file is empty.';
+  if (file.size > MAX_FILE_BYTES) return `That file is ${sizeText(file.size)}; the most is 8 MB.`;
+  if (!/\.(pdf|jpe?g|png)$/i.test(file.name)) return 'The file must be a PDF, a JPG or a PNG.';
+  return null;
+}
+
+/** Sends a file for a rule; the answer replaces any earlier file of the rule. */
+async function uploadRuleFile(ruleId: string, file: File): Promise<void> {
+  const problem = fileProblem(file);
+  if (problem) throw new Error(problem);
+  const response = await fetch(`/api/autodm-file?id=${encodeURIComponent(ruleId)}&name=${encodeURIComponent(file.name)}`, { method: 'PUT', credentials: 'same-origin', body: file });
+  if (response.status === 401) {
+    location.replace('/login');
+    throw new Error('Not signed in');
+  }
+  const body = (await response.json().catch(() => null)) as { error?: unknown } | null;
+  if (!response.ok) throw new Error(typeof body?.error === 'string' ? body.error : `The file could not be sent (${response.status})`);
+}
+
 function shortPostLabel(post: RecentPostView): string {
   const day = post.timestamp ? post.timestamp.slice(0, 10) : '';
   const firstLine = post.caption.split('\n')[0]?.trim() ?? '';
@@ -53,6 +81,13 @@ export function autoDmPanel(client: ClientSummary): HTMLElement {
     placeholder: 'e.g. LINK, PRICE, INFO',
     maxlength: '120',
     'aria-label': 'Trigger keywords',
+  }) as HTMLInputElement;
+
+  const fileInput = h('input', {
+    class: 'link-field',
+    type: 'file',
+    accept: '.pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png',
+    'aria-label': 'File to send with the DM',
   }) as HTMLInputElement;
 
   const scopeSelect = h(
@@ -173,6 +208,37 @@ export function autoDmPanel(client: ClientSummary): HTMLElement {
             });
         });
 
+        // A file for the rule: chosen here, it is sent to the publisher at once and replaces the earlier one.
+        const replaceInput = h('input', { type: 'file', accept: '.pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png', hidden: '', 'aria-label': `File for the rule ${rule.keyword}` }) as HTMLInputElement;
+        replaceInput.addEventListener('change', () => {
+          const chosen = replaceInput.files?.[0];
+          if (!chosen) return;
+          setStatus('Sending the file…');
+          void uploadRuleFile(rule.id, chosen)
+            .then(() => {
+              setStatus('File attached.');
+              return refresh(false);
+            })
+            .catch((err) => setStatus(err instanceof Error ? err.message : String(err), true))
+            .finally(() => {
+              replaceInput.value = '';
+            });
+        });
+        const fileBtn = button(rule.file ? 'Replace file' : 'Attach file', 'btn', () => replaceInput.click());
+        const makeRemoveFileBtn = (): HTMLElement => {
+          const remove = button('Remove file', 'btn btn-quiet', () => {
+            remove.disabled = true;
+            void apiJson(`/api/autodm-file?id=${encodeURIComponent(rule.id)}`, { method: 'DELETE' })
+              .then(() => refresh(false))
+              .catch((err) => {
+                setStatus(err instanceof Error ? err.message : String(err), true);
+                remove.disabled = false;
+              });
+          });
+          return remove;
+        };
+        const removeFileBtn = rule.file ? makeRemoveFileBtn() : null;
+
         return h(
           'div',
           { class: 'channel-row' },
@@ -181,10 +247,11 @@ export function autoDmPanel(client: ClientSummary): HTMLElement {
             { class: 'channel-meta' },
             h('b', {}, `Keyword: ${rule.keyword}`, postScopeText(rule.mediaId), rule.requireFollow ? ' · Follow-gated' : ''),
             h('span', {}, rule.message),
+            rule.file ? h('span', { class: 'muted' }, `File: ${rule.file.name} (${sizeText(rule.file.bytes)}), its link is sent in the DM`) : null,
             rule.commentReply ? h('span', { class: 'muted' }, `Comment reply: "${rule.commentReply}"`) : null,
             h('span', { class: 'status-line muted' }, statusMark(rule.enabled), rule.enabled ? 'Active' : 'Paused'),
           ),
-          h('div', { class: 'actions' }, toggleBtn, deleteBtn),
+          h('div', { class: 'actions' }, toggleBtn, fileBtn, removeFileBtn, replaceInput, deleteBtn),
         );
       }),
     );
@@ -207,9 +274,15 @@ export function autoDmPanel(client: ClientSummary): HTMLElement {
       setStatus('Please choose a post from the dropdown or enter a numeric Media ID.', true);
       return;
     }
+    const chosenFile = fileInput.files?.[0] ?? null;
+    const early = chosenFile ? fileProblem(chosenFile) : null;
+    if (early) {
+      setStatus(early, true);
+      return;
+    }
     addBtn.disabled = true;
     setStatus('Saving rule…');
-    void apiJson(`/api/autodm`, {
+    void apiJson<{ rule: { id: string } }>(`/api/autodm`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -221,8 +294,19 @@ export function autoDmPanel(client: ClientSummary): HTMLElement {
         ...(specificPostId ? { mediaId: specificPostId } : {}),
       }),
     })
-      .then(() => {
+      .then(async ({ rule }) => {
+        // The rule is saved first; the file is sent for it next, and a file that cannot be attached is said so without losing the rule.
+        let fileNote = '';
+        if (chosenFile) {
+          setStatus('Sending the file…');
+          try {
+            await uploadRuleFile(rule.id, chosenFile);
+          } catch (err) {
+            fileNote = ` The file could not be attached: ${err instanceof Error ? err.message : String(err)}`;
+          }
+        }
         keywordInput.value = '';
+        fileInput.value = '';
         messageInput.value = '';
         commentReplyInput.value = '';
         scopeSelect.value = 'all';
@@ -230,7 +314,7 @@ export function autoDmPanel(client: ClientSummary): HTMLElement {
         mediaIdInput.value = '';
         postPickerBox.hidden = true;
         requireFollowInput.checked = false;
-        setStatus('Auto-DM rule saved.');
+        setStatus(`Auto-DM rule saved.${fileNote}`, fileNote !== '');
         return refresh(false);
       })
       .catch((err) => {
@@ -257,6 +341,7 @@ export function autoDmPanel(client: ClientSummary): HTMLElement {
       postPickerBox,
       h('label', { class: 'label' }, 'Trigger keyword(s) (comma-separated)', keywordInput),
       h('label', { class: 'label' }, 'DM message & link', messageInput),
+      h('label', { class: 'label' }, 'File to send (optional: a PDF, JPG or PNG, up to 8 MB; its link goes in the DM)', fileInput),
       h('label', { class: 'label' }, 'Public comment reply (optional)', commentReplyInput),
       h('label', { class: 'status-line' }, requireFollowInput, 'Require follow before sending link (2-step button)'),
       h('div', { class: 'actions' }, addBtn),

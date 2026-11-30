@@ -12,6 +12,7 @@ import { parseChannels, parsePostedLog, type ChannelFile, type PostedLog } from 
 import { parseClientsFile, type ClientsFile } from './clients.js';
 import { parseManualFile, type ManualFile } from './manual.js';
 import { parseAutoDmFile, type AutoDmFile } from './autodm.js';
+import { extensionOf, isFileKey, mimeOf, type FileKind } from './autodm-file.js';
 import { EditError, isImageKey, parseOverrides, type OverrideMap } from './overrides.js';
 
 /**
@@ -83,6 +84,42 @@ export async function deleteImage(key: string): Promise<void> {
     return;
   }
   await del(imagePath(key));
+}
+
+/** The files Auto-DM rules send, next to the pictures: `autodm-files/<key>.<extension>`. */
+const autoDmFilePath = (key: string, kind: FileKind): string => `autodm-files/${key}.${extensionOf(kind)}`;
+
+export async function saveAutoDmFile(key: string, kind: FileKind, bytes: Uint8Array): Promise<void> {
+  if (!isFileKey(key)) throw new Error('not a file key');
+  const dir = localDir();
+  if (dir) {
+    await mkdir(join(dir, 'autodm-files'), { recursive: true });
+    await writeFile(join(dir, autoDmFilePath(key, kind)), bytes, { mode: 0o600 });
+    return;
+  }
+  await put(autoDmFilePath(key, kind), Buffer.from(bytes), { access: 'private', contentType: mimeOf(kind), addRandomSuffix: false, allowOverwrite: false });
+}
+
+/** A rule's file bytes, or null when there is no such file. */
+export async function loadAutoDmFile(key: string, kind: FileKind): Promise<ReadableStream<Uint8Array> | null> {
+  if (!isFileKey(key) || !storeConfigured()) return null;
+  const dir = localDir();
+  if (dir) {
+    const bytes = await readFile(join(dir, autoDmFilePath(key, kind))).catch(() => null);
+    return bytes ? new Response(bytes).body : null;
+  }
+  const result = await get(autoDmFilePath(key, kind), { access: 'private' });
+  return result && result.statusCode === 200 ? result.stream : null;
+}
+
+export async function deleteAutoDmFile(key: string, kind: FileKind): Promise<void> {
+  if (!isFileKey(key)) return;
+  const dir = localDir();
+  if (dir) {
+    await rm(join(dir, autoDmFilePath(key, kind)), { force: true });
+    return;
+  }
+  await del(autoDmFilePath(key, kind));
 }
 
 const CHANNELS_PATH = 'channels.json';

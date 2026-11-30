@@ -15,7 +15,7 @@ import { recentMedia, subscribeAccountWebhooks, type RecentMedia } from '../lib/
 import { EditError } from '../lib/overrides.js';
 import { parseSchedule } from '../lib/schedule.js';
 import { scheduleData } from '../lib/schedule-source.js';
-import { loadAutoDm, loadChannels, loadClients, saveAutoDm, storeConfigured } from '../lib/store.js';
+import { deleteAutoDmFile, loadAutoDm, loadChannels, loadClients, saveAutoDm, storeConfigured } from '../lib/store.js';
 
 const MAX_BODY_BYTES = 8 * 1024;
 const plannedBrands = (): string[] => parseSchedule(scheduleData).map((p) => p.brand ?? 'default');
@@ -141,9 +141,11 @@ export async function DELETE(request: Request): Promise<Response> {
 
   try {
     const { file, etag } = await loadAutoDm();
-    const { file: next, removed } = deleteAutoDmRule(file, id);
+    const { file: next, removed, rule: gone } = deleteAutoDmRule(file, id);
     if (!removed) return json(404, { error: 'Auto-DM rule not found' });
     await saveAutoDm(next, etag);
+    // The rule's file goes with it.
+    if (gone?.file) await deleteAutoDmFile(gone.file.key, gone.file.kind).catch(() => undefined);
     return json(200, { ok: true });
   } catch (error) {
     if (error instanceof EditError) return json(error.status, { error: error.message });
