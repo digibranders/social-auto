@@ -320,36 +320,6 @@ export async function sendDirectMessage(userId: string, token: string, recipient
   return { messageId: typeof body['message_id'] === 'string' ? body['message_id'] : null };
 }
 
-/** The words on a button: Instagram allows at most 20 characters. */
-export const BUTTON_TITLE_MAX = 20;
-/** The words above a button: Instagram allows at most 640 characters. */
-export const BUTTON_TEXT_MAX = 640;
-
-/**
- * Sends a message with one button that opens a web address (Instagram's button template), to a comment (the one-shot private reply) or to a person. The button title is
- * what the person reads instead of the address. Whether Instagram takes a button inside a private reply is not documented, so the caller falls back to a plain message
- * when this is refused.
- */
-export async function sendLinkButton(
-  userId: string,
-  token: string,
-  recipient: { comment_id: string } | { id: string },
-  text: string,
-  button: { title: string; url: string },
-): Promise<{ messageId: string | null }> {
-  if (text.length > BUTTON_TEXT_MAX) throw new InstagramApiError('send link button', `the text is ${text.length} characters; a button message takes at most ${BUTTON_TEXT_MAX}`);
-  const params = new URLSearchParams({ access_token: token });
-  const body = await graph('send link button', `/${userId}/messages?${params}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      recipient,
-      message: { attachment: { type: 'template', payload: { template_type: 'button', text, buttons: [{ type: 'web_url', url: button.url, title: button.title.slice(0, BUTTON_TITLE_MAX) }] } } },
-    }),
-  });
-  return { messageId: typeof body['message_id'] === 'string' ? body['message_id'] : null };
-}
-
 /**
  * Sends a file or a picture as an attachment in a direct DM, from its public address (Instagram fetches it). Only to a person who can be messaged directly (not the one-shot
  * private reply to a comment, where whether an attachment is allowed is not documented): the caller sends the file's address in the text as well and ignores a refusal here.
