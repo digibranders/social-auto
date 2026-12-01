@@ -385,3 +385,16 @@ export async function replyToComment(commentId: string, token: string, message: 
   const body = await graph('reply to comment', `/${commentId}/replies`, { method: 'POST', body: form });
   return { id: typeof body['id'] === 'string' ? body['id'] : null };
 }
+
+/**
+ * Whether the saved token is allowed to message (instagram_business_manage_messages): the conversations list is the lightest call that needs that permission.
+ * Any refusal or failure counts as "cannot send", so a screen never promises DMs the account would not send.
+ */
+export async function canSendMessages(userId: string, token: string): Promise<boolean> {
+  try {
+    await graph('messaging check', `/${userId}/conversations?${new URLSearchParams({ platform: 'instagram', limit: '1', access_token: token })}`);
+    return true;
+  } catch {
+    return false;
+  }
+}

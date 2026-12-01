@@ -7,7 +7,7 @@
  */
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 
-const PORT = 4042;
+const PORT = Number(process.env['FAKE_INSTAGRAM_PORT'] ?? 4042);
 const BASE = `http://127.0.0.1:${PORT}`;
 const CODE = 'fake-ig-code';
 const SHORT_TOKEN = 'fake-ig-short-token';
@@ -17,11 +17,19 @@ const ACCOUNT = { user_id: '17841400000000001', username: 'acme_foods' };
 const containers = new Map<string, { image: string; caption: string }>();
 const published: Array<{ account: string; image: string; caption: string }> = [];
 let renewals = 0;
+/** What Auto-DM did: the account subscribed to webhooks, DMs and attachments sent, public replies posted. */
+const subscribed: string[] = [];
+const messages: Array<{ account: string; to: unknown; message: unknown }> = [];
+const replies: Array<{ comment: string; message: string }> = [];
+const FAKE_MEDIA = [
+  { id: '17900000000000001', caption: 'Diwali sweets are here', timestamp: '2026-11-30T09:00:00+0000' },
+  { id: '17900000000000002', caption: 'New brochure', timestamp: '2026-11-28T09:00:00+0000' },
+];
 
-async function form(req: IncomingMessage): Promise<URLSearchParams> {
+async function text(req: IncomingMessage): Promise<string> {
   const chunks: Buffer[] = [];
   for await (const chunk of req) chunks.push(chunk as Buffer);
-  return new URLSearchParams(Buffer.concat(chunks).toString());
+  return Buffer.concat(chunks).toString();
 }
 
 function send(res: ServerResponse, status: number, data: unknown): void {
@@ -36,7 +44,8 @@ createServer(async (req, res) => {
   const url = new URL(req.url ?? '/', BASE);
   const route = `${req.method} ${url.pathname}`;
   try {
-    const body = req.method === 'POST' ? await form(req) : new URLSearchParams();
+    const raw = req.method === 'POST' ? await text(req) : '';
+    const body = new URLSearchParams(raw.startsWith('{') ? '' : raw);
     if (route === 'GET /oauth/authorize') {
       const redirect = url.searchParams.get('redirect_uri');
       const state = url.searchParams.get('state');
@@ -66,12 +75,32 @@ createServer(async (req, res) => {
       renewals += 1;
       return send(res, 200, { access_token: LONG_TOKEN, token_type: 'bearer', expires_in: 5_183_944 });
     }
-    if (route === 'GET /__state') return send(res, 200, { published, renewals });
+    if (route === 'GET /__state') return send(res, 200, { published, renewals, subscribed, messages, replies });
 
     const path = url.pathname.replace(/^\/v23\.0/, '');
     if (!known(url.searchParams.get('access_token')) && !known(body.get('access_token'))) return refused(res, 'invalid access token');
     if (req.method === 'GET' && path === '/me') return send(res, 200, { user_id: ACCOUNT.user_id, username: ACCOUNT.username });
     if (req.method === 'GET' && /^\/container\d+$/.test(path)) return send(res, 200, { status_code: 'FINISHED', id: path.slice(1) });
+    // Auto-DM: the post list, the messaging-permission check, webhook subscription, DMs and public replies.
+    const account = /^\/(\d+)\/(media|conversations|subscribed_apps|messages)$/.exec(path);
+    if (account && account[1] === ACCOUNT.user_id) {
+      if (req.method === 'GET' && account[2] === 'media') return send(res, 200, { data: FAKE_MEDIA });
+      if (req.method === 'GET' && account[2] === 'conversations') return send(res, 200, { data: [] });
+      if (req.method === 'POST' && account[2] === 'subscribed_apps') {
+        subscribed.push(body.get('subscribed_fields') ?? '');
+        return send(res, 200, { success: true });
+      }
+      if (req.method === 'POST' && account[2] === 'messages') {
+        const sent = JSON.parse(raw) as { recipient?: unknown; message?: unknown };
+        messages.push({ account: account[1], to: sent.recipient, message: sent.message });
+        return send(res, 200, { recipient_id: 'igsid-1', message_id: `mid${messages.length}` });
+      }
+    }
+    const reply = /^\/([\w-]+)\/replies$/.exec(path);
+    if (req.method === 'POST' && reply) {
+      replies.push({ comment: reply[1] as string, message: body.get('message') ?? '' });
+      return send(res, 200, { id: `reply${replies.length}` });
+    }
     const media = /^\/(\d+)\/media$/.exec(path);
     if (req.method === 'POST' && media) {
       if (media[1] !== ACCOUNT.user_id) return refused(res, 'unknown account');

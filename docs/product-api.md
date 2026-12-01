@@ -33,6 +33,7 @@ Authorization: Bearer <product key>
 - `POST /api/v1/site-jobs` `{externalId, site, networks?, page?, weeks?, postsPerWeek?, weekdays?, startDate?, endDate?}` and `GET /api/v1/site-jobs?externalId=[&jobId=]`: read a customer's website and write posts for it, see [Writing posts from a website](#writing-posts-from-a-website-site-jobs).
 - `GET` / `PUT /api/v1/schedule` the days of the week each channel posts on (see below)
 
+- `GET|POST|PATCH|DELETE /api/v1/autodm`, `GET /api/v1/autodm/posts`, `PUT|DELETE /api/v1/autodm/file`: the customer's own Instagram Auto-DM rules (a keyword in a comment sends the commenter a DM), see [autodm-api-contract.md](autodm-api-contract.md). A customer only reaches the rules of her own workspace (`404 NOT_FOUND` otherwise); creating needs a connected Instagram account (`409 CHANNEL_NOT_CONNECTED`) and a workspace holds at most 25 rules (`409 OVER_LIMIT`).
 - `GET|POST /api/v1/posters`: the drawn pictures the customer approves or rejects, see [Pictures to approve](#pictures-to-approve).
 - `GET|POST /api/v1/facts` and `GET|POST /api/v1/batches`: the facts found on the website and the written posts, which the customer decides on before anything is drawn, see [Facts and written posts](#facts-and-written-posts).
 
