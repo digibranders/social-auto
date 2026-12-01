@@ -167,15 +167,20 @@ export async function instagramAccount(userId: string, token: string, today: str
 
 // ---- Facebook -------------------------------------------------------------------------------------------------------------------------------
 
-/** One Page post: reactions, comments and shares need no new permission; reach and clicks need read_insights. */
+/**
+ * One Page post: reactions and shares need pages_read_engagement; reach and clicks need read_insights. The comment count is read apart, because Meta only
+ * gives it with pages_read_user_content (or Page Public Content Access), which we do not ask for: asked in the same request, its refusal took the likes
+ * and shares down with it. Reconnecting cannot fix that one, so a refusal there is not a `need`.
+ */
 export async function facebookPost(postId: string, pageToken: string, fetcher: Fetch = fetch): Promise<PostReading> {
-  const basic = await graph(fetcher, 'Facebook post', `${FACEBOOK_GRAPH}/${postId}?${new URLSearchParams({ fields: 'message,permalink_url,shares,reactions.summary(true).limit(0),comments.summary(true).limit(0)', access_token: pageToken })}`);
+  const basic = await graph(fetcher, 'Facebook post', `${FACEBOOK_GRAPH}/${postId}?${new URLSearchParams({ fields: 'message,permalink_url,shares,reactions.summary(true).limit(0)', access_token: pageToken })}`);
   const numbers: PostNumbers = {};
   if (basic.refusal) return { numbers, needs: basic.refusal.permission ? ['reconnect'] : [] };
-  const summary = (key: string): number | undefined => count(((basic.body[key] as Json | undefined)?.['summary'] as Json | undefined)?.['total_count']);
-  put(numbers, 'likes', summary('reactions'));
-  put(numbers, 'comments', summary('comments'));
+  const summary = (body: Json, key: string): number | undefined => count(((body[key] as Json | undefined)?.['summary'] as Json | undefined)?.['total_count']);
+  put(numbers, 'likes', summary(basic.body, 'reactions'));
   put(numbers, 'shares', count((basic.body['shares'] as Json | undefined)?.['count']));
+  const comments = await graph(fetcher, 'Facebook comments', `${FACEBOOK_GRAPH}/${postId}?${new URLSearchParams({ fields: 'comments.summary(true).limit(0)', access_token: pageToken })}`);
+  if (!comments.refusal) put(numbers, 'comments', summary(comments.body, 'comments'));
   const needs: Need[] = [];
   // Meta retired the "impressions" metrics for Pages in favour of "media views"; reach is the unique count of those.
   const insights = await graph(fetcher, 'Facebook post insights', `${FACEBOOK_GRAPH}/${postId}/insights?${new URLSearchParams({ metric: 'post_total_media_view_unique,post_media_view', access_token: pageToken })}`);

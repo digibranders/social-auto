@@ -69,6 +69,26 @@ test('a Facebook post gives reactions, comments and shares with no new permissio
   assert.deepEqual(full.numbers, { likes: 1, reach: 300, views: 450, clicks: 21 });
 });
 
+test('a refused comment count does not take the other Facebook numbers with it, and is not a reason to reconnect', async () => {
+  const seen: string[] = [];
+  const commentsRefused = { error: { code: 10, message: "(#10) This endpoint requires the 'pages_read_user_content' permission or the 'Page Public Content Access' feature." } };
+  const log = mock.method(console, 'log', () => undefined);
+  try {
+    const reading = await facebookPost('7_1', 'tok', fakeFetch([
+      [/fields=comments/, 400, commentsRefused],
+      [/metric=post_clicks/, 200, { data: [{ name: 'post_clicks', values: [{ value: 3 }] }] }],
+      [/\/7_1\/insights/, 200, { data: [{ name: 'post_total_media_view_unique', values: [{ value: 40 }] }, { name: 'post_media_view', values: [{ value: 55 }] }] }],
+      [/\/7_1\?/, 200, { message: 'Hi', permalink_url: 'https://fb/1', shares: { count: 2 }, reactions: { summary: { total_count: 9 } } }],
+    ], seen));
+    assert.deepEqual(reading.numbers, { likes: 9, shares: 2, reach: 40, views: 55, clicks: 3 });
+    assert.deepEqual(reading.needs, []);
+    assert.equal(reading.permalink, 'https://fb/1');
+  } finally {
+    log.mock.restore();
+  }
+  assert.equal(seen.some((url) => /fields=message[^&]*comments/.test(url)), false, 'the comment count is no longer asked for with the rest');
+});
+
 test('a refusal from Facebook is written to the log with its code and message, and never the token', async () => {
   const lines: string[] = [];
   const log = mock.method(console, 'log', (line: unknown) => { lines.push(String(line)); });
