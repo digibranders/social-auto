@@ -38,12 +38,26 @@ export function refusalOf(body: Json): Refusal | null {
   return permission || followers || retired ? { permission, followers, retired } : null;
 }
 
+/**
+ * The log line for a refusal. A refusal is not an error (the rest of the numbers are kept), so without this line a number that is quietly missing
+ * cannot be traced. It carries Meta's code and message only, never the address, which holds the token; anything long enough to be a token is cut out.
+ */
+export function refusedLine(source: string, error: unknown): string {
+  const e = typeof error === 'object' && error !== null ? (error as Json) : {};
+  const code = typeof e['code'] === 'number' ? e['code'] : '?';
+  const message = String(e['message'] ?? '').replace(/[A-Za-z0-9_-]{30,}/g, '…').replace(/\s+/g, ' ').slice(0, 200);
+  return `analytics refused: ${source}: code ${code}: ${message}`;
+}
+
 export async function graph(fetcher: Fetch, source: string, url: string): Promise<{ body: Json; refusal: Refusal | null }> {
   const response = await fetcher(url, { signal: AbortSignal.timeout(30_000) });
   const body = (await response.json().catch(() => ({}))) as Json;
   if (response.ok && !body['error']) return { body, refusal: null };
   const refusal = refusalOf(body);
-  if (refusal) return { body, refusal };
+  if (refusal) {
+    console.log(refusedLine(source, body['error']));
+    return { body, refusal };
+  }
   throw new AnalyticsFetchError(source, JSON.stringify(body['error'] ?? body));
 }
 
