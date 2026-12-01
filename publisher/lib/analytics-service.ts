@@ -46,5 +46,7 @@ export async function runAnalyticsCheck(now: number, options: CheckOptions = {})
   });
   await saveAnalytics(result.file, etag);
   for (const failure of result.report.failures) console.error(`analytics ${failure.id}: ${failure.reason}`);
+  // One line per run, so a run that read nothing for a network can be told from a run that did not happen.
+  console.log(`analytics check: ${result.report.posts} posts read, ${result.report.accounts} accounts read, ${result.report.failures.length} failed`);
   return result.report;
 }

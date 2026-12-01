@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
-import { facebookAccount, facebookPost, googleLocation, instagramAccount, instagramPost } from './analytics-fetch.ts';
+import { mock, test } from 'node:test';
+import { facebookAccount, facebookPost, googleLocation, instagramAccount, instagramPost, refusedLine } from './analytics-fetch.ts';
 
 type Route = [match: RegExp, status: number, body: unknown];
 function fakeFetch(routes: Route[], seen: string[] = []): typeof fetch {
@@ -67,6 +67,25 @@ test('a Facebook post gives reactions, comments and shares with no new permissio
     [/\/7_1\?/, 200, { reactions: { summary: { total_count: 1 } } }],
   ]));
   assert.deepEqual(full.numbers, { likes: 1, reach: 300, views: 450, clicks: 21 });
+});
+
+test('a refusal from Facebook is written to the log with its code and message, and never the token', async () => {
+  const lines: string[] = [];
+  const log = mock.method(console, 'log', (line: unknown) => { lines.push(String(line)); });
+  try {
+    const reading = await facebookPost('7_1', 'SECRETTOKEN1234567890123456789012345678901234', fakeFetch([[/\/7_1\/insights/, 400, refusal], [/\/7_1\?/, 200, { reactions: { summary: { total_count: 1 } } }]]));
+    assert.deepEqual(reading.needs, ['reconnect']);
+  } finally {
+    log.mock.restore();
+  }
+  assert.equal(lines.length, 1);
+  assert.match(lines[0] ?? '', /^analytics refused: Facebook post insights: code 10: .*permission/);
+  assert.equal((lines[0] ?? '').includes('SECRETTOKEN'), false);
+});
+
+test('a refusal line cuts out anything long enough to be a token, and copes with a missing error', () => {
+  assert.equal(refusedLine('Facebook post', { code: 190, message: 'Invalid token EAABsbCS1iHgBO0abcdefghijklmnopqrstuvwxyz0123456789 given' }), 'analytics refused: Facebook post: code 190: Invalid token … given');
+  assert.equal(refusedLine('Facebook post', undefined), 'analytics refused: Facebook post: code ?: ');
 });
 
 test('a Facebook page gives followers, and daily reach with read_insights', async () => {
