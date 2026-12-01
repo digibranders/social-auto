@@ -62,6 +62,15 @@ async function uploadRuleFile(ruleId: string, file: File): Promise<void> {
   if (!response.ok) throw new Error(typeof body?.error === 'string' ? body.error : `The file could not be sent (${response.status})`);
 }
 
+/** One labelled field: the name above, the control, and an optional line of help under it. */
+function field(name: string, control: HTMLElement, hint?: string): HTMLElement {
+  return h('label', { class: 'autodm-field' }, h('span', { class: 'field-name' }, name), control, hint ? h('span', { class: 'field-hint' }, hint) : null);
+}
+
+function group(title: string, ...children: Array<HTMLElement | null>): HTMLElement {
+  return h('section', { class: 'autodm-group' }, h('h3', {}, title), ...children);
+}
+
 function shortPostLabel(post: RecentPostView): string {
   const day = post.timestamp ? post.timestamp.slice(0, 10) : '';
   const firstLine = post.caption.split('\n')[0]?.trim() ?? '';
@@ -112,9 +121,9 @@ export function autoDmPanel(client: ClientSummary): HTMLElement {
 
   const postPickerBox = h(
     'div',
-    { hidden: '' },
-    h('label', { class: 'label' }, 'Choose a recent post / reel', postPicker),
-    h('label', { class: 'label' }, 'Post / Reel Media ID', mediaIdInput),
+    { class: 'autodm-sub', hidden: '' },
+    field('Choose a recent post or reel', postPicker),
+    field('Or paste its Media ID', mediaIdInput),
   );
 
   postPicker.addEventListener('change', () => {
@@ -241,7 +250,7 @@ export function autoDmPanel(client: ClientSummary): HTMLElement {
 
         return h(
           'div',
-          { class: 'channel-row' },
+          { class: 'autodm-rule' },
           h(
             'div',
             { class: 'channel-meta' },
@@ -336,17 +345,18 @@ export function autoDmPanel(client: ClientSummary): HTMLElement {
       : h('p', { class: 'bad-text' }, 'Connect an Instagram Business or Creator account on the Channels tab before Auto-DM can send replies.'),
     h(
       'div',
-      { class: 'website-card' },
-      h('label', { class: 'label' }, 'Apply to', scopeSelect),
-      postPickerBox,
-      h('label', { class: 'label' }, 'Trigger keyword(s) (comma-separated)', keywordInput),
-      h('label', { class: 'label' }, 'DM message & link', messageInput),
-      h('label', { class: 'label' }, 'File to send (optional: a PDF, JPG or PNG, up to 8 MB; its link goes in the DM)', fileInput),
-      h('label', { class: 'label' }, 'Public comment reply (optional)', commentReplyInput),
-      h('label', { class: 'status-line' }, requireFollowInput, 'Require follow before sending link (2-step button)'),
-      h('div', { class: 'actions' }, addBtn),
-      statusEl,
+      { class: 'autodm-form' },
+      group('When it sends', field('Apply to', scopeSelect), postPickerBox, field('Trigger keywords', keywordInput, 'Separate several with commas. The rule fires when a comment contains one of them.')),
+      group(
+        'What it sends',
+        field('Private message', messageInput, 'The text, and the link if you want to send one. Up to 1,000 characters.'),
+        field('File (optional)', fileInput, 'A PDF, JPG or PNG up to 8 MB. Its link is added to the message.'),
+        field('Public reply under the comment (optional)', commentReplyInput),
+      ),
+      h('label', { class: 'check-row' }, requireFollowInput, h('span', { class: 'option-text' }, h('b', {}, 'Ask them to follow first'), h('span', { class: 'muted' }, 'They get a button first, and the link is sent only after they follow your account.'))),
+      h('div', { class: 'autodm-submit' }, addBtn, statusEl),
     ),
+    h('h3', { class: 'autodm-rules-title' }, 'Your rules'),
     listEl,
   );
 }
