@@ -454,6 +454,27 @@ dialog::backdrop { background: rgb(0 0 0 / 60%); }
 .dd-item[aria-selected='true'] { font-weight: 600; }
 
 .website-card { margin-bottom: 14px; }
+
+/* Auto-DM tab: a stacked form in three groups, and the rules under it */
+.autodm-form { display: grid; gap: 14px; margin-top: 10px; max-width: 760px; }
+.autodm-group { display: grid; gap: 14px; padding: 16px; background: var(--panel); border: 1px solid var(--cell-border); border-radius: var(--radius); }
+.autodm-group h3 { margin: 0; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+.autodm-sub { display: grid; gap: 14px; }
+.autodm-sub[hidden] { display: none; }
+.autodm-field { display: grid; gap: 6px; min-width: 0; }
+.field-name { font-size: 0.85rem; font-weight: 600; }
+.field-hint { font-size: 0.78rem; color: var(--muted); }
+.autodm-form .link-field { flex: none; width: 100%; box-sizing: border-box; background: var(--cell); }
+.autodm-form textarea.link-field { min-height: 110px; resize: vertical; line-height: 1.45; }
+.autodm-form input[type='file'].link-field { padding: 6px; }
+.autodm-form input[type='file']::file-selector-button { font: inherit; font-size: 0.8rem; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 5px 12px; margin-right: 10px; cursor: pointer; }
+.autodm-form input[type='file']::file-selector-button:hover { background: var(--surface-hover); }
+.autodm-submit { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; }
+.autodm-submit p { margin: 0; }
+.autodm-rules-title { margin: 22px 0 4px; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+.autodm-rule { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 14px; align-items: center; padding: 14px 0; border-top: 1px solid var(--cell-border); }
+.autodm-rule .channel-meta { gap: 4px; overflow-wrap: anywhere; }
+@media (max-width: 640px) { .autodm-rule { grid-template-columns: 1fr; } }
 .website-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .website-row .text-input { flex: 1 1 260px; min-width: 0; }
 
