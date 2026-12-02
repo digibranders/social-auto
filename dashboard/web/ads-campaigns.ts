@@ -180,6 +180,12 @@ function campaignPanel(client: ClientSummary, c: CampaignData, ctx: CampaignsCon
   if (c.state === 'in-review' || c.state === 'delivering') buttons.push(button('Pause', 'btn btn-danger', () => act({ action: 'pause' }, 'Pausing…')));
   if (c.state === 'paused') buttons.push(button('Switch on again', 'btn btn-primary', () => act({ action: 'resume' }, 'Switching on…')));
   if (c.state === 'error' && c.onMeta === false && c.approvedBy) buttons.push(button('Try sending again', 'btn', () => act({ action: 'send' }, 'Sending to Meta…')));
+  if (c.state === 'error' && c.onMeta) {
+    buttons.push(button('Try sending again', 'btn', () => act({ action: 'send' }, 'Sending to Meta…')));
+    buttons.push(button('Start over (remove from Meta)', 'btn btn-quiet btn-danger', () => {
+      if (confirm('Remove what the failed send made on Meta (it is all paused) and make this a draft again? Nothing is deleted if anything is running.')) act({ action: 'startOver' }, 'Removing from Meta…');
+    }));
+  }
 
   const approvedNote = c.state === 'approved' ? h('p', { class: 'good-text' }, `Approved by ${c.approvedBy ?? 'staff'}. This exact version can be sent. Any change takes the approval back.`) : null;
   const problems = editable && c.problems.length > 0 ? h('div', { class: 'note' }, h('b', {}, 'Before it can be approved:'), h('ul', {}, ...c.problems.map((p) => h('li', {}, p.message)))) : null;
