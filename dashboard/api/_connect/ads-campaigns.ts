@@ -5,6 +5,7 @@
  * talks to Meta, through a secret the browser never sees.
  */
 import { describeError, json } from '../../lib/http.js';
+import { PUBLISHING_OFF_MESSAGE, publishingEnabled } from '../../lib/publishing.js';
 import { isSameOrigin, isSignedIn } from '../../lib/security.js';
 
 const JSON_LIMIT = 16 * 1024;
@@ -21,6 +22,16 @@ async function relay(request: Request, path: string, query: string, contentType:
   if (Number(request.headers.get('content-length') ?? 0) > limit) return json(413, { error: 'That is too large' });
   const body = new Uint8Array(await request.arrayBuffer());
   if (body.length > limit) return json(413, { error: 'That is too large' });
+  // Anything that can start or change spending is behind the publishing switch; only the actions that stop spending always work.
+  let action: unknown = null;
+  if (contentType === 'application/json') {
+    try {
+      action = (JSON.parse(new TextDecoder().decode(body)) as { action?: unknown } | null)?.action;
+    } catch {
+      return json(400, { error: 'The request is not valid' });
+    }
+  }
+  if (action !== 'pause' && action !== 'pauseAll' && !publishingEnabled()) return json(503, { error: PUBLISHING_OFF_MESSAGE });
   try {
     const response = await fetch(new URL(`${path}${query}`, target), { method: 'POST', headers: { Authorization: `Bearer ${secret}`, 'Content-Type': contentType }, body, signal: AbortSignal.timeout(TIMEOUT_MS) });
     const answer = (await response.json().catch(() => null)) as Record<string, unknown> | null;
