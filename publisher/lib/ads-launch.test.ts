@@ -309,8 +309,9 @@ test('Meta calls read back states, city keys and results per ad, counting WhatsA
   assert.ok(states[1]?.endTime);
   assert.equal(states[0]?.lifetimeBudget, null);
   assert.equal((await readStates(TOKEN, [made.meta.campaignId!]))[0]?.lifetimeBudget, null);
-  const strict = fake.handle('GET', '/', { access_token: TOKEN, ids: Object.values(made.meta.ads)[0]!, fields: 'status,end_time' });
-  assert.equal(strict[0], 400);
+  assert.equal(fake.handle('GET', `/${Object.values(made.meta.ads)[0]!}`, { access_token: TOKEN, fields: 'status,end_time' })[0], 400);
+  // Meta (v26 and later) refuses the several-ids form altogether.
+  assert.equal(fake.handle('GET', '/', { access_token: TOKEN, ids: made.meta.campaignId!, fields: 'status' })[0], 400);
   fake.effective.set(made.meta.campaignId!, 'WITH_ISSUES');
   assert.equal((await readStates(TOKEN, [made.meta.campaignId!]))[0]?.effectiveStatus, 'WITH_ISSUES');
   const [first, second] = Object.values(made.meta.ads);
