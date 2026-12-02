@@ -26,7 +26,7 @@ import {
   type CampaignPatch,
 } from '../../lib/ads-service.js';
 import { adsFor, AdsApiError } from '../../lib/ads.js';
-import { CampaignError } from '../../lib/ads-campaign.js';
+import { CampaignError, MAX_RADIUS_KM, MIN_RADIUS_KM } from '../../lib/ads-campaign.js';
 import { describeError, isAuthorized, json } from '../../lib/http.js';
 import { loadAds, loadAdsCampaigns, storeConfigured } from '../../lib/store.js';
 
@@ -46,7 +46,7 @@ function patchOf(raw: unknown): CampaignPatch | string {
   const out: CampaignPatch = {};
   if (p['name'] !== undefined) { const v = text(p['name'], 80); if (!v) return 'name must be text up to 80 characters'; out.name = v; }
   if (p['areaName'] !== undefined) { const v = text(p['areaName'], 60); if (!v) return 'areaName must be text up to 60 characters'; out.areaName = v; }
-  if (p['radiusKm'] !== undefined) { const v = num(p['radiusKm'], 1, 50); if (v === null) return 'radiusKm must be 1 to 50'; out.radiusKm = v; }
+  if (p['radiusKm'] !== undefined) { const v = num(p['radiusKm'], MIN_RADIUS_KM, MAX_RADIUS_KM); if (v === null) return `radiusKm must be ${MIN_RADIUS_KM} to ${MAX_RADIUS_KM}`; out.radiusKm = v; }
   if (p['ageMin'] !== undefined) { const v = whole(p['ageMin'], 18, 65); if (v === null) return 'ageMin must be a whole number from 18 to 65'; out.ageMin = v; }
   if (p['ageMax'] !== undefined) { const v = whole(p['ageMax'], 18, 65); if (v === null) return 'ageMax must be a whole number from 18 to 65'; out.ageMax = v; }
   if (p['totalBudget'] !== undefined) { const v = num(p['totalBudget'], 1, 1_000_000); if (v === null) return 'totalBudget must be a number of rupees'; out.totalBudget = v; }
@@ -93,7 +93,7 @@ export async function POST(request: Request): Promise<Response> {
         if (!needBrand) return bad('brand is required');
         const name = text(body['name'], 80);
         const areaName = text(body['areaName'], 60);
-        const radiusKm = num(body['radiusKm'], 1, 50);
+        const radiusKm = num(body['radiusKm'], MIN_RADIUS_KM, MAX_RADIUS_KM);
         const ageMin = whole(body['ageMin'], 18, 65);
         const ageMax = whole(body['ageMax'], 18, 65);
         const totalBudget = num(body['totalBudget'], 1, 1_000_000);

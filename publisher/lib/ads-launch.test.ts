@@ -39,7 +39,7 @@ function connection(overrides: Partial<AdsConnection> = {}): AdsConnection {
 function campaign(overrides: Partial<Campaign> = {}): Campaign {
   return {
     id: 'cmp-1', brand: 'acme', name: 'Diwali offer', goal: 'whatsapp', state: 'draft', createdAt: '2026-12-04T05:00:00.000Z', updatedAt: '2026-12-04T05:00:00.000Z',
-    area: { name: 'Pune', metaKey: '2316659', radiusKm: 8 }, ageMin: 24, ageMax: 55, totalBudget: 5000, startDate: '2026-12-05', endDate: '2026-12-14',
+    area: { name: 'Pune', metaKey: '2316659', radiusKm: 20 }, ageMin: 24, ageMax: 55, totalBudget: 5000, startDate: '2026-12-05', endDate: '2026-12-14',
     ideas: [{ id: 'A', title: 'Own site', why: 'x' }],
     ads: [
       { id: 'ad-1', idea: 'A', headline: 'Your own site', text: 'No listing fees. Set up for ₹0.', imageKey: 'a'.repeat(32), enabled: true },
@@ -135,7 +135,7 @@ test('approval covers exactly what would be sent: any change to words, picture, 
   const changes: Array<(c: Campaign) => Campaign> = [
     (c) => ({ ...c, totalBudget: c.totalBudget + 1 }),
     (c) => ({ ...c, endDate: '2026-12-15' }),
-    (c) => ({ ...c, area: { ...c.area, radiusKm: 9 } }),
+    (c) => ({ ...c, area: { ...c.area, radiusKm: 21 } }),
     (c) => ({ ...c, ads: c.ads.map((a, i) => (i === 0 ? { ...a, text: a.text + '!' } : a)) }),
     (c) => ({ ...c, ads: c.ads.map((a, i) => (i === 0 ? { ...a, imageKey: 'c'.repeat(32) } : a)) }),
     (c) => ({ ...c, ads: c.ads.map((a, i) => (i === 2 ? { ...a, enabled: true, imageKey: 'd'.repeat(32) } : a)) }),
@@ -204,7 +204,7 @@ test('nothing is sent when the approval no longer holds, the cap is passed, ever
   await assert.rejects(createOnMeta(edited, context(edited, file)), (e: unknown) => e instanceof CampaignError && e.code === 'NOT_APPROVED');
   await assert.rejects(createOnMeta(done, context(done, { ...file, pausedAll: true })), (e: unknown) => e instanceof CampaignError && e.code === 'PAUSED_ALL');
   await assert.rejects(createOnMeta(done, context(done, fileWithCap(4000))), (e: unknown) => e instanceof CampaignError && e.code === 'NOT_READY');
-  const noCity = approved(campaign({ area: { name: 'Pune', metaKey: null, radiusKm: 8 } }), file);
+  const noCity = approved(campaign({ area: { name: 'Pune', metaKey: null, radiusKm: 20 } }), file);
   await assert.rejects(createOnMeta(noCity, context(noCity, file)), /Choose the city/);
   await assert.rejects(createOnMeta(campaign(), context(campaign(), file)), (e: unknown) => e instanceof CampaignError && e.code === 'CONFLICT');
   assert.equal(fake.calls.filter((c) => c.startsWith('POST')).length, 0, 'not one call that changes anything reached Meta');

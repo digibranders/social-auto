@@ -10,7 +10,7 @@ const DAY = 86_400_000;
 function live(overrides: Partial<Campaign> = {}): Campaign {
   return {
     id: 'cmp-1', brand: 'acme', name: 'Diwali offer', goal: 'whatsapp', state: 'delivering', createdAt: 'x', updatedAt: 'x',
-    area: { name: 'Pune', metaKey: '1', radiusKm: 8 }, ageMin: 24, ageMax: 55, totalBudget: 5000, startDate: '2026-12-05', endDate: '2026-12-14',
+    area: { name: 'Pune', metaKey: '1', radiusKm: 20 }, ageMin: 24, ageMax: 55, totalBudget: 5000, startDate: '2026-12-05', endDate: '2026-12-14',
     ideas: [],
     ads: ['ad-1', 'ad-2', 'ad-3'].map((id) => ({ id, idea: 'A', headline: `Headline ${id}`, text: 't', imageKey: 'a'.repeat(32), enabled: true })),
     approval: { at: 'x', by: 'staff', fingerprint: 'f' }, meta: { campaignId: 'C', adSetId: 'S', creatives: {}, ads: { 'ad-1': 'M1', 'ad-2': 'M2', 'ad-3': 'M3' } },

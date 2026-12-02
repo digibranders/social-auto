@@ -145,8 +145,9 @@ export class CampaignError extends Error {
 export const MIN_TOTAL_BUDGET = 500;
 export const MAX_DAYS = 31;
 export const MAX_ADS = 6;
-export const MIN_RADIUS_KM = 1;
-export const MAX_RADIUS_KM = 50;
+/** Meta's limits for a city: 10 to 50 miles. A smaller radius is refused when the ad set is made. */
+export const MIN_RADIUS_KM = 17;
+export const MAX_RADIUS_KM = 80;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const DAY_MS = 86_400_000;
 const IST_MS = 5.5 * 3_600_000;

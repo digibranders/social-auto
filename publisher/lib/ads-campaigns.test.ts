@@ -77,7 +77,7 @@ async function withAds(run: () => Promise<void>): Promise<void> {
 afterEach(() => mock.restoreAll());
 
 const act = (json: Record<string, unknown>, key: string | null = EDIT): Promise<Answer> => call(campaignsPost, '/api/ads-campaigns', { key, json });
-const NEW = { action: 'create', brand: 'acme-dental', name: 'Diwali offer', areaName: 'Pune', radiusKm: 8, ageMin: 24, ageMax: 55, totalBudget: 5000, brief: { business: 'Acme Dental', offer: 'Teeth cleaning from ₹499', audience: 'families', area: 'Pune' } };
+const NEW = { action: 'create', brand: 'acme-dental', name: 'Diwali offer', areaName: 'Pune', radiusKm: 20, ageMin: 24, ageMax: 55, totalBudget: 5000, brief: { business: 'Acme Dental', offer: 'Teeth cleaning from ₹499', audience: 'families', area: 'Pune' } };
 const create = (extra: Record<string, unknown> = {}): Promise<Answer> => act({ ...NEW, startDate: day(1), endDate: day(10), ...extra });
 const campaignOf = (a: Answer): Record<string, any> => a.body['campaign'] as Record<string, any>;
 
@@ -95,6 +95,8 @@ test('the staff endpoint needs the secret, a known action and valid input, and c
     assert.equal((await act({ action: 'dance' })).status, 400);
     assert.equal((await act({ action: 'create', brand: 'acme-dental' })).status, 400);
     assert.equal((await create({ radiusKm: 500 })).status, 400);
+    // Meta refuses a city radius under 10 miles (17 km): it is refused here, before anything is sent.
+    assert.equal((await create({ radiusKm: 8 })).status, 400);
     assert.equal((await create({ brief: { business: 'x' } })).status, 400);
     assert.equal((await create({ startDate: 'tomorrow' })).status, 400);
     const unknownCity = await create({ areaName: 'Atlantis' });
