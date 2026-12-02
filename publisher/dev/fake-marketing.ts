@@ -114,6 +114,8 @@ export class FakeMarketing {
       for (const id of (fields['ids'] ?? '').split(',')) {
         const o = this.objects.get(id);
         if (!o) return refuse(`object ${id} does not exist`);
+        // Meta refuses a field the object does not have: a budget and an end time exist on an ad set only.
+        if (o.kind !== 'adset' && /(^|,)(lifetime_budget|end_time)(,|$)/.test(fields['fields'] ?? '')) return refuse(`(#100) Tried accessing nonexisting field (${(fields['fields'] ?? '').includes('end_time') ? 'end_time' : 'lifetime_budget'}) on node type (${o.kind})`);
         out[id] = { id, status: o.status, effective_status: this.effective.get(id) ?? o.status, ...(o.fields['lifetime_budget'] ? { lifetime_budget: o.fields['lifetime_budget'] } : {}), ...(o.fields['end_time'] ? { end_time: o.fields['end_time'] } : {}) };
       }
       return [200, out];
