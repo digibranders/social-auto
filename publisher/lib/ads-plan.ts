@@ -40,7 +40,8 @@ const clip = (value: string, max: number): string => {
 
 /** The words that need no writer: three ideas, two ads each, built from the brief. */
 export function templateDraft(brief: Brief): Draft {
-  const { business, offer, area } = brief;
+  const { business, area } = brief;
+  const offer = brief.offer.trim().replace(/[.!?\s]+$/, '');
   const audience = brief.audience.trim();
   const ideas: AdIdea[] = [
     { id: 'A', title: 'Say what you offer', why: `Tells people near ${area} exactly what ${business} offers: ${clip(offer, 80)}.` },

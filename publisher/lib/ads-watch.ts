@@ -58,8 +58,8 @@ export function clearLosers(campaign: Campaign, results: Results): Array<{ adId:
   const best = priced.length > 0 ? Math.min(...priced.map((r) => r.perChat)) : null;
   const out: Array<{ adId: string; reason: string }> = [];
   for (const r of rows) {
-    if (r.chats === 0 && r.spend >= NO_CHAT_SPEND) out.push({ adId: r.ad.id, reason: `Ad ${r.ad.id} ("${r.ad.headline}") has spent ₹${Math.round(r.spend)} and brought no chats.` });
-    else if (best !== null && r.chats >= MIN_CHATS_TO_COMPARE && r.spend / r.chats >= best * WORSE_FACTOR) out.push({ adId: r.ad.id, reason: `Ad ${r.ad.id} ("${r.ad.headline}") costs ₹${Math.round(r.spend / r.chats)} a chat, ${WORSE_FACTOR} times or more the best ad's ₹${Math.round(best)}.` });
+    if (r.chats === 0 && r.spend >= NO_CHAT_SPEND) out.push({ adId: r.ad.id, reason: `The ad "${r.ad.headline}" has spent ₹${Math.round(r.spend)} and brought no chats.` });
+    else if (best !== null && r.chats >= MIN_CHATS_TO_COMPARE && r.spend / r.chats >= best * WORSE_FACTOR) out.push({ adId: r.ad.id, reason: `The ad "${r.ad.headline}" costs ₹${Math.round(r.spend / r.chats)} a chat, ${WORSE_FACTOR} times or more the best ad's ₹${Math.round(best)}.` });
   }
   // Never leave nothing running: keep the one with the most chats if every running ad would be paused.
   if (out.length >= running.length) {
@@ -93,7 +93,7 @@ export function watch(start: Campaign, states: readonly MetaObjectState[], insig
 
   // Rejected ads: say so once per ad. If every ad is rejected the campaign is rejected.
   const rejected = adStates.filter((a) => /DISAPPROVED|WITH_ISSUES/.test(a.state.effectiveStatus));
-  for (const a of rejected) raise(`rejected:${a.ours}`, 'An ad was rejected by Meta', `${label}: ad ${a.ours} was rejected or has issues. Edit its words and send a new campaign, or leave it off.`, 'high');
+  for (const a of rejected) raise(`rejected:${a.ours}`, 'An ad was rejected by Meta', `${label}: the ad "${campaign.ads.find((x) => x.id === a.ours)?.headline ?? a.ours}" was rejected or has issues. Edit its words and send a new campaign, or leave it off.`, 'high');
   if (adStates.length > 0 && rejected.length === adStates.length) campaign = logged({ ...campaign, state: 'rejected' }, 'system', 'Meta rejected every ad', now);
 
   const ended = now > endOfDay(campaign.endDate) || results.spend >= campaign.totalBudget * 0.995;

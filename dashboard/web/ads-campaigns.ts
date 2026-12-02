@@ -115,7 +115,7 @@ const stat = (value: string, label: string): HTMLElement => h('div', { class: 's
 
 function adEditor(c: CampaignData, ctx: CampaignsContext, locked: boolean, message: HTMLElement, run: ReturnType<typeof runner>): { node: HTMLElement; collect: () => Array<Record<string, unknown>> } {
   const rows: Array<() => Record<string, unknown>> = [];
-  const nodes = c.ads.map((ad) => {
+  const nodes = c.ads.map((ad, index) => {
     const flags = c.policies.find((p) => p.adId === ad.id)?.flags ?? [];
     const headline = input(ad.headline, { maxlength: '60', 'aria-label': 'Headline' });
     const text = h('textarea', { class: 'caption-input', rows: '3', maxlength: '400', 'aria-label': 'Text' });
@@ -127,7 +127,7 @@ function adEditor(c: CampaignData, ctx: CampaignsContext, locked: boolean, messa
     headline.disabled = text.disabled = on.disabled = locked;
     rows.push(() => ({ id: ad.id, headline: headline.value, text: text.value, enabled: on.checked }));
     const shown = safeHttpsUrl(ad.imageUrl, location.origin);
-    const picture = shown ? h('img', { class: 'ad-thumb', src: shown, alt: `Picture of ad ${ad.id}`, referrerpolicy: 'no-referrer' }) : h('div', { class: 'ad-thumb ad-thumb-empty' }, 'No picture');
+    const picture = shown ? h('img', { class: 'ad-thumb', src: shown, alt: `Picture of ad ${index + 1}`, referrerpolicy: 'no-referrer' }) : h('div', { class: 'ad-thumb ad-thumb-empty' }, 'No picture');
     const file = h('input', { type: 'file', accept: 'image/jpeg', class: 'visually-hidden' });
     file.addEventListener('change', () => {
       const chosen = file.files?.[0];
@@ -142,7 +142,7 @@ function adEditor(c: CampaignData, ctx: CampaignsContext, locked: boolean, messa
       { class: `ad-edit${ad.enabled ? '' : ' ad-off'}` },
       picture,
       h('div', { class: 'ad-fields' },
-        h('label', { class: 'check-row' }, on, h('span', {}, `Ad ${ad.id} · idea ${ad.idea}`)),
+        h('label', { class: 'check-row' }, on, h('span', {}, `Ad ${index + 1} · idea ${ad.idea}`)),
         headline,
         text,
         ...flags.map((f) => h('p', { class: 'bad-text small' }, f.message)),

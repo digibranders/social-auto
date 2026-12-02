@@ -1,12 +1,13 @@
 /**
  * A pretend Meta for local testing of paid-ads connect (and Facebook posting connect) with two Facebook users: it answers the
  * way the Graph API documentation says and refuses malformed requests. It proves OUR side works; it cannot prove Meta accepts it.
- * It creates nothing and spends nothing: it has no campaign routes at all.
+ * It also answers the Marketing API calls of a campaign (dev/fake-marketing.ts) with made-up objects; nothing is real and nothing is spent.
  *
  *   node --import ./dev/resolver.ts dev/fake-meta-ads.ts      (listens on 127.0.0.1:4042)
  *   GET /__login?user=steve|owner   who is "logged in" to Facebook from now on (default steve)
  *   GET /__state                    who is logged in, and the last authorize link's options
  */
+import { FakeMarketing } from './fake-marketing.ts';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 
 const PORT = 4042;
@@ -18,6 +19,7 @@ const USERS = {
 } as const;
 type UserKey = keyof typeof USERS;
 
+const marketing = new FakeMarketing(USERS.steve.adAccount.account_id, 'long-steve');
 let current: UserKey = 'steve';
 let lastAuthorize: Record<string, string | null> = {};
 
@@ -25,6 +27,13 @@ async function form(req: IncomingMessage): Promise<URLSearchParams> {
   const chunks: Buffer[] = [];
   for await (const chunk of req) chunks.push(chunk as Buffer);
   return new URLSearchParams(Buffer.concat(chunks).toString());
+}
+
+/** The body of a request as text plus its size, for multipart picture uploads where only the access token and the size matter. */
+async function rawBody(req: IncomingMessage): Promise<Buffer> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of req) chunks.push(chunk as Buffer);
+  return Buffer.concat(chunks);
 }
 
 function send(res: ServerResponse, status: number, data: unknown): void {
@@ -70,6 +79,33 @@ createServer(async (req, res) => {
       if (user && body.get('redirect_uri')) return send(res, 200, { access_token: `short-${user}` });
       return refused(res, 'bad code');
     }
+    // Marketing API: city search, ad objects, pictures, status changes and numbers, all with the owner's login.
+    if (url.pathname === '/search' || /^\/act_\d+\/(campaigns|adsets|adimages|adcreatives|ads|insights)$/.test(url.pathname) || (req.method === 'POST' && /^\/\d+$/.test(url.pathname)) || (req.method === 'GET' && url.searchParams.get('access_token') === 'long-steve' && url.searchParams.get('ids'))) {
+      const fields: Record<string, string> = Object.fromEntries(url.searchParams);
+      let imageBytes: number | undefined;
+      if (req.method === 'POST') {
+        const raw = await rawBody(req);
+        if ((req.headers['content-type'] ?? '').startsWith('multipart/')) {
+          const text = raw.toString('latin1');
+          const token = /name="access_token"\r\n\r\n([^\r]*)/.exec(text)?.[1];
+          if (token) fields['access_token'] = token;
+          const file = /name="bytes"[^]*?\r\n\r\n/.exec(text);
+          imageBytes = file ? raw.length - (file.index + file[0].length) : raw.length;
+        } else for (const [k, v] of new URLSearchParams(raw.toString())) fields[k] = v;
+      }
+      const [status, body] = marketing.handle(req.method ?? 'GET', url.pathname, fields, imageBytes);
+      return send(res, status, body);
+    }
+    // Test helper: pretend every ad has these numbers, e.g. /__insights?spend=120&chats=4. Add effective=WITH_ISSUES to pretend Meta rejected them all.
+    if (route === 'GET /__insights') {
+      const n = (key: string): number => Number(url.searchParams.get(key) ?? 0) || 0;
+      for (const ad of marketing.all('ad')) {
+        marketing.insights.set(ad.id, { spend: n('spend'), impressions: n('impressions') || n('spend') * 40, reach: n('reach') || n('spend') * 30, clicks: n('clicks') || n('chats') * 3, chats: n('chats') });
+        if (url.searchParams.get('effective')) marketing.effective.set(ad.id, url.searchParams.get('effective') as string);
+      }
+      return send(res, 200, { ads: marketing.all('ad').length });
+    }
+    if (route === 'GET /__marketing') return send(res, 200, { calls: marketing.calls, objects: [...marketing.objects.values()] });
     const user = userOfToken(url.searchParams.get('access_token'));
     if (req.method === 'GET' && url.pathname === '/me') return user ? send(res, 200, { id: USERS[user].id, name: USERS[user].name }) : refused(res, 'bad user token');
     if (req.method === 'GET' && url.pathname === '/me/adaccounts') return user ? send(res, 200, { data: [USERS[user].adAccount] }) : refused(res, 'bad user token');
