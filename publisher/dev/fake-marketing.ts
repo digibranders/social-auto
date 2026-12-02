@@ -67,7 +67,7 @@ export class FakeMarketing {
       }
       if (what === 'adsets') {
         for (const key of ['name', 'campaign_id', 'targeting', 'promoted_object']) if (!fields[key]) return refuse(`${key} is required`);
-        if (fields['destination_type'] !== 'WHATSAPP') return refuse('destination_type must be WHATSAPP');
+        if (fields['destination_type'] !== 'WHATSAPP' && fields['destination_type'] !== 'MESSENGER') return refuse('destination_type must be WHATSAPP or MESSENGER');
         if (fields['optimization_goal'] !== 'CONVERSATIONS') return refuse('optimization_goal must be CONVERSATIONS');
         if (fields['billing_event'] !== 'IMPRESSIONS') return refuse('billing_event must be IMPRESSIONS');
         if (!fields['lifetime_budget'] || !fields['end_time'] || !fields['start_time']) return refuse('a lifetime budget needs start_time and end_time');
@@ -90,13 +90,20 @@ export class FakeMarketing {
         if (!spec.page_id || !link) return refuse('object_story_spec needs page_id and link_data');
         if (!link.image_hash || !this.images.has(link.image_hash)) return refuse('link_data.image_hash is not a picture on this ad account');
         if (!link.message || !link.name) return refuse('link_data needs message and name');
-        if (link.call_to_action?.type !== 'WHATSAPP_MESSAGE' || link.call_to_action.value?.app_destination !== 'WHATSAPP') return refuse('the call to action must be WHATSAPP_MESSAGE with app_destination WHATSAPP');
+        const cta = link.call_to_action;
+        const whatsapp = cta?.type === 'WHATSAPP_MESSAGE' && cta.value?.app_destination === 'WHATSAPP';
+        const messenger = cta?.type === 'MESSAGE_PAGE' && cta.value?.app_destination === 'MESSENGER';
+        if (!whatsapp && !messenger) return refuse('the call to action must be WHATSAPP_MESSAGE (app_destination WHATSAPP) or MESSAGE_PAGE (app_destination MESSENGER)');
         return this.make('creative', fields);
       }
       if (what === 'ads') {
         const creative = JSON.parse(fields['creative'] ?? '{}') as { creative_id?: string };
         if (this.objects.get(fields['adset_id'] ?? '')?.kind !== 'adset') return refuse('adset_id is not an ad set');
         if (!creative.creative_id || this.objects.get(creative.creative_id)?.kind !== 'creative') return refuse('creative.creative_id is not a creative');
+        // The button of the ad must open the chat the ad set was made for.
+        const wanted = this.objects.get(fields['adset_id'] ?? '')?.fields['destination_type'];
+        const button = (JSON.parse(this.objects.get(creative.creative_id)?.fields['object_story_spec'] ?? '{}') as { link_data?: { call_to_action?: { value?: { app_destination?: string } } } }).link_data?.call_to_action?.value?.app_destination;
+        if (button !== wanted) return refuse(`the ad's button opens ${button ?? 'nothing'} but its ad set sends people to ${wanted ?? 'nothing'}`);
         if (fields['status'] !== 'PAUSED') return refuse('this test Meta only accepts ads created PAUSED');
         return this.make('ad', fields);
       }

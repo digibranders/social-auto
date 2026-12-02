@@ -88,12 +88,16 @@ export interface Results {
   perAd: Record<string, { spend: number; chats: number; clicks: number; impressions: number }>;
 }
 
+export type AdGoal = 'whatsapp' | 'messenger';
+export const AD_GOALS: readonly AdGoal[] = ['whatsapp', 'messenger'];
+
 export interface Campaign {
   id: string;
   brand: string;
   name: string;
   /** Only WhatsApp chats for now. */
-  goal: 'whatsapp';
+  /** Where the chats go: a WhatsApp chat (the Page needs a linked WhatsApp Business account) or a Messenger chat (the Page is enough). */
+  goal: AdGoal;
   state: CampaignState;
   createdAt: string;
   updatedAt: string;
@@ -261,7 +265,7 @@ export function problemsOf(campaign: Campaign, context: { connection: AdsConnect
     const account = connection.adAccounts.find((a) => a.id === connection.adAccountId);
     if (!account || account.state !== 'active') out.push({ where: 'connection', message: 'The ad account is not active.' });
     if (account && account.currency !== 'INR') out.push({ where: 'connection', message: 'Only ad accounts in rupees (INR) are supported for now.' });
-    if (!connection.whatsappConfirmed) out.push({ where: 'connection', message: 'Confirm that the WhatsApp number is linked to the Page.' });
+    if (campaign.goal === 'whatsapp' && !connection.whatsappConfirmed) out.push({ where: 'connection', message: 'Confirm that the WhatsApp number is linked to the Page.' });
   }
   if (file.pausedAll) out.push({ where: 'switch', message: 'Everything is paused, so nothing can be approved or sent.' });
   return out;
@@ -278,6 +282,7 @@ export function fingerprintOf(campaign: Campaign, connection: Pick<AdsConnection
     name: campaign.name,
     area: { name: campaign.area.name, key: campaign.area.metaKey, km: campaign.area.radiusKm },
     ages: [campaign.ageMin, campaign.ageMax],
+    goal: campaign.goal,
     budget: campaign.totalBudget,
     dates: [campaign.startDate, campaign.endDate],
     account: connection?.adAccountId ?? null,

@@ -19,6 +19,14 @@ test('the template writer makes three ideas and six ads that stay inside the lim
   assert.ok(long.ads.every((a) => a.headline.length <= MAX_HEADLINE && a.text.length <= MAX_TEXT));
 });
 
+test('the template names the app the chats go to: WhatsApp by default, Messenger when asked', () => {
+  const words = (goal?: 'whatsapp' | 'messenger'): string => templateDraft({ ...BRIEF, ...(goal ? { goal } : {}) }).ads.map((a) => `${a.headline} ${a.text}`).join(' ');
+  assert.match(words(), /WhatsApp/);
+  assert.doesNotMatch(words(), /Messenger/);
+  assert.match(words('messenger'), /Messenger/);
+  assert.doesNotMatch(words('messenger'), /WhatsApp/);
+});
+
 const goodAnswer = {
   ideas: [{ id: 'A', title: 'Own site', why: 'Fits.' }, { id: 'B', title: 'Ask us', why: 'Fits.' }],
   ads: [

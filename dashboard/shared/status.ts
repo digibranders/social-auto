@@ -182,6 +182,8 @@ const CAMPAIGN_STATES_DATA: readonly CampaignStateData[] = ['draft', 'awaiting-a
 /** One paid-ads campaign as the status feed shows it. Keep in step with CampaignView in publisher/lib/ads-service.ts. */
 export interface CampaignData {
   id: string;
+  /** Where the chats go. */
+  goal: 'whatsapp' | 'messenger';
   brand: string;
   name: string;
   state: CampaignStateData;
@@ -231,7 +233,7 @@ function campaignsOf(raw: unknown): AdCampaignsData | null {
     if (results && rec(results['perAd'])) for (const [k, v] of Object.entries(results['perAd'])) if (rec(v)) perAd[k] = { spend: Number(v['spend']) || 0, chats: Number(v['chats']) || 0, clicks: Number(v['clicks']) || 0, impressions: Number(v['impressions']) || 0 };
     const meta = rec(item['meta']) ? item['meta'] : {};
     return [{
-      id: item['id'], brand: item['brand'], name: item['name'], state, startDate: item['startDate'], endDate: item['endDate'], totalBudget: item['totalBudget'],
+      id: item['id'], goal: item['goal'] === 'messenger' ? 'messenger' : 'whatsapp', brand: item['brand'], name: item['name'], state, startDate: item['startDate'], endDate: item['endDate'], totalBudget: item['totalBudget'],
       perDay: typeof item['perDay'] === 'number' ? item['perDay'] : 0, budgetNote: str(item['budgetNote']) ? item['budgetNote'] : null,
       area: { name: area['name'], radiusKm: area['radiusKm'] }, ageMin: Number(item['ageMin']) || 18, ageMax: Number(item['ageMax']) || 65,
       ideas: arr(item['ideas']).flatMap((i) => (rec(i) && str(i['id']) && str(i['title']) && str(i['why']) ? [{ id: i['id'], title: i['title'], why: i['why'] }] : [])),

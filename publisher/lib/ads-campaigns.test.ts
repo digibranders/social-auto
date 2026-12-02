@@ -98,6 +98,7 @@ test('the staff endpoint needs the secret, a known action and valid input, and c
     // Meta refuses a city radius under 10 miles (17 km): it is refused here, before anything is sent.
     assert.equal((await create({ radiusKm: 8 })).status, 400);
     assert.equal((await create({ brief: { business: 'x' } })).status, 400);
+    assert.equal((await create({ goal: 'carrier-pigeon' })).status, 400);
     assert.equal((await create({ startDate: 'tomorrow' })).status, 400);
     const unknownCity = await create({ areaName: 'Atlantis' });
     assert.equal(unknownCity.status, 422);
