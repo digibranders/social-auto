@@ -120,7 +120,7 @@ export const createAdCreative = async (token: string, adAccountId: string, input
 export const createAd = async (token: string, adAccountId: string, input: { name: string; adSetId: string; creativeId: string }): Promise<string> =>
   idOf(await post('create ad', `/${adAccountId}/ads`, token, { name: input.name, adset_id: input.adSetId, creative: JSON.stringify({ creative_id: input.creativeId }), status: 'PAUSED' }), 'create ad');
 
-export type MetaStatus = 'ACTIVE' | 'PAUSED';
+export type MetaStatus = 'ACTIVE' | 'PAUSED' | 'DELETED';
 
 /** Switches a campaign, ad set or ad on or off. */
 export async function setStatus(token: string, objectId: string, status: MetaStatus): Promise<void> {

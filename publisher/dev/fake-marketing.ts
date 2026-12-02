@@ -123,7 +123,8 @@ export class FakeMarketing {
       const o = this.objects.get(object[1] as string);
       if (!o) return refuse('object does not exist');
       if (this.failing.has(o.id) || this.failing.has(`status:${o.kind}`)) return refuse('status change refused (test)');
-      if (fields['status'] !== 'ACTIVE' && fields['status'] !== 'PAUSED') return refuse('status must be ACTIVE or PAUSED');
+      if (fields['status'] !== 'ACTIVE' && fields['status'] !== 'PAUSED' && fields['status'] !== 'DELETED') return refuse('status must be ACTIVE, PAUSED or DELETED');
+      if (o.status === 'DELETED') return refuse('object does not exist', 400);
       o.status = fields['status'];
       return [200, { success: true }];
     }

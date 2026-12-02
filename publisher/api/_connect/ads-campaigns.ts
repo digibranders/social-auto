@@ -4,7 +4,7 @@
  *
  * POST /api/ads-campaigns   {"action": "create", "brand", "name", "areaName", "radiusKm", "ageMin", "ageMax", "totalBudget", "startDate", "endDate", "brief": {"business","offer","audience","area"}}
  *                           {"action": "edit", "brand", "id", "patch": {...}}        (an approved campaign goes back to a draft)
- *                           {"action": "approve" | "send" | "pause" | "resume" | "delete", "brand", "id", "live"?: true}   ("send" makes it on Meta paused; with live it also switches it on)
+ *                           {"action": "approve" | "send" | "pause" | "resume" | "startOver" | "delete", "brand", "id", "live"?: true}   ("send" makes it on Meta paused; with live it also switches it on)
  *                           {"action": "suggestion", "brand", "id", "suggestionId", "apply": true | false}
  *                           {"action": "autopilot", "brand", "id", "mode": "starter" | "smart"}   (also after it was sent)
  *                           {"action": "cap", "brand", "monthlyCap"}        {"action": "pauseAll", "on": true | false}
@@ -18,6 +18,7 @@ import {
   pause,
   remove,
   resume,
+  startOver,
   send,
   setAutopilot,
   setMonthlyCap,
@@ -122,12 +123,14 @@ export async function POST(request: Request): Promise<Response> {
       case 'send':
       case 'pause':
       case 'resume':
+      case 'startOver':
       case 'delete': {
         if (!needId) return bad('brand and id are required');
         if (action === 'approve') await approveCampaign(brand as string, id as string, now);
         else if (action === 'send') await send(brand as string, id as string, body['live'] === true, now);
         else if (action === 'pause') await pause(brand as string, id as string, now);
         else if (action === 'resume') await resume(brand as string, id as string, now);
+        else if (action === 'startOver') await startOver(brand as string, id as string, now);
         else {
           await remove(brand as string, id as string);
           return json(200, { ok: true });
