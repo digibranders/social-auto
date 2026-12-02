@@ -302,9 +302,15 @@ test('Meta calls read back states, city keys and results per ad, counting WhatsA
   const file = fileWithCap();
   const made = await createOnMeta(approved(campaign(), file), context(campaign(), file));
   const ids = [made.meta.campaignId!, made.meta.adSetId!];
-  const states = await readStates(TOKEN, ids);
+  const states = await readStates(TOKEN, ids, made.meta.adSetId);
   assert.deepEqual(states.map((s) => s.status), ['PAUSED', 'PAUSED']);
+  // The budget and the end time are read from the ad set only; asking an ad or a campaign for them is refused by Meta (and by the pretend Meta).
   assert.equal(states[1]?.lifetimeBudget, 500000);
+  assert.ok(states[1]?.endTime);
+  assert.equal(states[0]?.lifetimeBudget, null);
+  assert.equal((await readStates(TOKEN, [made.meta.campaignId!]))[0]?.lifetimeBudget, null);
+  const strict = fake.handle('GET', '/', { access_token: TOKEN, ids: Object.values(made.meta.ads)[0]!, fields: 'status,end_time' });
+  assert.equal(strict[0], 400);
   fake.effective.set(made.meta.campaignId!, 'WITH_ISSUES');
   assert.equal((await readStates(TOKEN, [made.meta.campaignId!]))[0]?.effectiveStatus, 'WITH_ISSUES');
   const [first, second] = Object.values(made.meta.ads);

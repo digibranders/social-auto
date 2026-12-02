@@ -137,16 +137,22 @@ export interface MetaObjectState {
 }
 
 /** What Meta says about each object now: the status we set and the effective one (which shows review and delivery problems). */
-export async function readStates(token: string, ids: readonly string[]): Promise<MetaObjectState[]> {
+/**
+ * The status of each object, in one call. Only `status` and `effective_status` are asked for here: they exist on a campaign, an ad set and an ad,
+ * while Meta refuses a field an object does not have (an ad has no end_time). The ad set's budget and end time come from `adSetId`, a second call
+ * for that one object, when it is given.
+ */
+export async function readStates(token: string, ids: readonly string[], adSetId?: string): Promise<MetaObjectState[]> {
   if (ids.length === 0) return [];
-  const params = new URLSearchParams({ ids: ids.join(','), fields: 'status,effective_status,lifetime_budget,end_time', access_token: token });
-  const body = await graph('read status', `/?${params}`);
+  const body = await graph('read status', `/?${new URLSearchParams({ ids: ids.join(','), fields: 'status,effective_status', access_token: token })}`);
+  const money = adSetId ? await graph('read ad set', `/?${new URLSearchParams({ ids: adSetId, fields: 'lifetime_budget,end_time', access_token: token })}`) : null;
   return ids.map((id) => {
     const o = body[id];
     if (typeof o !== 'object' || o === null) throw new AdsApiError('read status', `no answer for ${id}`);
     const r = o as Record<string, unknown>;
-    const budget = Number(r['lifetime_budget']);
-    return { id, status: String(r['status'] ?? ''), effectiveStatus: String(r['effective_status'] ?? r['status'] ?? ''), lifetimeBudget: Number.isFinite(budget) && r['lifetime_budget'] !== undefined ? budget : null, endTime: typeof r['end_time'] === 'string' ? r['end_time'] : null };
+    const m = id === adSetId && typeof money?.[id] === 'object' && money[id] !== null ? (money[id] as Record<string, unknown>) : {};
+    const budget = Number(m['lifetime_budget']);
+    return { id, status: String(r['status'] ?? ''), effectiveStatus: String(r['effective_status'] ?? r['status'] ?? ''), lifetimeBudget: Number.isFinite(budget) && m['lifetime_budget'] !== undefined ? budget : null, endTime: typeof m['end_time'] === 'string' ? m['end_time'] : null };
   });
 }
 
