@@ -241,7 +241,8 @@ function campaignsOf(raw: unknown): AdCampaignsData | null {
       approvedBy: str(item['approvedBy']) ? item['approvedBy'] : null, approvedAt: str(item['approvedAt']) ? item['approvedAt'] : null,
       problems: arr(item['problems']).flatMap((p) => (rec(p) && str(p['where']) && str(p['message']) ? [{ where: p['where'], message: p['message'] }] : [])),
       policies: arr(item['policies']).flatMap((p) => (rec(p) && str(p['adId']) ? [{ adId: p['adId'], flags: arr(p['flags']).flatMap((f) => (rec(f) && str(f['code']) && str(f['message']) ? [{ code: f['code'], message: f['message'] }] : [])) }] : [])),
-      autopilot: item['autopilot'] === 'smart' ? 'smart' : 'starter', manualPause: item['manualPause'] === true, onMeta: str(meta['campaignId']),
+      autopilot: item['autopilot'] === 'smart' ? 'smart' : 'starter', manualPause: item['manualPause'] === true, // The page reads this feed after the server already read it once, and by then `meta` is gone and only `onMeta` is left.
+      onMeta: item['onMeta'] === true || str(meta['campaignId']),
       log: arr(item['log']).flatMap((l) => (rec(l) && str(l['at']) && str(l['by']) && str(l['what']) ? [{ at: l['at'], by: l['by'], what: l['what'] }] : [])).slice(-30),
       results: results ? { at: results['at'] as string, spend: Number(results['spend']) || 0, chats: Number(results['chats']) || 0, reach: Number(results['reach']) || 0, impressions: Number(results['impressions']) || 0, perAd } : null,
       suggestions: arr(item['suggestions']).flatMap((s) => (rec(s) && str(s['id']) && str(s['at']) && str(s['adId']) && str(s['message']) && (s['state'] === 'open' || s['state'] === 'applied' || s['state'] === 'dismissed') ? [{ id: s['id'], at: s['at'], adId: s['adId'], message: s['message'], state: s['state'] }] : [])),

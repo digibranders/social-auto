@@ -1028,8 +1028,9 @@ async function adsAct(payload: Record<string, unknown>): Promise<string | null> 
       return 'You were signed out.';
     }
     const body: unknown = await response.json().catch(() => null);
-    if (!response.ok) return messageOf(body) ?? `The server answered ${response.status}`;
+    // A failed send or switch-on has already changed the campaign (it may now be on Meta, or stopped with a reason), so the page is refreshed either way.
     await load();
+    if (!response.ok) return messageOf(body) ?? `The server answered ${response.status}`;
     return null;
   } catch (error) {
     return error instanceof Error ? error.message : String(error);
