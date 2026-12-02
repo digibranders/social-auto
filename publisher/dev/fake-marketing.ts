@@ -61,6 +61,7 @@ export class FakeMarketing {
         if (!fields['name']) return refuse('name is required');
         if (fields['objective'] !== 'OUTCOME_ENGAGEMENT') return refuse('objective must be OUTCOME_ENGAGEMENT for click-to-WhatsApp here');
         if (fields['special_ad_categories'] === undefined) return refuse('special_ad_categories is required');
+        if (fields['is_adset_budget_sharing_enabled'] !== 'false' && fields['is_adset_budget_sharing_enabled'] !== 'true') return refuse('You must specify True or False in the field is_adset_budget_sharing_enabled');
         if (fields['status'] !== 'PAUSED') return refuse('this test Meta only accepts campaigns created PAUSED');
         return this.make('campaign', fields);
       }
