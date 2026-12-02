@@ -5,9 +5,13 @@
  * so the redirect addresses saved in the Meta and LinkedIn apps keep working.
  *
  * GET  /api/facebook-start | /api/facebook-callback | /api/instagram-start | /api/instagram-callback
- *      /api/linkedin-start | /api/linkedin-callback
- * POST /api/linkedin-invite
+ *      /api/linkedin-start | /api/linkedin-callback | /api/ads-start | /api/ads-callback
+ * POST /api/linkedin-invite | /api/ads-manage | /api/ads-campaigns | /api/ads-picture
  */
+import * as adsCallback from './_connect/ads-callback.js';
+import * as adsCampaigns from './_connect/ads-campaigns.js';
+import * as adsManage from './_connect/ads-manage.js';
+import * as adsStart from './_connect/ads-start.js';
 import * as facebookCallback from './_connect/facebook-callback.js';
 import * as facebookStart from './_connect/facebook-start.js';
 import * as instagramCallback from './_connect/instagram-callback.js';
@@ -25,6 +29,10 @@ function stepOf(request: Request): string {
 
 export function GET(request: Request): Response | Promise<Response> {
   switch (stepOf(request)) {
+    case 'ads-start':
+      return adsStart.GET(request);
+    case 'ads-callback':
+      return adsCallback.GET(request);
     case 'facebook-start':
       return facebookStart.GET(request);
     case 'facebook-callback':
@@ -43,5 +51,15 @@ export function GET(request: Request): Response | Promise<Response> {
 }
 
 export function POST(request: Request): Response | Promise<Response> {
-  return stepOf(request) === 'linkedin-invite' ? linkedinInvite.POST(request) : json(404, { error: 'Not found' });
+  switch (stepOf(request)) {
+    case 'linkedin-invite':
+      return linkedinInvite.POST(request);
+    case 'ads-manage':
+      return adsManage.POST(request);
+    case 'ads-campaigns':
+    case 'ads-picture':
+      return adsCampaigns.POST(request);
+    default:
+      return json(404, { error: 'Not found' });
+  }
 }

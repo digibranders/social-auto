@@ -1,4 +1,4 @@
-import type { AutoPostingData, ChannelHealth, ClientPlanData, CostEntry, PostingDaysData, StatusPost, StatusResponse } from '../shared/status.ts';
+import type { AdCampaignsData, AdsStatusData, AutoPostingData, ChannelHealth, ClientPlanData, CostEntry, PostingDaysData, StatusPost, StatusResponse } from '../shared/status.ts';
 import { WEEKLY_LIMIT_DEFAULT } from '../shared/quota.ts';
 import { brandLabel, dayKeyOf, formatTime, weekdayName } from './calendar.ts';
 
@@ -41,6 +41,12 @@ export interface ClientSummary {
   autoPosting: AutoPostingData | null;
   /** Every post of the client, planned or past; the cost view looks its posts up here. */
   posts: StatusPost[];
+  /** The client's paid-ads connection, or null when there is none. */
+  ads: AdsStatusData | null;
+  /** The client's ad campaigns, newest first. */
+  campaigns: AdCampaignsData['campaigns'];
+  /** The most all this client's campaigns may spend in a month (rupees); null until set. */
+  monthlyCap: number | null;
   /** What the AI cost for this client, from the content engine's usage log. */
   costs: CostEntry[];
 }
@@ -116,6 +122,9 @@ export function summarizeClients(data: StatusResponse, now: number): ClientSumma
       postingDays: entry?.postingDays ?? {},
       autoPosting: entry?.autoPosting ?? null,
       posts,
+      ads: data.ads?.find((a) => a.brand === brand) ?? null,
+      campaigns: (data.adCampaigns?.campaigns ?? []).filter((c) => c.brand === brand).sort((a, b) => b.startDate.localeCompare(a.startDate)),
+      monthlyCap: data.adCampaigns?.monthlyCaps[brand] ?? null,
       costs: data.costs.filter((c) => c.brand === brand),
     };
   });

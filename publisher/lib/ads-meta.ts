@@ -1,0 +1,183 @@
+/**
+ * The Marketing API calls for a click-to-WhatsApp campaign. Every object is created PAUSED; switching one on is a separate,
+ * explicit call. Nothing here decides anything: lib/ads-launch.ts decides when to call, and only for an approved campaign.
+ *
+ * The request shapes follow Meta's "Ads that click to WhatsApp" guide (campaign objective OUTCOME_ENGAGEMENT, ad set destination_type WHATSAPP
+ * with promoted_object.page_id and optimisation CONVERSATIONS, creative call to action WHATSAPP_MESSAGE). They are tested against our pretend
+ * Meta only: the first real campaign must be checked against Meta itself (see docs/product-api.md).
+ */
+import { AdsApiError } from './ads.js';
+
+/** Overridable only so local tests can talk to dev/fake-meta-ads.ts. */
+const GRAPH = process.env['FACEBOOK_GRAPH_URL'] ?? 'https://graph.facebook.com/v23.0';
+
+/** INR amounts go to Meta in paise. */
+export const toPaise = (rupees: number): number => Math.round(rupees * 100);
+
+async function graph(step: string, path: string, init?: RequestInit): Promise<Record<string, unknown>> {
+  const response = await fetch(`${GRAPH}${path}`, { ...init, signal: AbortSignal.timeout(60_000) });
+  const body = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+  if (!response.ok || body['error']) throw new AdsApiError(step, JSON.stringify(body['error'] ?? body));
+  return body;
+}
+
+const idOf = (body: Record<string, unknown>, step: string): string => {
+  const id = body['id'];
+  if (typeof id !== 'string' || !id) throw new AdsApiError(step, 'no "id" in the answer');
+  return id;
+}
+
+const post = (step: string, path: string, token: string, fields: Record<string, string | number | boolean>): Promise<Record<string, unknown>> =>
+  graph(step, path, { method: 'POST', body: new URLSearchParams({ ...Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, String(v)])), access_token: token }) });
+
+export interface CityMatch {
+  key: string;
+  name: string;
+  region: string;
+}
+
+/** Meta's key for a city in India, by name. */
+export async function searchCity(token: string, query: string): Promise<CityMatch[]> {
+  const params = new URLSearchParams({ type: 'adgeolocation', location_types: JSON.stringify(['city']), q: query, country_code: 'IN', limit: '5', access_token: token });
+  const body = await graph('city search', `/search?${params}`);
+  const data = Array.isArray(body['data']) ? (body['data'] as Array<Record<string, unknown>>) : [];
+  return data.flatMap((c) => (typeof c['key'] === 'string' && typeof c['name'] === 'string' ? [{ key: c['key'], name: c['name'], region: typeof c['region'] === 'string' ? c['region'] : '' }] : []));
+}
+
+/** Uploads a picture to the ad account; answers the hash an ad creative refers to it by. */
+export async function uploadAdImage(token: string, adAccountId: string, bytes: Uint8Array, filename: string): Promise<string> {
+  const form = new FormData();
+  form.set('access_token', token);
+  form.set('filename', new Blob([Buffer.from(bytes)], { type: 'image/jpeg' }), filename);
+  const body = await graph('picture upload', `/${adAccountId}/adimages`, { method: 'POST', body: form });
+  const images = body['images'];
+  const first = typeof images === 'object' && images !== null ? Object.values(images as Record<string, { hash?: unknown }>)[0] : undefined;
+  if (typeof first?.hash !== 'string' || !first.hash) throw new AdsApiError('picture upload', 'no picture hash in the answer');
+  return first.hash;
+}
+
+export const createCampaign = async (token: string, adAccountId: string, name: string): Promise<string> =>
+  idOf(await post('create campaign', `/${adAccountId}/campaigns`, token, { name, objective: 'OUTCOME_ENGAGEMENT', status: 'PAUSED', special_ad_categories: '[]' }), 'create campaign');
+
+export interface AdSetInput {
+  name: string;
+  campaignId: string;
+  pageId: string;
+  cityKey: string;
+  radiusKm: number;
+  ageMin: number;
+  ageMax: number;
+  /** In rupees: the lifetime ceiling. */
+  totalBudget: number;
+  /** ISO 8601 with offset. */
+  startTime: string;
+  endTime: string;
+}
+
+export const createAdSet = async (token: string, adAccountId: string, input: AdSetInput): Promise<string> =>
+  idOf(
+    await post('create ad set', `/${adAccountId}/adsets`, token, {
+      name: input.name,
+      campaign_id: input.campaignId,
+      optimization_goal: 'CONVERSATIONS',
+      billing_event: 'IMPRESSIONS',
+      bid_strategy: 'LOWEST_COST_WITHOUT_CAP',
+      destination_type: 'WHATSAPP',
+      lifetime_budget: toPaise(input.totalBudget),
+      start_time: input.startTime,
+      end_time: input.endTime,
+      promoted_object: JSON.stringify({ page_id: input.pageId }),
+      targeting: JSON.stringify({
+        geo_locations: { cities: [{ key: input.cityKey, radius: input.radiusKm, distance_unit: 'kilometer' }] },
+        age_min: input.ageMin,
+        age_max: input.ageMax,
+        publisher_platforms: ['facebook', 'instagram'],
+      }),
+      status: 'PAUSED',
+    }),
+    'create ad set',
+  );
+
+export const createAdCreative = async (token: string, adAccountId: string, input: { name: string; pageId: string; imageHash: string; headline: string; text: string }): Promise<string> =>
+  idOf(
+    await post('create ad creative', `/${adAccountId}/adcreatives`, token, {
+      name: input.name,
+      object_story_spec: JSON.stringify({
+        page_id: input.pageId,
+        link_data: {
+          image_hash: input.imageHash,
+          message: input.text,
+          name: input.headline,
+          link: 'https://api.whatsapp.com/send',
+          call_to_action: { type: 'WHATSAPP_MESSAGE', value: { app_destination: 'WHATSAPP' } },
+        },
+      }),
+    }),
+    'create ad creative',
+  );
+
+export const createAd = async (token: string, adAccountId: string, input: { name: string; adSetId: string; creativeId: string }): Promise<string> =>
+  idOf(await post('create ad', `/${adAccountId}/ads`, token, { name: input.name, adset_id: input.adSetId, creative: JSON.stringify({ creative_id: input.creativeId }), status: 'PAUSED' }), 'create ad');
+
+export type MetaStatus = 'ACTIVE' | 'PAUSED';
+
+/** Switches a campaign, ad set or ad on or off. */
+export async function setStatus(token: string, objectId: string, status: MetaStatus): Promise<void> {
+  const body = await post('change status', `/${objectId}`, token, { status });
+  if (body['success'] !== true) throw new AdsApiError('change status', JSON.stringify(body));
+}
+
+export interface MetaObjectState {
+  id: string;
+  status: string;
+  effectiveStatus: string;
+  lifetimeBudget: number | null;
+  endTime: string | null;
+}
+
+/** What Meta says about each object now: the status we set and the effective one (which shows review and delivery problems). */
+export async function readStates(token: string, ids: readonly string[]): Promise<MetaObjectState[]> {
+  if (ids.length === 0) return [];
+  const params = new URLSearchParams({ ids: ids.join(','), fields: 'status,effective_status,lifetime_budget,end_time', access_token: token });
+  const body = await graph('read status', `/?${params}`);
+  return ids.map((id) => {
+    const o = body[id];
+    if (typeof o !== 'object' || o === null) throw new AdsApiError('read status', `no answer for ${id}`);
+    const r = o as Record<string, unknown>;
+    const budget = Number(r['lifetime_budget']);
+    return { id, status: String(r['status'] ?? ''), effectiveStatus: String(r['effective_status'] ?? r['status'] ?? ''), lifetimeBudget: Number.isFinite(budget) && r['lifetime_budget'] !== undefined ? budget : null, endTime: typeof r['end_time'] === 'string' ? r['end_time'] : null };
+  });
+}
+
+export interface AdInsight {
+  adId: string;
+  spend: number;
+  impressions: number;
+  reach: number;
+  clicks: number;
+  /** WhatsApp conversations started that Meta attributes to the ad. */
+  chats: number;
+}
+
+const CHAT_ACTION = 'onsite_conversion.messaging_conversation_started_7d';
+
+/** Spend and results per ad over the campaign's dates. */
+export async function readInsights(token: string, adAccountId: string, range: { since: string; until: string }, campaignId: string): Promise<AdInsight[]> {
+  const params = new URLSearchParams({
+    level: 'ad',
+    fields: 'ad_id,spend,impressions,reach,clicks,actions',
+    time_range: JSON.stringify(range),
+    filtering: JSON.stringify([{ field: 'campaign.id', operator: 'EQUAL', value: campaignId }]),
+    limit: '100',
+    access_token: token,
+  });
+  const body = await graph('read results', `/${adAccountId}/insights?${params}`);
+  const data = Array.isArray(body['data']) ? (body['data'] as Array<Record<string, unknown>>) : [];
+  const n = (v: unknown): number => (Number.isFinite(Number(v)) ? Number(v) : 0);
+  return data.flatMap((row) => {
+    if (typeof row['ad_id'] !== 'string') return [];
+    const actions = Array.isArray(row['actions']) ? (row['actions'] as Array<Record<string, unknown>>) : [];
+    const chats = actions.filter((a) => a['action_type'] === CHAT_ACTION).reduce((sum, a) => sum + n(a['value']), 0);
+    return [{ adId: row['ad_id'], spend: n(row['spend']), impressions: n(row['impressions']), reach: n(row['reach']), clicks: n(row['clicks']), chats }];
+  });
+}

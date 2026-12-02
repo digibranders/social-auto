@@ -55,6 +55,9 @@ test('dashboard: the routes that talk to the publisher are exactly the known one
   // Connection and client management, pausing (pausing only stops sending, so the switch never blocks it), the Auto-DM rules and the file a rule sends (they set up replies to comments; no scheduled post is created or changed by these) and the routes that do create or change posts. A new route that talks to
   // the publisher fails here until it is looked at and added to this list.
   assert.deepEqual(reaching, [
+    'dashboard/api/_connect/ads-callback.ts',
+    'dashboard/api/_connect/ads-campaigns.ts',
+    'dashboard/api/_connect/ads-manage.ts',
     'dashboard/api/_connect/facebook-callback.ts',
     'dashboard/api/_connect/instagram-callback.ts',
     'dashboard/api/_connect/linkedin-callback.ts',
@@ -69,7 +72,7 @@ test('dashboard: the routes that talk to the publisher are exactly the known one
     'dashboard/api/manual.ts',
     'dashboard/api/pause.ts',
   ]);
-  for (const file of ['edit.ts', 'manual.ts', 'inbox.ts']) assert.match(text(join(api, file)), /publishingEnabled\(\)/, file);
+  for (const file of ['edit.ts', 'manual.ts', 'inbox.ts', '_connect/ads-campaigns.ts']) assert.match(text(join(api, file)), /publishingEnabled\(\)/, file);
 });
 
 test('the weekly client run cannot become the approval-queue route by default', () => {

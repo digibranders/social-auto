@@ -155,3 +155,23 @@ test('parseStatus reads how many brands each product customer may have, and leav
   assert.equal(parseStatus({ ...valid, brands: { defaultBrands: 'many' } }).brands, undefined);
   assert.equal(parseStatus({ ...valid, brands: null }).brands, undefined);
 });
+
+test('parseStatus reads ad campaigns leniently: an odd campaign is left out and never fails the feed', () => {
+  const good = {
+    id: 'cmp-1', brand: 'brandbasket', name: 'Diwali', state: 'approved', startDate: '2026-12-10', endDate: '2026-12-20', totalBudget: 5000, perDay: 454,
+    area: { name: 'Pune', radiusKm: 8 }, ageMin: 24, ageMax: 55, approvedBy: 'staff',
+    ads: [{ id: 'a1', idea: 'A', headline: 'Hi', text: 'Text', imageKey: null, imageUrl: 'https://x.test/api/edited-image?k=1', enabled: true }, { id: 'bad' }],
+    meta: { campaignId: '123' }, results: { at: '2026-12-12T00:00:00Z', spend: 10, chats: 2, reach: 50, impressions: 80, perAd: { a1: { spend: 10, chats: 2 } } },
+  };
+  const parsed = parseStatus({ ...valid, adCampaigns: { campaigns: [good, { id: 'odd' }, 'nope'], monthlyCaps: { brandbasket: 15000, bad: -1 }, pausedAll: true } });
+  const feed = parsed.adCampaigns;
+  assert.ok(feed);
+  assert.equal(feed.campaigns.length, 1);
+  assert.equal(feed.campaigns[0]?.ads.length, 1);
+  assert.equal(feed.campaigns[0]?.ads[0]?.imageUrl, 'https://x.test/api/edited-image?k=1');
+  assert.equal(feed.campaigns[0]?.onMeta, true);
+  assert.equal(feed.campaigns[0]?.results?.perAd['a1']?.chats, 2);
+  assert.deepEqual(feed.monthlyCaps, { brandbasket: 15000 });
+  assert.equal(feed.pausedAll, true);
+  assert.equal(parseStatus(valid).adCampaigns, undefined);
+});

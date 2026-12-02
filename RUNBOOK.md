@@ -182,6 +182,16 @@ Poster-worthiness: with `--semantic-check`, the top 40 candidate facts are score
 
 Known limits: a table is trusted as plan and attribute only when the plan name also appears as a heading or card title on the site; a monthly/yearly switch is noticed but only the shown variant is read; content hidden only by a stylesheet that could not be fetched may be read (those facts are held); headings count as facts only with a figure or commercial wording; the semantic verifier exists as a pure layer with an injected judge and is not connected to a live model.
 
+## Paid ads campaigns (Meta, click to WhatsApp)
+
+Staff make, approve and send campaigns in the dashboard: client page, **Ad campaigns** card (shown once the client's paid ads are connected).
+
+- **Money rules:** a monthly cap per client must be set before anything can be approved. A campaign has a total budget (Meta's lifetime budget) and an end date, so it cannot spend past either. Approval is tied to the exact words, pictures, budget and dates: any edit takes it back. Everything is created **paused** on Meta, read back, and only then switched on (ads, then ad set, then campaign).
+- **Pause everything:** the red button at the bottom of the card pauses every live campaign of every client and blocks approving, sending and switching on until it is turned off. A campaign paused by a person (or in Ads Manager) is never switched on again by the system.
+- **The check:** `social-ads.timer` (every 30 minutes) runs `/api/ads-collect`: reads statuses and numbers, alerts (ntfy) on rejection, a pause made outside, near the budget, finished, and on suggestions. Autopilot "starter" only suggests; "smart" may also pause a clear loser (no chats after Rs 300, or 3 times the best cost per chat). It never raises a budget.
+- **Needs once:** the Meta app's Valid OAuth Redirect URIs include `https://<dashboard>/api/ads-callback`; `FACEBOOK_ADS_CONFIG_ID` in `dashboard.env`; the ad account has a payment method, a phone and the Page confirmed (the owner does this in Meta). Optional `ADS_LLM_KEY` in `publisher.env` for AI-written ads.
+- **First real campaign:** make it small (Rs 2,000-3,000, 2-3 days) on the owner's own ad account and compare what Ads Manager shows with what the dashboard sent. The Meta calls were tested only against a stand-in until then.
+
 ## Where the secrets live (names only, never values)
 
 | Name | Where |
