@@ -80,7 +80,7 @@ createServer(async (req, res) => {
       return refused(res, 'bad code');
     }
     // Marketing API: city search, ad objects, pictures, status changes and numbers, all with the owner's login.
-    if (url.pathname === '/search' || /^\/act_\d+\/(campaigns|adsets|adimages|adcreatives|ads|insights)$/.test(url.pathname) || (req.method === 'POST' && /^\/\d+$/.test(url.pathname)) || (req.method === 'GET' && url.searchParams.get('access_token') === 'long-steve' && url.searchParams.get('ids'))) {
+    if (url.pathname === '/search' || /^\/act_\d+\/(campaigns|adsets|adimages|adcreatives|ads|insights)$/.test(url.pathname) || (req.method === 'POST' && /^\/\d+$/.test(url.pathname)) || (req.method === 'GET' && url.searchParams.get('access_token') === 'long-steve' && (url.searchParams.get('ids') || (/^\/\d+$/.test(url.pathname) && url.searchParams.get('fields'))))) {
       const fields: Record<string, string> = Object.fromEntries(url.searchParams);
       let imageBytes: number | undefined;
       if (req.method === 'POST') {
