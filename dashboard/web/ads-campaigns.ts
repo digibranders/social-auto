@@ -71,12 +71,15 @@ function newCampaignForm(client: ClientSummary, ctx: CampaignsContext): HTMLElem
   const budget = input('5000', { type: 'number', min: '500', 'aria-label': 'Total budget in rupees' });
   const start = input(tomorrow(), { type: 'date', 'aria-label': 'Start day' });
   const end = input(inDays(10), { type: 'date', 'aria-label': 'End day' });
+  const goal = h('select', { class: 'text-input', 'aria-label': 'Where chats go' });
+  goal.append(h('option', { value: 'messenger' }, 'Messenger (the Page is enough)'), h('option', { value: 'whatsapp' }, 'WhatsApp (the Page needs a WhatsApp Business number)'));
+  goal.addEventListener('change', () => (dirty = true));
   const offer = h('textarea', { class: 'caption-input', rows: '3', maxlength: '300', 'aria-label': 'What the business offers', placeholder: 'What does the business offer, in a sentence? e.g. Websites for small restaurants, live in 7 working days.' });
   offer.addEventListener('input', () => (dirty = true));
   const audience = input('', { 'aria-label': 'Who buys', placeholder: 'Who buys? (a few words, optional)', maxlength: '200' });
   const make = button('Make the plan', 'btn btn-primary', () => {
     run(
-      () => ctx.adsAct({ action: 'create', brand: client.brand, name: name.value, areaName: area.value, radiusKm: Number(radius.value), ageMin: Number(ageMin.value), ageMax: Number(ageMax.value), totalBudget: Number(budget.value), startDate: start.value, endDate: end.value, brief: { business: client.label, offer: offer.value, audience: audience.value, area: area.value } }),
+      () => ctx.adsAct({ action: 'create', brand: client.brand, name: name.value, areaName: area.value, radiusKm: Number(radius.value), ageMin: Number(ageMin.value), ageMax: Number(ageMax.value), totalBudget: Number(budget.value), startDate: start.value, endDate: end.value, goal: goal.value, brief: { business: client.label, offer: offer.value, audience: audience.value, area: area.value } }),
       'Finding the city and writing the ideas and ads…',
     );
   });
@@ -85,6 +88,7 @@ function newCampaignForm(client: ClientSummary, ctx: CampaignsContext): HTMLElem
     { class: 'camp-form camp-editor' },
     h('p', { class: 'muted' }, 'Tell us where, how much and when. We write three ideas and six ads for you to check. Nothing is sent to Meta until you approve it.'),
     h('div', { class: 'grid-form' }, field('Campaign name', name), field('City', area, 'Meta must know it, e.g. Pune'), field('Radius (km)', radius, 'Meta allows 17 to 80 km around a city'), field('Ages', h('div', { class: 'row-pair' }, ageMin, ageMax)), field('Total budget (₹)', budget, 'The most this campaign can ever spend'), field('Start day', start), field('End day', end, 'At most 31 days')),
+    field('Where do chats go?', goal, 'Where people land when they tap the ad'),
     field('What the business offers', offer),
     audience,
     h('div', { class: 'actions' }, make),
@@ -196,7 +200,7 @@ function campaignPanel(client: ClientSummary, c: CampaignData, ctx: CampaignsCon
     'div',
     { class: 'camp camp-editor' },
     h('div', { class: 'camp-head' }, h('h3', {}, c.name), h('span', { class: `state-pill state-${c.state}` }, STATE_WORDS[c.state])),
-    h('p', { class: 'muted' }, `${c.area.name}, ${c.area.radiusKm} km · ages ${c.ageMin}–${c.ageMax} · ${day(c.startDate)} to ${day(c.endDate)} · most it can spend ${rupees(c.totalBudget)} (about ${rupees(c.perDay)} a day)`),
+    h('p', { class: 'muted' }, `${c.goal === 'messenger' ? 'Messenger' : 'WhatsApp'} · ${c.area.name}, ${c.area.radiusKm} km · ages ${c.ageMin}–${c.ageMax} · ${day(c.startDate)} to ${day(c.endDate)} · most it can spend ${rupees(c.totalBudget)} (about ${rupees(c.perDay)} a day)`),
     c.budgetNote ? h('p', { class: 'muted small' }, c.budgetNote) : null,
     c.lastError ? h('p', { class: 'bad-text' }, `Problem: ${c.lastError}`) : null,
     c.state === 'rejected' ? h('p', { class: 'bad-text' }, 'Meta rejected the ads. Edit the words and make a new campaign.') : null,

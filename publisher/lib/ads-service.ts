@@ -15,6 +15,7 @@ import {
   type AdsCampaignFile,
   type Campaign,
   type Problem,
+  type AdGoal,
 } from './ads-campaign.js';
 import { createOnMeta, discardOnMeta, pauseOnMeta, switchOn, type LaunchContext } from './ads-launch.js';
 import * as meta from './ads-meta.js';
@@ -82,6 +83,8 @@ export interface NewCampaign {
   totalBudget: number;
   startDate: string;
   endDate: string;
+  /** Where the chats go; WhatsApp when not given. */
+  goal?: AdGoal;
   brief: Brief;
 }
 
@@ -91,11 +94,12 @@ export async function createDraft(input: NewCampaign, now: number): Promise<{ ca
   const cities = await meta.searchCity(token, input.areaName);
   const city = cities[0];
   if (!city) throw new CampaignError(`Meta does not know a city called "${input.areaName}". Try the city's usual name.`, 422, 'NOT_FOUND');
-  const written = await makeDraft(input.brief);
+  const goal: AdGoal = input.goal ?? 'whatsapp';
+  const written = await makeDraft({ ...input.brief, goal });
   const at = new Date(now).toISOString();
   const ideas = written.ideas;
   const campaign: Campaign = {
-    id: newCampaignId(), brand: input.brand, name: input.name.trim(), goal: 'whatsapp', state: 'draft', createdAt: at, updatedAt: at,
+    id: newCampaignId(), brand: input.brand, name: input.name.trim(), goal, state: 'draft', createdAt: at, updatedAt: at,
     area: { name: city.name, metaKey: city.key, radiusKm: input.radiusKm }, ageMin: input.ageMin, ageMax: input.ageMax, totalBudget: input.totalBudget, startDate: input.startDate, endDate: input.endDate,
     ideas, ads: written.ads.map((a) => ({ id: newAdId(), idea: a.idea, headline: a.headline, text: a.text, imageKey: null, enabled: true })),
     approval: null, meta: { creatives: {}, ads: {} }, autopilot: 'starter', manualPause: false,

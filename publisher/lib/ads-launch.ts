@@ -69,6 +69,7 @@ export async function createOnMeta(start: Campaign, context: LaunchContext): Pro
         totalBudget: campaign.totalBudget,
         startTime: window.start,
         endTime: window.end,
+        goal: campaign.goal,
       });
       campaign = await step(campaign, context, async (c) => logged({ ...c, meta: { ...c.meta, adSetId: id } }, context.by, `Made the ad set on Meta, paused, with a total budget of ₹${c.totalBudget}`, context.now));
     }
@@ -77,7 +78,7 @@ export async function createOnMeta(start: Campaign, context: LaunchContext): Pro
       const bytes = ad.imageKey ? await context.readImage(ad.imageKey) : null;
       if (!bytes) throw new CampaignError(`The picture of ad ${ad.id} is gone. Choose it again.`, 422, 'NOT_READY');
       const hash = await meta.uploadAdImage(token, account, bytes, `${ad.id}.jpg`);
-      const creativeId = campaign.meta.creatives[ad.id] ?? (await meta.createAdCreative(token, account, { name: `${campaign.name} · ${ad.id}`, pageId: connection.pageId, imageHash: hash, headline: ad.headline, text: ad.text }));
+      const creativeId = campaign.meta.creatives[ad.id] ?? (await meta.createAdCreative(token, account, { name: `${campaign.name} · ${ad.id}`, pageId: connection.pageId, imageHash: hash, headline: ad.headline, text: ad.text, goal: campaign.goal }));
       campaign = await step(campaign, context, async (c) => ({ ...c, meta: { ...c.meta, creatives: { ...c.meta.creatives, [ad.id]: creativeId } } }));
       const adId = await meta.createAd(token, account, { name: `${campaign.name} · ${ad.id}`, adSetId: campaign.meta.adSetId as string, creativeId });
       campaign = await step(campaign, context, async (c) => logged({ ...c, meta: { ...c.meta, ads: { ...c.meta.ads, [ad.id]: adId } } }, context.by, `Made ad ${ad.id} on Meta, paused`, context.now));

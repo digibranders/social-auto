@@ -7,6 +7,7 @@
  * Meta only: the first real campaign must be checked against Meta itself (see docs/product-api.md).
  */
 import { AdsApiError } from './ads.js';
+import type { AdGoal } from './ads-campaign.js';
 
 /** Overridable only so local tests can talk to dev/fake-meta-ads.ts. */
 const GRAPH = process.env['FACEBOOK_GRAPH_URL'] ?? 'https://graph.facebook.com/v23.0';
@@ -73,6 +74,7 @@ export interface AdSetInput {
   /** ISO 8601 with offset. */
   startTime: string;
   endTime: string;
+  goal: AdGoal;
 }
 
 export const createAdSet = async (token: string, adAccountId: string, input: AdSetInput): Promise<string> =>
@@ -83,7 +85,7 @@ export const createAdSet = async (token: string, adAccountId: string, input: AdS
       optimization_goal: 'CONVERSATIONS',
       billing_event: 'IMPRESSIONS',
       bid_strategy: 'LOWEST_COST_WITHOUT_CAP',
-      destination_type: 'WHATSAPP',
+      destination_type: input.goal === 'messenger' ? 'MESSENGER' : 'WHATSAPP',
       lifetime_budget: toPaise(input.totalBudget),
       start_time: input.startTime,
       end_time: input.endTime,
@@ -99,7 +101,7 @@ export const createAdSet = async (token: string, adAccountId: string, input: AdS
     'create ad set',
   );
 
-export const createAdCreative = async (token: string, adAccountId: string, input: { name: string; pageId: string; imageHash: string; headline: string; text: string }): Promise<string> =>
+export const createAdCreative = async (token: string, adAccountId: string, input: { name: string; pageId: string; imageHash: string; headline: string; text: string; goal: AdGoal }): Promise<string> =>
   idOf(
     await post('create ad creative', `/${adAccountId}/adcreatives`, token, {
       name: input.name,
@@ -109,8 +111,8 @@ export const createAdCreative = async (token: string, adAccountId: string, input
           image_hash: input.imageHash,
           message: input.text,
           name: input.headline,
-          link: 'https://api.whatsapp.com/send',
-          call_to_action: { type: 'WHATSAPP_MESSAGE', value: { app_destination: 'WHATSAPP' } },
+          link: input.goal === 'messenger' ? 'https://fb.com/messenger_doc/' : 'https://api.whatsapp.com/send',
+          call_to_action: input.goal === 'messenger' ? { type: 'MESSAGE_PAGE', value: { app_destination: 'MESSENGER' } } : { type: 'WHATSAPP_MESSAGE', value: { app_destination: 'WHATSAPP' } },
         },
       }),
     }),

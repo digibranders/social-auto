@@ -244,6 +244,26 @@ test('a start over that stops part-way keeps what is still on Meta, and the next
   assert.equal(fake.all('campaign')[0]!.status, 'DELETED');
 });
 
+test('a Messenger campaign needs no WhatsApp number, sends a Messenger ad set and button, and its approval is tied to that choice', async () => {
+  pretendMeta();
+  const file = fileWithCap();
+  const noNumber = connection({ whatsappConfirmed: false });
+  const wa = campaign();
+  const bad = (c: Campaign) => problemsOf(c, { connection: noNumber, file, now: NOW }).map((p) => p.message).join(' | ');
+  assert.match(bad(wa), /WhatsApp number is linked/);
+  const messenger = campaign({ goal: 'messenger' });
+  assert.doesNotMatch(bad(messenger), /WhatsApp/);
+  // Changing where the chats go changes what would be sent, so the approval no longer holds.
+  const ok = approve(messenger, 'staff', { connection: noNumber, file, now: NOW });
+  assert.equal(approvalHolds(ok, noNumber), true);
+  assert.equal(approvalHolds({ ...ok, goal: 'whatsapp' }, noNumber), false);
+  const made = await createOnMeta(ok, context(ok, file, [], noNumber));
+  assert.equal(made.state, 'created');
+  assert.equal(fake.all('adset')[0]!.fields['destination_type'], 'MESSENGER');
+  assert.match(fake.all('creative')[0]!.fields['object_story_spec']!, /MESSAGE_PAGE/);
+  assert.doesNotMatch(fake.all('creative')[0]!.fields['object_story_spec']!, /WHATSAPP/);
+});
+
 test('nothing is sent when the approval no longer holds, the cap is passed, everything is paused, or the city is not chosen', async () => {
   pretendMeta();
   const file = fileWithCap();
