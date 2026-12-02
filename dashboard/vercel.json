@@ -48,6 +48,18 @@
   ],
   "rewrites": [
     {
+      "source": "/api/ads-start",
+      "destination": "/api/connect?step=ads-start"
+    },
+    {
+      "source": "/api/ads-callback",
+      "destination": "/api/connect?step=ads-callback"
+    },
+    {
+      "source": "/api/ads-manage",
+      "destination": "/api/connect?step=ads-manage"
+    },
+    {
       "source": "/api/facebook-start",
       "destination": "/api/connect?step=facebook-start"
     },

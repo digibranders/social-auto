@@ -42,4 +42,4 @@ only thing that runs is the deploy, as the unprivileged `social` user. The scrip
 pinned) say where. To replace the key: make a new one, put its public half in `authorized_keys`, set the secret, remove the old line.
 
 ## Redirect addresses to add in the provider consoles
-`https://<host>/api/facebook-callback`, `/api/instagram-callback`, `/api/linkedin-callback`, `/api/google/callback`.
+`https://<host>/api/facebook-callback`, `/api/ads-callback` (paid ads, the same Meta app: add it to Valid OAuth Redirect URIs), `/api/instagram-callback`, `/api/linkedin-callback`, `/api/google/callback`.

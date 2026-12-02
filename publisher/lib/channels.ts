@@ -12,6 +12,8 @@ export interface FacebookChannel {
   /** Encrypted Page token (see crypto.ts). Never sent to a browser. */
   token: string;
   connectedAt: string;
+  /** The Facebook login that approved this Page. Missing on connections made before it was recorded. */
+  fbUserId?: string;
 }
 
 /** A person's LinkedIn profile connected for a client. The client approved the app themselves. */
@@ -116,6 +118,7 @@ export function parseChannels(raw: unknown): ChannelFile {
   const channels = list.map((c: Record<string, unknown>, i): Channel => {
     if (c['platform'] === 'facebook') {
       requireText(c, ['id', 'brand', 'pageId', 'pageName', 'token', 'connectedAt'], i);
+      if (c['fbUserId'] !== undefined && (typeof c['fbUserId'] !== 'string' || !c['fbUserId'])) throw new Error(`channels[${i}].fbUserId must be a non-empty string`);
     } else if (c['platform'] === 'linkedin') {
       requireText(c, ['id', 'brand', 'memberUrn', 'memberName', 'token', 'expiresAt', 'connectedAt'], i);
       if (Number.isNaN(Date.parse(c['expiresAt'] as string))) throw new Error(`channels[${i}].expiresAt is not a date`);
@@ -144,7 +147,7 @@ export function parsePostedLog(raw: unknown): PostedLog {
 }
 
 /** Saves the Pages a person approved for a client. Reconnecting a Page replaces its token, keeping one entry. */
-export function addFacebookPages(file: ChannelFile, brand: string, pages: FacebookPage[], key: Buffer, now: number): ChannelFile {
+export function addFacebookPages(file: ChannelFile, brand: string, pages: FacebookPage[], key: Buffer, now: number, fbUserId?: string): ChannelFile {
   const incoming = pages.map((page): FacebookChannel => ({
     id: `facebook:${page.id}`,
     platform: 'facebook',
@@ -153,6 +156,7 @@ export function addFacebookPages(file: ChannelFile, brand: string, pages: Facebo
     pageName: page.name,
     token: encrypt(page.accessToken, key),
     connectedAt: new Date(now).toISOString(),
+    ...(fbUserId ? { fbUserId } : {}),
   }));
   const ids = new Set(incoming.map((c) => c.id));
   return { channels: [...file.channels.filter((c) => !ids.has(c.id)), ...incoming] };

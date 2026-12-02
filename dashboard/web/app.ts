@@ -1002,12 +1002,44 @@ async function disconnect(channel: ChannelHealth): Promise<void> {
   await load();
 }
 
+/** Changes a client's paid-ads connection without a new login (ad account, Page, WhatsApp confirmation); resolves to an explanation when it could not be saved. */
+async function chooseAds(client: ClientSummary, choice: { adAccountId?: string; pageId?: string; whatsappConfirmed?: boolean }): Promise<string | null> {
+  try {
+    const response = await fetch('/api/ads-manage', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ brand: client.brand, action: 'choose', ...choice }) });
+    if (response.status === 401) {
+      location.replace('/login');
+      return 'You were signed out.';
+    }
+    const body: unknown = await response.json().catch(() => null);
+    if (!response.ok) return messageOf(body) ?? `The server answered ${response.status}`;
+    await load();
+    return null;
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+}
+
+/** Deletes the saved paid-ads login for a client after asking; the client can also remove the app in Facebook's settings. */
+async function disconnectAds(client: ClientSummary): Promise<void> {
+  if (!confirm(`Disconnect paid ads for ${client.label}? Our saved login is deleted. Nothing posted or planned is affected. You can connect again later.`)) return;
+  try {
+    const response = await fetch('/api/ads-manage', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ brand: client.brand, action: 'disconnect' }) });
+    if (response.status === 401) return void location.replace('/login');
+    const body: unknown = await response.json().catch(() => null);
+    state.notice = response.ok ? { kind: 'ok', text: 'Paid ads were disconnected.' } : { kind: 'warn', text: messageOf(body) ?? `Could not disconnect (${response.status}).` };
+  } catch (error) {
+    state.notice = { kind: 'warn', text: error instanceof Error ? error.message : String(error) };
+  }
+  await load();
+}
+
 /** Opens the Add channel window; with no client chosen it asks which one the channel is for. */
 function openPicker(brand: string | null): void {
   const clients = summarizeClients(state.data ?? { generatedAt: '', pauses: NO_PAUSES, channels: [], posts: [], runway: [], costs: [] }, Date.now()).map((c) => ({ brand: c.brand, label: c.label }));
   const connected: Record<string, Platform[]> = {};
   for (const channel of state.data?.channels ?? []) for (const b of channel.brands) (connected[b] ??= []).push(channel.platform);
-  picker.replaceChildren(channelPicker(brand, clients, connected, clientsContext, () => picker.close()));
+  const adsBrands = new Set((state.data?.ads ?? []).map((a) => a.brand));
+  picker.replaceChildren(channelPicker(brand, clients, connected, clientsContext, () => picker.close(), adsBrands));
   picker.showModal();
 }
 
@@ -1229,6 +1261,9 @@ async function deleteManualPost(post: StatusPost): Promise<void> {
 
 const clientsContext: ClientsContext = {
   go,
+  connectAds: (brand, mode) => location.assign(`/api/ads-start?brand=${encodeURIComponent(brand)}&mode=${mode}`),
+  chooseAds,
+  disconnectAds: (client) => void disconnectAds(client),
   openCalendar: (brand) => {
     state.calendarClient = brand;
     state.channel = null;
@@ -1363,7 +1398,9 @@ function readNoticeFromAddress(): void {
   const linkedin = query.get('linkedin');
   const instagram = query.get('instagram');
   const google = query.get('google');
-  if (!facebook && !linkedin && !instagram && !google) return;
+  const ads = query.get('ads');
+  const reason = query.get('reason');
+  if (!facebook && !linkedin && !instagram && !google && !ads) return;
   const facebookMessages: Record<string, { kind: 'ok' | 'warn'; text: string }> = {
     connected: { kind: 'ok', text: 'Facebook connected. Posts from now on will also go to the approved Pages.' },
     denied: { kind: 'warn', text: 'Facebook was not connected: the approval was cancelled.' },
@@ -1387,8 +1424,26 @@ function readNoticeFromAddress(): void {
     failed: { kind: 'warn', text: 'Google could not be connected. Try again with the account that manages the listing.' },
     nolocation: { kind: 'warn', text: 'That Google account manages no business location. The client must add it as a manager first.' },
   };
+  const adsMessages: Record<string, { kind: 'ok' | 'warn'; text: string }> = {
+    connected: { kind: 'ok', text: 'Paid ads connected. Nothing was created and no money was spent: the ad account was only read.' },
+    denied: { kind: 'warn', text: 'Paid ads were not connected: the approval was cancelled.' },
+    failed: { kind: 'warn', text: 'Paid ads could not be connected. Try again, and approve an ad account and a Page you manage.' },
+    expired: { kind: 'warn', text: 'The approval took longer than 30 minutes, so it was stopped. Start again.' },
+    'wrong-account': { kind: 'warn', text: 'That is not the Facebook account used for posting. Log in with the same account, or choose "a different Facebook account".' },
+    'same-account': { kind: 'warn', text: 'That is the same Facebook account used for posting. Log in with another account, or choose "the same Facebook account".' },
+    'in-use': { kind: 'warn', text: 'That ad account is already connected to another client.' },
+    'no-ad-account': { kind: 'warn', text: 'No ad account was approved. Choose at least one ad account you manage.' },
+    'no-page': { kind: 'warn', text: 'No Page was approved. Choose at least one Page you manage.' },
+  };
+  // Connecting Facebook for posting, after paid ads, with a choice of account that was not met.
+  const accountRefusal: { kind: 'warn'; text: string } | null =
+    facebook === 'failed' && reason === 'WRONG_ACCOUNT'
+      ? { kind: 'warn', text: 'That is not the Facebook account used for paid ads. Log in with the same account, or choose "a different account".' }
+      : facebook === 'failed' && reason === 'SAME_ACCOUNT'
+        ? { kind: 'warn', text: 'That is the same Facebook account used for paid ads. Log in with another account, or choose "the same account".' }
+        : null;
   if (google === 'choose') pickGoogleLocation = true;
-  state.notice = (google ? googleMessages[google] : instagram ? instagramMessages[instagram] : linkedin ? linkedinMessages[linkedin] : facebookMessages[facebook ?? '']) ?? null;
+  state.notice = accountRefusal ?? (ads ? adsMessages[ads] : google ? googleMessages[google] : instagram ? instagramMessages[instagram] : linkedin ? linkedinMessages[linkedin] : facebookMessages[facebook ?? '']) ?? null;
   history.replaceState(null, '', location.pathname);
 }
 

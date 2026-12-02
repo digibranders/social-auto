@@ -10,6 +10,7 @@ import { describeError, isAuthorized, json, requireEnv } from '../lib/http.js';
 import { parseKey } from '../lib/crypto.js';
 import { crosspostStatusFor } from '../lib/crosspost.js';
 import { channelLabel, channelToken, hasEnded, type ChannelFile, type PostedLog } from '../lib/channels.js';
+import { adAccountHealth, adsToken, adsView, postingRelation, type AdAccountHealth, type AdsFile, type AdsView, type PostingRelation } from '../lib/ads.js';
 import { pageHealth } from '../lib/facebook.js';
 import { locationHealth } from '../lib/google.js';
 import { memberHealth } from '../lib/linkedin.js';
@@ -21,7 +22,43 @@ import { buildStatus, isWantedOn, parseSchedule, type StatusPost } from '../lib/
 import { loadCosts } from '../lib/usage.js';
 import { clientFeedDetails } from '../lib/clients.js';
 import { brandsFeed } from '../lib/brands.js';
-import { loadBrandSettings, loadChannels, loadClients, loadManual, loadOverrides, loadPauses, loadPosted } from '../lib/store.js';
+import { loadAds, loadBrandSettings, loadChannels, loadClients, loadManual, loadOverrides, loadPauses, loadPosted } from '../lib/store.js';
+
+/** A client's paid-ads connection with whether its ad account can run ads right now. Never carries the login. */
+export interface AdsStatus extends AdsView {
+  /** How the ads login relates to the Facebook connected for posting right now. */
+  posting: PostingRelation;
+  ok: boolean;
+  hasPaymentMethod: boolean | null;
+  error?: string;
+}
+
+const adsCache = new Map<string, { at: number; health: AdAccountHealth }>();
+
+/** The ads connections for the status feed. Paid ads are a nicety here: a problem reading them must not stop the rest. */
+async function lookUpAds(file: AdsFile, channels: ChannelFile, now: number): Promise<AdsStatus[]> {
+  let key: Buffer | null = null;
+  try {
+    key = parseKey(process.env['CHANNEL_KEY']);
+  } catch {
+    key = null;
+  }
+  return Promise.all(
+    file.connections.map(async (connection): Promise<AdsStatus> => {
+      const cacheKey = `${connection.id}|${connection.token}`;
+      let health = adsCache.get(cacheKey);
+      if (!health || now - health.at >= CACHE_MS) {
+        const checked: AdAccountHealth = key
+          ? await adAccountHealth(adsToken(connection, key), connection.adAccountId)
+          : { ok: false, state: 'other', hasPaymentMethod: null, balance: null, currency: '', error: 'no key to read the saved login' };
+        health = { at: now, health: checked };
+        adsCache.set(cacheKey, health);
+      }
+      const { ok, hasPaymentMethod, error } = health.health;
+      return { ...adsView(connection), posting: postingRelation(channels, connection.brand, connection.fbUserId), ok, hasPaymentMethod, ...(error ? { error } : {}) };
+    }),
+  );
+}
 
 /** Instagram is asked at most once a minute per warm function instance, however many people look. */
 const CACHE_MS = 60_000;
@@ -141,10 +178,15 @@ export async function GET(request: Request): Promise<Response> {
     // One Instagram account carries every client for now; a second account would need its own entry here.
     const brands = [...new Set(posts.map((p) => p.brand ?? 'default'))];
     const channelHealth = await lookUpChannels(channels, now);
+    const ads = await loadAds().then(({ file }) => lookUpAds(file, channels, now)).catch((error: unknown) => {
+      console.error(describeError(error));
+      return [] as AdsStatus[];
+    });
     const summary = buildStatus(posts, media, now, origin);
     return json(200, {
       generatedAt: new Date(now).toISOString(),
       pauses,
+      ads,
       channels: [
         { id: null, platform: 'instagram', account: profile.username, avatar: profile.pictureUrl, brands, paused: pauses.channels.includes('instagram'), ...health },
         ...channels.channels.map((channel) => ({

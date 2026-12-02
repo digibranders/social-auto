@@ -5,6 +5,7 @@ import { planFields } from './add-client.ts';
 import { MAX_WEEKLY_LIMIT } from '../shared/quota.ts';
 import { AUTO_WARNING, SPEND_CAP_DEFAULT_USD, spentThisMonth, websiteHost, type ClientSummary } from './clients.ts';
 import { analyticsPage, type AnalyticsContext } from './analytics-page.ts';
+import { adsCard, type AdsContext } from './ads-card.ts';
 import { autoDmPanel } from './autodm-page.ts';
 import { costPage } from './cost-page.ts';
 import { clientOption, dropdown } from './dropdown.ts';
@@ -13,7 +14,7 @@ import { stateLabel } from './calendar.ts';
 import type { ClientTab, GuideKey, Route } from './route.ts';
 import { brandMark, button, channelName, h, icon, statusMark, type ChannelKind } from './ui.ts';
 
-export interface ClientsContext extends AnalyticsContext {
+export interface ClientsContext extends AnalyticsContext, AdsContext {
   go(route: Route): void;
   openCalendar(brand: string): void;
   /** One upcoming post as a card; opens its window when clicked. */
@@ -547,6 +548,7 @@ export function clientPage(client: ClientSummary | undefined, tab: ClientTab, ct
     // Only a product's customer: a client the team added has plans of its own, which choose their own days.
     client.product !== null ? daysCard(client, ctx) : null,
     client.product !== null ? autoPostingCard(client) : null,
+    adsCard(client, ctx),
     client.paused ? h('p', { class: 'banner banner-warn', role: 'status' }, ctx.allPaused() ? 'Everything is paused, so nothing is sent for this client.' : `${client.label} is paused. Nothing is sent for this client until you resume it. Posts whose time comes while it is paused are skipped, not sent late.`) : null,
     tabs,
     tab === 'channels' ? channels : tab === 'posts' ? posts : tab === 'analytics' ? analyticsPage(client, ctx) : tab === 'autodm' ? autoDmPanel(client) : costPage(client, ctx),
@@ -560,6 +562,8 @@ export function channelPicker(
   connected: Record<string, Platform[]>,
   ctx: ClientsContext,
   close: () => void,
+  /** The clients that already have paid ads connected: connecting Facebook for them offers the same or a different account. */
+  adsBrands: ReadonlySet<string> = new Set(),
 ): HTMLElement {
   const note = h('div', { class: 'note', hidden: '' });
   // With several clients and none chosen yet, the person says whom the channel is for.
@@ -570,7 +574,13 @@ export function channelPicker(
       note.replaceChildren(
         'Facebook uses whichever account is signed in to the browser you connect from. Make a link and open it in the browser where the right Facebook account is signed in, or send it to the client. Or connect from this browser.',
         inviteLinkBox(who.value, 'Get a link', 'facebook'),
-        button('Connect from this browser', 'btn', () => location.assign(`/api/facebook-start?brand=${encodeURIComponent(who.value)}`)),
+        ...(adsBrands.has(who.value)
+          ? [
+              h('p', { class: 'muted' }, 'Paid ads are already connected for this client. Which Facebook account should posting use?'),
+              button('Use the same account as paid ads', 'btn btn-primary', () => location.assign(`/api/facebook-start?brand=${encodeURIComponent(who.value)}&mode=same`)),
+              button('Use a different account', 'btn', () => location.assign(`/api/facebook-start?brand=${encodeURIComponent(who.value)}&mode=different`)),
+            ]
+          : [button('Connect from this browser', 'btn', () => location.assign(`/api/facebook-start?brand=${encodeURIComponent(who.value)}`))]),
       );
       return;
     }

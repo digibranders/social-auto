@@ -790,3 +790,9 @@ select.limit-select { padding-right: 40px; background-position: right 14px cente
 .in-skeleton { padding: 28px 16px; text-align: center; color: var(--muted); }
 .in-item:focus-visible, .chip:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .chip { display: inline-flex; align-items: center; gap: 6px; }
+
+.ads-card { display: grid; gap: 10px; }
+.ads-card .ads-value { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ads-actions { display: grid; gap: 8px; }
+.ads-choice { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; align-items: start; }
+.ads-choice p { margin: 6px 0 0; }

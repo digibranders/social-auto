@@ -28,6 +28,14 @@
   ],
   "rewrites": [
     {
+      "source": "/api/ads-connect",
+      "destination": "/api/connect?step=ads-connect"
+    },
+    {
+      "source": "/api/ads-manage",
+      "destination": "/api/connect?step=ads-manage"
+    },
+    {
       "source": "/api/facebook-connect",
       "destination": "/api/connect?step=facebook-connect"
     },

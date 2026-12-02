@@ -7,11 +7,23 @@
 import { guardFor, refusal } from '../../lib/connect-guard.js';
 import { connectLog, type ConnectLogFields, type ConnectReason } from '../../lib/connect-log.js';
 import { describeError } from '../../lib/http.js';
-import { callbackUrl, clearedConnectCookie, CONNECT_COOKIE, parseConnectCookie, statesMatch } from '../../lib/facebook-flow.js';
+import { callbackUrl, clearedConnectCookie, CONNECT_COOKIE, parseConnectCookie, readModeCookie, statesMatch } from '../../lib/facebook-flow.js';
 import { finishConnect, type Outcome } from '../../lib/connect-result.js';
-import { readCookie } from '../../lib/security.js';
+import { isSignedIn, readCookie } from '../../lib/security.js';
 
 const TIMEOUT_MS = 25_000;
+
+/** Same as FACEBOOK_MODE_COOKIE in facebook-start.ts (not imported, so the two stay independent of each other's imports). */
+const MODE_COOKIE = 'fb_mode';
+
+/** The choice of Facebook account was not met: a signed-in team member goes back to the client with the reason. */
+function wrongAccount(request: Request, reason: 'WRONG_ACCOUNT' | 'SAME_ACCOUNT', brand: string): Response | null {
+  if (!isSignedIn(request, process.env['SESSION_SECRET'], Date.now())) return null;
+  const response = new Response(null, { status: 302, headers: { Location: new URL(`/?facebook=failed&reason=${reason}#/client/${brand}/channels`, request.url).toString(), 'Cache-Control': 'no-store' } });
+  response.headers.append('Set-Cookie', clearedConnectCookie());
+  response.headers.append('Set-Cookie', `${MODE_COOKIE}=; HttpOnly; Path=/api; Max-Age=0`);
+  return response;
+}
 
 const finish = (request: Request, outcome: Outcome, brand?: string, returnUrl: string | null = null, heldBy?: string): Response =>
   finishConnect({ request, platform: 'facebook', outcome, clearCookie: clearedConnectCookie(), ...(brand ? { brand } : {}), returnUrl, ...(heldBy ? { heldBy } : {}) });
@@ -56,9 +68,17 @@ export async function GET(request: Request): Promise<Response> {
     const response = await fetch(new URL('/api/facebook-connect', target), {
       method: 'POST',
       headers: { Authorization: `Bearer ${secret}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ code, redirectUri: callbackUrl(request), brand: saved.brand, ...guardFor(request) }),
+      body: JSON.stringify({ code, redirectUri: callbackUrl(request), brand: saved.brand, mode: readModeCookie(request, MODE_COOKIE), ...guardFor(request) }),
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
+    if (response.status === 409) {
+      const answer = (await response.clone().json().catch(() => null)) as { code?: unknown } | null;
+      if (answer?.code === 'WRONG_ACCOUNT' || answer?.code === 'SAME_ACCOUNT') {
+        record('failed', 'publisher-refused', { brand: saved.brand, status: response.status });
+        const sent = wrongAccount(request, answer.code, saved.brand);
+        if (sent) return sent;
+      }
+    }
     const refused = await refusal(response);
     if (refused) {
       record('inuse', 'publisher-refused', { brand: saved.brand, status: response.status });

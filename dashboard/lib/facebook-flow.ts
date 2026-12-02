@@ -49,6 +49,18 @@ export function parseConnectCookie(value: string | undefined): { state: string; 
   return { state: match[1] as string, brand: match[2] as string, returnUrl };
 }
 
+/** A short-lived cookie that remembers "same" or "different" (the choice of Facebook account) across the trip to Facebook. */
+export function modeCookieFor(name: string, mode: 'same' | 'different' | 'any', secure = process.env['COOKIE_INSECURE'] !== '1'): string {
+  return `${name}=${mode}; HttpOnly; ${secure ? 'Secure; ' : ''}SameSite=Lax; Path=/api; Max-Age=${CONNECT_TTL_SECONDS}`;
+}
+
+/** The remembered choice, or "any" when the cookie is missing or not one of the three words. */
+export function readModeCookie(request: Request, name: string): 'same' | 'different' | 'any' {
+  const header = request.headers.get('cookie') ?? '';
+  const value = header.split(';').map((part) => part.trim().split('=')).find(([key]) => key === name)?.[1];
+  return value === 'same' || value === 'different' ? value : 'any';
+}
+
 export function statesMatch(a: string | null, b: string): boolean {
   const left = Buffer.from(a ?? '');
   const right = Buffer.from(b);

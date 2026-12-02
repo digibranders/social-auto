@@ -3,17 +3,21 @@
  * which passes on the one-time code Facebook gave after the approval. Page tokens are encrypted before they are
  * stored and are never returned.
  *
- * POST /api/facebook-connect   {"code": "...", "redirectUri": "...", "brand": "brandbasket"}
+ * POST /api/facebook-connect   {"code": "...", "redirectUri": "...", "brand": "brandbasket", "mode"?: "same" | "different" | "any"}
+ *
+ * The login that approved the Pages is recorded. `mode` compares it with the login used for paid ads: "same" must match,
+ * "different" must not (409 WRONG_ACCOUNT / SAME_ACCOUNT). Without a mode, or when no paid ads connection exists, nothing is compared.
  */
 import { accountInUse, checkHolders, holderOptions } from '../../lib/channel-holder.js';
 import { scheduleData } from '../../lib/schedule-source.js';
+import { checkPostingMode, fetchIdentity, isAccountMode } from '../../lib/ads.js';
 import { addFacebookPages } from '../../lib/channels.js';
 import { parseKey } from '../../lib/crypto.js';
 import { describeError, isAuthorized, json, requireEnv } from '../../lib/http.js';
 import { exchangeCode, FacebookApiError, listPages, longLivedUserToken } from '../../lib/facebook.js';
 import { allBrands } from '../../lib/clients.js';
 import { parseSchedule } from '../../lib/schedule.js';
-import { loadChannels, loadClients, saveChannels, storeConfigured } from '../../lib/store.js';
+import { loadAds, loadChannels, loadClients, saveChannels, storeConfigured } from '../../lib/store.js';
 
 /** The clients the content job plans posts for. */
 const plannedBrands = (): string[] => parseSchedule(scheduleData).map((p) => p.brand ?? 'default');
@@ -39,12 +43,20 @@ export async function POST(request: Request): Promise<Response> {
     const app = { appId: requireEnv('FACEBOOK_APP_ID'), appSecret: requireEnv('FACEBOOK_APP_SECRET') };
     const userToken = await longLivedUserToken(app, await exchangeCode(app, redirectUri, code));
     const pages = await listPages(userToken);
+    // Who logged in is best effort: a failure must not stop connecting posting, so it only skips the comparison.
+    const login = await fetchIdentity(userToken).catch(() => null);
     if (pages.length === 0) return json(422, { error: 'No Pages were approved. Choose at least one Page you manage.' });
+
+    const mode = isAccountMode(body?.['mode']) ? body['mode'] : 'any';
+    if (login && mode !== 'any') {
+      const accountCheck = checkPostingMode({ mode, loginId: login.id, ads: (await loadAds()).file.connections.find((c) => c.brand === brand) });
+      if (!accountCheck.ok) return json(409, { code: accountCheck.code, error: accountCheck.error });
+    }
 
     const { file, etag } = await loadChannels();
     const verdict = checkHolders(file, clients, brand, pages.map((p) => `facebook:${p.id}`), holderOptions(body));
     if (!verdict.ok) return accountInUse(verdict);
-    await saveChannels(addFacebookPages(file, brand, pages, key, Date.now()), etag);
+    await saveChannels(addFacebookPages(file, brand, pages, key, Date.now(), login?.id), etag);
     return json(200, { pages: pages.map((p) => ({ id: p.id, name: p.name })) });
   } catch (error) {
     console.error(describeError(error));

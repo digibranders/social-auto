@@ -148,6 +148,68 @@ export interface BrandsStatus {
   log: Array<{ at: string; by: string; what: string; old: number | null; new: number | null }>;
 }
 
+export type AdAccountState = 'active' | 'disabled' | 'unsettled' | 'in-review' | 'closed' | 'other';
+export type AdsSource = 'same-as-posting' | 'different-account' | 'ads-first';
+export type PostingRelation = 'none' | 'same' | 'different' | 'unknown';
+
+/** A client's paid-ads connection (never the saved login) and whether its ad account can run ads right now. Keep in step with publisher/lib/ads.ts. */
+export interface AdsStatusData {
+  brand: string;
+  facebookUser: string;
+  adAccountId: string;
+  adAccountName: string;
+  currency: string;
+  adAccountState: AdAccountState;
+  pageId: string;
+  pageName: string;
+  adAccounts: Array<{ id: string; name: string; currency: string; state: AdAccountState }>;
+  pages: Array<{ id: string; name: string }>;
+  whatsappConfirmed: boolean;
+  source: AdsSource;
+  connectedAt: string;
+  tokenExpiresAt: string;
+  /** How the ads login relates to the Facebook connected for posting right now (it can change after ads were connected). */
+  posting: PostingRelation;
+  ok: boolean;
+  /** Whether Meta lists a payment method on the ad account; null when Meta did not say. */
+  hasPaymentMethod: boolean | null;
+  error?: string;
+}
+
+const AD_STATES: readonly AdAccountState[] = ['active', 'disabled', 'unsettled', 'in-review', 'closed', 'other'];
+const AD_SOURCES: readonly AdsSource[] = ['same-as-posting', 'different-account', 'ads-first'];
+
+/** The ads part of the status, read leniently: an entry that is odd is left out and never stops the rest of the status from loading. */
+function adsOf(raw: unknown): AdsStatusData[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((item): AdsStatusData[] => {
+    if (typeof item !== 'object' || item === null) return [];
+    const e = item as Record<string, unknown>;
+    const strings = ['brand', 'facebookUser', 'adAccountId', 'adAccountName', 'currency', 'pageId', 'pageName', 'connectedAt', 'tokenExpiresAt'] as const;
+    if (strings.some((k) => typeof e[k] !== 'string')) return [];
+    const state = AD_STATES.find((x) => x === e['adAccountState']);
+    const source = AD_SOURCES.find((x) => x === e['source']);
+    if (!state || !source || !Array.isArray(e['adAccounts']) || !Array.isArray(e['pages'])) return [];
+    const accounts = e['adAccounts'].flatMap((a): AdsStatusData['adAccounts'] => {
+      const r = a as Record<string, unknown> | null;
+      const accountState = AD_STATES.find((x) => x === r?.['state']);
+      return r && typeof r['id'] === 'string' && typeof r['name'] === 'string' && typeof r['currency'] === 'string' && accountState ? [{ id: r['id'], name: r['name'], currency: r['currency'], state: accountState }] : [];
+    });
+    const pages = e['pages'].flatMap((p): AdsStatusData['pages'] => {
+      const r = p as Record<string, unknown> | null;
+      return r && typeof r['id'] === 'string' && typeof r['name'] === 'string' ? [{ id: r['id'], name: r['name'] }] : [];
+    });
+    return [{
+      brand: e['brand'] as string, facebookUser: e['facebookUser'] as string, adAccountId: e['adAccountId'] as string, adAccountName: e['adAccountName'] as string, currency: e['currency'] as string,
+      adAccountState: state, pageId: e['pageId'] as string, pageName: e['pageName'] as string, adAccounts: accounts, pages, whatsappConfirmed: e['whatsappConfirmed'] === true, source,
+      connectedAt: e['connectedAt'] as string, tokenExpiresAt: e['tokenExpiresAt'] as string, ok: e['ok'] === true,
+      posting: e['posting'] === 'same' || e['posting'] === 'different' || e['posting'] === 'unknown' ? e['posting'] : 'none',
+      hasPaymentMethod: typeof e['hasPaymentMethod'] === 'boolean' ? e['hasPaymentMethod'] : null,
+      ...(typeof e['error'] === 'string' && e['error'] ? { error: e['error'] } : {}),
+    }];
+  });
+}
+
 export interface StatusResponse {
   generatedAt: string;
   pauses: Pauses;
@@ -158,6 +220,8 @@ export interface StatusResponse {
   costs: CostEntry[];
   /** Missing when the publisher could not read it; the rest of the status still loads. */
   brands?: BrandsStatus;
+  /** Paid-ads connections, one per client that has one. Missing or empty when there are none. */
+  ads?: AdsStatusData[];
 }
 
 const wholeOrNull = (value: unknown): number | null => (typeof value === 'number' && Number.isInteger(value) ? value : null);
@@ -324,5 +388,6 @@ export function parseStatus(raw: unknown): StatusResponse {
   });
 
   const brands = brandsOf(root['brands']);
-  return { generatedAt, pauses, channels, posts, runway, costs, ...(brands ? { brands } : {}) };
+  const ads = adsOf(root['ads']);
+  return { generatedAt, pauses, channels, posts, runway, costs, ...(brands ? { brands } : {}), ...(ads.length > 0 ? { ads } : {}) };
 }
