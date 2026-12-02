@@ -1019,6 +1019,40 @@ async function chooseAds(client: ClientSummary, choice: { adAccountId?: string; 
   }
 }
 
+/** Does one thing to a campaign or to the paid-ads settings (the server says what is allowed); resolves to an explanation when it did not work. */
+async function adsAct(payload: Record<string, unknown>): Promise<string | null> {
+  try {
+    const response = await fetch('/api/ads-campaigns', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+    if (response.status === 401) {
+      location.replace('/login');
+      return 'You were signed out.';
+    }
+    const body: unknown = await response.json().catch(() => null);
+    if (!response.ok) return messageOf(body) ?? `The server answered ${response.status}`;
+    await load();
+    return null;
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+}
+
+/** Saves a picture for one ad of a campaign; resolves to an explanation when it did not work. */
+async function uploadAdPicture(brand: string, id: string, adId: string, file: File): Promise<string | null> {
+  try {
+    const response = await fetch(`/api/ads-picture?brand=${encodeURIComponent(brand)}&id=${encodeURIComponent(id)}&ad=${encodeURIComponent(adId)}`, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'image/jpeg' }, body: file });
+    if (response.status === 401) {
+      location.replace('/login');
+      return 'You were signed out.';
+    }
+    const body: unknown = await response.json().catch(() => null);
+    if (!response.ok) return messageOf(body) ?? `The server answered ${response.status}`;
+    await load();
+    return null;
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+}
+
 /** Deletes the saved paid-ads login for a client after asking; the client can also remove the app in Facebook's settings. */
 async function disconnectAds(client: ClientSummary): Promise<void> {
   if (!confirm(`Disconnect paid ads for ${client.label}? Our saved login is deleted. Nothing posted or planned is affected. You can connect again later.`)) return;
@@ -1264,6 +1298,9 @@ const clientsContext: ClientsContext = {
   connectAds: (brand, mode) => location.assign(`/api/ads-start?brand=${encodeURIComponent(brand)}&mode=${mode}`),
   chooseAds,
   disconnectAds: (client) => void disconnectAds(client),
+  adsPausedAll: () => state.data?.adCampaigns?.pausedAll === true,
+  adsAct,
+  uploadAdPicture,
   openCalendar: (brand) => {
     state.calendarClient = brand;
     state.channel = null;

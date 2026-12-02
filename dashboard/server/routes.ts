@@ -15,6 +15,8 @@ export const routes: Record<string, { method: string | string[]; load: () => Pro
   '/api/facebook-callback': { method: 'GET', load: () => import('../api/_connect/facebook-callback.js').then((m) => m.GET) },
   '/api/ads-start': { method: 'GET', load: () => import('../api/_connect/ads-start.js').then((m) => m.GET as Handler) },
   '/api/ads-callback': { method: 'GET', load: () => import('../api/_connect/ads-callback.js').then((m) => m.GET) },
+  '/api/ads-campaigns': { method: 'POST', load: () => import('../api/_connect/ads-campaigns.js').then((m) => m.POST) },
+  '/api/ads-picture': { method: 'POST', load: () => import('../api/_connect/ads-campaigns.js').then((m) => m.POST) },
   '/api/ads-manage': { method: 'POST', load: () => import('../api/_connect/ads-manage.js').then((m) => m.POST) },
   '/api/instagram-start': { method: 'GET', load: () => import('../api/_connect/instagram-start.js').then((m) => m.GET as Handler) },
   '/api/instagram-callback': { method: 'GET', load: () => import('../api/_connect/instagram-callback.js').then((m) => m.GET) },

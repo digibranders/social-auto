@@ -10,6 +10,7 @@ import { describeError, isAuthorized, json, requireEnv } from '../lib/http.js';
 import { parseKey } from '../lib/crypto.js';
 import { crosspostStatusFor } from '../lib/crosspost.js';
 import { channelLabel, channelToken, hasEnded, type ChannelFile, type PostedLog } from '../lib/channels.js';
+import { feedOf } from '../lib/ads-service.js';
 import { adAccountHealth, adsToken, adsView, postingRelation, type AdAccountHealth, type AdsFile, type AdsView, type PostingRelation } from '../lib/ads.js';
 import { pageHealth } from '../lib/facebook.js';
 import { locationHealth } from '../lib/google.js';
@@ -22,7 +23,7 @@ import { buildStatus, isWantedOn, parseSchedule, type StatusPost } from '../lib/
 import { loadCosts } from '../lib/usage.js';
 import { clientFeedDetails } from '../lib/clients.js';
 import { brandsFeed } from '../lib/brands.js';
-import { loadAds, loadBrandSettings, loadChannels, loadClients, loadManual, loadOverrides, loadPauses, loadPosted } from '../lib/store.js';
+import { loadAds, loadAdsCampaigns, loadBrandSettings, loadChannels, loadClients, loadManual, loadOverrides, loadPauses, loadPosted } from '../lib/store.js';
 
 /** A client's paid-ads connection with whether its ad account can run ads right now. Never carries the login. */
 export interface AdsStatus extends AdsView {
@@ -182,11 +183,17 @@ export async function GET(request: Request): Promise<Response> {
       console.error(describeError(error));
       return [] as AdsStatus[];
     });
+    // Paid-ads campaigns are a nicety here too: if their file is unreadable the rest of the status must still load.
+    const adCampaigns = await Promise.all([loadAdsCampaigns(), loadAds()]).then(([{ file }, { file: adsFile }]) => feedOf(file, adsFile.connections, now, origin)).catch((error: unknown) => {
+      console.error(describeError(error));
+      return null;
+    });
     const summary = buildStatus(posts, media, now, origin);
     return json(200, {
       generatedAt: new Date(now).toISOString(),
       pauses,
       ads,
+      ...(adCampaigns ? { adCampaigns } : {}),
       channels: [
         { id: null, platform: 'instagram', account: profile.username, avatar: profile.pictureUrl, brands, paused: pauses.channels.includes('instagram'), ...health },
         ...channels.channels.map((channel) => ({

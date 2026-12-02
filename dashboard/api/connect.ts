@@ -6,9 +6,10 @@
  *
  * GET  /api/facebook-start | /api/facebook-callback | /api/instagram-start | /api/instagram-callback
  *      /api/linkedin-start | /api/linkedin-callback | /api/ads-start | /api/ads-callback
- * POST /api/linkedin-invite | /api/ads-manage
+ * POST /api/linkedin-invite | /api/ads-manage | /api/ads-campaigns | /api/ads-picture
  */
 import * as adsCallback from './_connect/ads-callback.js';
+import * as adsCampaigns from './_connect/ads-campaigns.js';
 import * as adsManage from './_connect/ads-manage.js';
 import * as adsStart from './_connect/ads-start.js';
 import * as facebookCallback from './_connect/facebook-callback.js';
@@ -55,6 +56,9 @@ export function POST(request: Request): Response | Promise<Response> {
       return linkedinInvite.POST(request);
     case 'ads-manage':
       return adsManage.POST(request);
+    case 'ads-campaigns':
+    case 'ads-picture':
+      return adsCampaigns.POST(request);
     default:
       return json(404, { error: 'Not found' });
   }

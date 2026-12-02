@@ -1,4 +1,5 @@
 import { parseAdsFile, type AdsFile } from './ads.js';
+import { EMPTY_ADS_CAMPAIGNS, parseCampaignFile, type AdsCampaignFile } from './ads-campaign.js';
 import { NO_BRAND_SETTINGS, parseBrandSettings, type BrandSettings } from './brands.js';
 import { EMPTY_ANALYTICS, parseAnalytics, type AnalyticsFile } from './analytics.js';
 import { EMPTY_INBOX, parseInbox, type InboxFile } from './inbox.js';
@@ -195,6 +196,18 @@ export async function loadAds(): Promise<{ file: AdsFile; etag: string | null }>
 
 export function saveAds(file: AdsFile, etag: string | null): Promise<void> {
   return writeJson(ADS_PATH, file, etag);
+}
+
+const ADS_CAMPAIGNS_PATH = 'ads-campaigns.json';
+
+export async function loadAdsCampaigns(): Promise<{ file: AdsCampaignFile; etag: string | null }> {
+  if (!storeConfigured()) return { file: EMPTY_ADS_CAMPAIGNS, etag: null };
+  const { value, etag } = await readJson(ADS_CAMPAIGNS_PATH);
+  return { file: value === null ? EMPTY_ADS_CAMPAIGNS : parseCampaignFile(value), etag };
+}
+
+export function saveAdsCampaigns(file: AdsCampaignFile, etag: string | null): Promise<void> {
+  return writeJson(ADS_CAMPAIGNS_PATH, file, etag);
 }
 
 const CLIENTS_PATH = 'clients.json';

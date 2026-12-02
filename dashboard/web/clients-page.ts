@@ -6,6 +6,7 @@ import { MAX_WEEKLY_LIMIT } from '../shared/quota.ts';
 import { AUTO_WARNING, SPEND_CAP_DEFAULT_USD, spentThisMonth, websiteHost, type ClientSummary } from './clients.ts';
 import { analyticsPage, type AnalyticsContext } from './analytics-page.ts';
 import { adsCard, type AdsContext } from './ads-card.ts';
+import { campaignsCard, type CampaignsContext } from './ads-campaigns.ts';
 import { autoDmPanel } from './autodm-page.ts';
 import { costPage } from './cost-page.ts';
 import { clientOption, dropdown } from './dropdown.ts';
@@ -14,7 +15,7 @@ import { stateLabel } from './calendar.ts';
 import type { ClientTab, GuideKey, Route } from './route.ts';
 import { brandMark, button, channelName, h, icon, statusMark, type ChannelKind } from './ui.ts';
 
-export interface ClientsContext extends AnalyticsContext, AdsContext {
+export interface ClientsContext extends AnalyticsContext, AdsContext, CampaignsContext {
   go(route: Route): void;
   openCalendar(brand: string): void;
   /** One upcoming post as a card; opens its window when clicked. */
@@ -549,6 +550,7 @@ export function clientPage(client: ClientSummary | undefined, tab: ClientTab, ct
     client.product !== null ? daysCard(client, ctx) : null,
     client.product !== null ? autoPostingCard(client) : null,
     adsCard(client, ctx),
+    campaignsCard(client, ctx),
     client.paused ? h('p', { class: 'banner banner-warn', role: 'status' }, ctx.allPaused() ? 'Everything is paused, so nothing is sent for this client.' : `${client.label} is paused. Nothing is sent for this client until you resume it. Posts whose time comes while it is paused are skipped, not sent late.`) : null,
     tabs,
     tab === 'channels' ? channels : tab === 'posts' ? posts : tab === 'analytics' ? analyticsPage(client, ctx) : tab === 'autodm' ? autoDmPanel(client) : costPage(client, ctx),

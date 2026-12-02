@@ -796,3 +796,33 @@ select.limit-select { padding-right: 40px; background-position: right 14px cente
 .ads-actions { display: grid; gap: 8px; }
 .ads-choice { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; align-items: start; }
 .ads-choice p { margin: 6px 0 0; }
+
+/* Ad campaigns */
+.camp-card { display: grid; gap: 12px; }
+.camp-card .card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.camp-card h2, .camp-card h3 { margin: 0; }
+.camp { display: grid; gap: 10px; border-top: 1px solid var(--cell-border); padding-top: 12px; }
+.camp-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.state-pill { font-size: 12px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--cell-border); }
+.state-delivering { color: var(--ok, #1a7f37); }
+.state-error, .state-rejected { color: var(--bad, #c62828); }
+.camp-editor .field, .field { display: grid; gap: 4px; }
+.field-label { font-weight: 600; font-size: 13px; }
+.grid-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
+.row-pair { display: flex; gap: 8px; }
+.ad-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; }
+.ad-edit { display: grid; grid-template-columns: 96px 1fr; gap: 10px; border: 1px solid var(--cell-border); border-radius: var(--radius); padding: 10px; }
+.ad-edit.ad-off { opacity: .55; }
+.ad-fields { display: grid; gap: 6px; min-width: 0; }
+.ad-thumb { width: 96px; height: 96px; object-fit: cover; border-radius: 6px; background: var(--cell); }
+.ad-thumb-empty { display: grid; place-items: center; font-size: 12px; color: var(--muted, #666); border: 1px dashed var(--cell-border); }
+.check-row { display: flex; align-items: center; gap: 6px; font-weight: 600; }
+.stat-row { display: flex; gap: 20px; flex-wrap: wrap; }
+.stat { display: grid; }
+.stat b { font-size: 18px; }
+.camp-table { border-collapse: collapse; width: 100%; font-size: 13px; }
+.camp-table th, .camp-table td { text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--cell-border); }
+.note { border: 1px solid var(--cell-border); border-radius: var(--radius); padding: 10px; display: grid; gap: 6px; }
+.good-text { color: var(--ok, #1a7f37); }
+.bad-text { color: var(--bad, #c62828); margin: 0; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }

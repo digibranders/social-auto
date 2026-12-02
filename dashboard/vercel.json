@@ -60,6 +60,14 @@
       "destination": "/api/connect?step=ads-manage"
     },
     {
+      "source": "/api/ads-campaigns",
+      "destination": "/api/connect?step=ads-campaigns"
+    },
+    {
+      "source": "/api/ads-picture",
+      "destination": "/api/connect?step=ads-picture"
+    },
+    {
       "source": "/api/facebook-start",
       "destination": "/api/connect?step=facebook-start"
     },
