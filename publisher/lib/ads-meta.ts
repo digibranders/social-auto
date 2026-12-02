@@ -95,6 +95,8 @@ export const createAdSet = async (token: string, adAccountId: string, input: AdS
         age_min: input.ageMin,
         age_max: input.ageMax,
         publisher_platforms: ['facebook', 'instagram'],
+        // Meta refuses an ad set that does not say whether Advantage audience may widen the targeting. It is off: the place and ages are the ones approved.
+        targeting_automation: { advantage_audience: 0 },
       }),
       status: 'PAUSED',
     }),

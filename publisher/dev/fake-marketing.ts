@@ -76,7 +76,8 @@ export class FakeMarketing {
         if (this.objects.get(fields['campaign_id'] ?? '')?.kind !== 'campaign') return refuse('campaign_id is not a campaign');
         const promoted = JSON.parse(fields['promoted_object'] ?? '{}') as { page_id?: string };
         if (!promoted.page_id) return refuse('promoted_object.page_id is required');
-        const targeting = JSON.parse(fields['targeting'] ?? '{}') as { geo_locations?: { cities?: Array<{ key?: string; radius?: number; distance_unit?: string }> } };
+        const targeting = JSON.parse(fields['targeting'] ?? '{}') as { geo_locations?: { cities?: Array<{ key?: string; radius?: number; distance_unit?: string }> }; targeting_automation?: { advantage_audience?: number } };
+        if (targeting.targeting_automation?.advantage_audience !== 0 && targeting.targeting_automation?.advantage_audience !== 1) return refuse('To create your ad set, you need to enable or disable the Advantage audience feature (targeting_automation.advantage_audience)');
         const city = targeting.geo_locations?.cities?.[0];
         if (!city?.key || !city.radius) return refuse('targeting.geo_locations.cities needs a key and a radius');
         // Meta's rule for a city: 10 to 50 miles (17 to 80 km). The real Meta refused 8 km with "Target location can't be used".
