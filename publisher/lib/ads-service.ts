@@ -16,7 +16,7 @@ import {
   type Campaign,
   type Problem,
 } from './ads-campaign.js';
-import { createOnMeta, pauseOnMeta, switchOn, type LaunchContext } from './ads-launch.js';
+import { createOnMeta, discardOnMeta, pauseOnMeta, switchOn, type LaunchContext } from './ads-launch.js';
 import * as meta from './ads-meta.js';
 import { makeDraft, type Brief } from './ads-plan.js';
 import { policyFlags, type PolicyFlag } from './ads-policy.js';
@@ -175,6 +175,15 @@ export async function send(brand: string, id: string, live: boolean, now: number
 }
 
 /** A person pauses a campaign: it stays paused until a person switches it on. */
+/** Starts a failed send over: removes the paused leftovers from Meta and makes the campaign a draft again. */
+export async function startOver(brand: string, id: string, now: number): Promise<Campaign> {
+  const { token } = await connectionOf(brand);
+  const { file } = await loadAdsCampaigns();
+  const found = campaignOf(file, brand, id);
+  if (!found) throw new CampaignError('No such campaign.', 404, 'NOT_FOUND');
+  return discardOnMeta(found, { token, save: saveNow, by: BY, now });
+}
+
 export async function pause(brand: string, id: string, now: number): Promise<Campaign> {
   const { token } = await connectionOf(brand);
   const { file } = await loadAdsCampaigns();

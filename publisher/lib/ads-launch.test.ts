@@ -17,7 +17,7 @@ import {
   type AdsCampaignFile,
   type Campaign,
 } from './ads-campaign.ts';
-import { createOnMeta, pauseOnMeta, switchOn, type LaunchContext } from './ads-launch.ts';
+import { createOnMeta, discardOnMeta, pauseOnMeta, switchOn, type LaunchContext } from './ads-launch.ts';
 import { readInsights, readStates, searchCity } from './ads-meta.ts';
 import { policyFlags } from './ads-policy.ts';
 import { parseKey } from './crypto.ts';
@@ -194,6 +194,54 @@ test('a failure part-way is saved, and trying again continues without making a s
   assert.equal(fake.all('campaign').length, 1);
   assert.equal(fake.all('adset').length, 1);
   assert.equal(fake.all('ad').length, 2);
+});
+
+test('starting a failed send over removes what it made on Meta, drops it from the saved ids and makes a draft; it refuses if anything is not paused', async () => {
+  pretendMeta();
+  fake.failing.add('adsets');
+  const file = fileWithCap();
+  const saved: Campaign[] = [];
+  const first = approved(campaign(), file);
+  await assert.rejects(createOnMeta(first, context(first, file, saved)));
+  const failed = saved.at(-1)!;
+  assert.equal(failed.state, 'error');
+  assert.ok(failed.meta.campaignId && !failed.meta.adSetId);
+  // Something running on Meta: nothing is removed.
+  fake.objects.get(failed.meta.campaignId)!.status = 'ACTIVE';
+  await assert.rejects(discardOnMeta(failed, context(failed, file, saved)), (e: unknown) => e instanceof CampaignError && e.code === 'NOT_PAUSED');
+  assert.equal(fake.objects.get(failed.meta.campaignId)!.status, 'ACTIVE');
+  fake.objects.get(failed.meta.campaignId)!.status = 'PAUSED';
+  const fresh = await discardOnMeta(failed, context(failed, file, saved));
+  assert.equal(fresh.state, 'draft');
+  assert.equal(fresh.approval, null);
+  assert.equal(fresh.meta.campaignId, undefined);
+  assert.deepEqual(fresh.meta.ads, {});
+  assert.equal(fake.all('campaign')[0]!.status, 'DELETED');
+  assert.equal(fresh.lastError, undefined);
+  // A draft that was never sent cannot be started over.
+  await assert.rejects(discardOnMeta(fresh, context(fresh, file, saved)), (e: unknown) => e instanceof CampaignError && e.code === 'CONFLICT');
+});
+
+test('a start over that stops part-way keeps what is still on Meta, and the next try carries on', async () => {
+  pretendMeta();
+  const file = fileWithCap();
+  const saved: Campaign[] = [];
+  const first = approved(campaign(), file);
+  const made = await createOnMeta(first, context(first, file, saved));
+  assert.equal(made.state, 'created');
+  const failed: Campaign = { ...made, state: 'error', lastError: 'x' };
+  fake.failing.add(`status:adset`);
+  await assert.rejects(discardOnMeta(failed, context(failed, file, saved)), (e: unknown) => e instanceof CampaignError && e.code === 'META_FAILED');
+  const left = saved.at(-1)!;
+  assert.deepEqual(left.meta.ads, {}, 'the ads that were removed are forgotten');
+  assert.ok(left.meta.adSetId, 'the ad set is still known');
+  assert.equal(left.state, 'error');
+  fake.failing.delete('status:adset');
+  const fresh = await discardOnMeta(left, context(left, file, saved));
+  assert.equal(fresh.state, 'draft');
+  assert.ok(fake.all('ad').every((o) => o.status === 'DELETED'));
+  assert.equal(fake.all('adset')[0]!.status, 'DELETED');
+  assert.equal(fake.all('campaign')[0]!.status, 'DELETED');
 });
 
 test('nothing is sent when the approval no longer holds, the cap is passed, everything is paused, or the city is not chosen', async () => {

@@ -123,6 +123,47 @@ export async function switchOn(start: Campaign, context: LaunchContext): Promise
   return next;
 }
 
+/**
+ * Removes what a failed send left on Meta, so the campaign can be edited and sent again. Refuses unless everything there is still paused, so
+ * it can never delete something that is running. Each object is dropped from the saved ids as soon as Meta has deleted it, so a retry after a
+ * partial failure carries on where it stopped. The campaign goes back to a draft and its approval is taken back.
+ */
+export async function discardOnMeta(start: Campaign, context: Pick<LaunchContext, 'token' | 'save' | 'by' | 'now'>): Promise<Campaign> {
+  if (start.state !== 'error' || !start.meta.campaignId) throw new CampaignError('Only a send that stopped with a problem can be started over.', 409, 'CONFLICT');
+  const ids = [...Object.values(start.meta.ads), ...(start.meta.adSetId ? [start.meta.adSetId] : []), start.meta.campaignId];
+  const running = (await meta.readStates(context.token, ids)).find((s) => s.status !== 'PAUSED');
+  if (running) throw new CampaignError('Something of this campaign is not paused on Meta. Pause it first; nothing was removed.', 409, 'NOT_PAUSED');
+  let campaign = start;
+  const dropped = async (next: Campaign): Promise<void> => {
+    campaign = next;
+    await context.save(campaign);
+  };
+  try {
+    for (const [ours, theirs] of Object.entries(start.meta.ads)) {
+      await meta.setStatus(context.token, theirs, 'DELETED');
+      const { [ours]: _gone, ...ads } = campaign.meta.ads;
+      await dropped({ ...campaign, meta: { ...campaign.meta, ads } });
+    }
+    if (start.meta.adSetId) {
+      await meta.setStatus(context.token, start.meta.adSetId, 'DELETED');
+      const { adSetId: _adSet, ...rest } = campaign.meta;
+      await dropped({ ...campaign, meta: rest });
+    }
+    await meta.setStatus(context.token, start.meta.campaignId, 'DELETED');
+  } catch (error) {
+    const message = failure(error);
+    await context.save(logged({ ...campaign, lastError: `Removing from Meta stopped: ${message}` }, context.by, `Removing from Meta stopped: ${message}`, context.now));
+    if (error instanceof CampaignError) throw error;
+    throw new CampaignError(`Removing from Meta stopped: ${message}. Try again.`, 502, 'META_FAILED');
+  }
+  const { campaignId: _campaign, ...rest } = campaign.meta;
+  const fresh: Campaign = { ...campaign, state: 'draft', approval: null, meta: { ...rest, creatives: {}, ads: {} } };
+  delete fresh.lastError;
+  const next = logged(fresh, context.by, 'Removed what the failed send had made on Meta. It is a draft again: edit it, approve it and send it', context.now);
+  await context.save(next);
+  return next;
+}
+
 /** Pauses everything of the campaign on Meta. `manual` means a person asked: then only a person may switch it on again. */
 export async function pauseOnMeta(start: Campaign, context: Pick<LaunchContext, 'token' | 'save' | 'by' | 'now'>, manual: boolean, why: string): Promise<Campaign> {
   if (!start.meta.campaignId) throw new CampaignError('This campaign was never sent to Meta.', 409, 'CONFLICT');

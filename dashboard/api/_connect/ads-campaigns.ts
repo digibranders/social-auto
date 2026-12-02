@@ -11,7 +11,7 @@ import { isSameOrigin, isSignedIn } from '../../lib/security.js';
 const JSON_LIMIT = 16 * 1024;
 const PICTURE_LIMIT = 4 * 1024 * 1024;
 const TIMEOUT_MS = 55_000;
-const ACTIONS = ['create', 'edit', 'approve', 'send', 'pause', 'resume', 'delete', 'suggestion', 'autopilot', 'cap', 'pauseAll'];
+const ACTIONS = ['create', 'edit', 'approve', 'send', 'pause', 'resume', 'startOver', 'delete', 'suggestion', 'autopilot', 'cap', 'pauseAll'];
 
 async function relay(request: Request, path: string, query: string, contentType: string, limit: number): Promise<Response> {
   if (!isSignedIn(request, process.env['SESSION_SECRET'], Date.now())) return json(401, { error: 'Not signed in' });
