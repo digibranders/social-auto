@@ -109,16 +109,26 @@ export class FakeMarketing {
         return row ? [{ ad_id: a.id, spend: String(row.spend), impressions: String(row.impressions), reach: String(row.reach), clicks: String(row.clicks), actions: [{ action_type: 'onsite_conversion.messaging_conversation_started_7d', value: String(row.chats) }] }] : [];
       }) }];
     }
-    if (method === 'GET' && pathname === '/') {
-      const out: Record<string, unknown> = {};
-      for (const id of (fields['ids'] ?? '').split(',')) {
-        const o = this.objects.get(id);
-        if (!o) return refuse(`object ${id} does not exist`);
-        // Meta refuses a field the object does not have: a budget and an end time exist on an ad set only.
-        if (o.kind !== 'adset' && /(^|,)(lifetime_budget|end_time)(,|$)/.test(fields['fields'] ?? '')) return refuse(`(#100) Tried accessing nonexisting field (${(fields['fields'] ?? '').includes('end_time') ? 'end_time' : 'lifetime_budget'}) on node type (${o.kind})`);
-        out[id] = { id, status: o.status, effective_status: this.effective.get(id) ?? o.status, ...(o.fields['lifetime_budget'] ? { lifetime_budget: o.fields['lifetime_budget'] } : {}), ...(o.fields['end_time'] ? { end_time: o.fields['end_time'] } : {}) };
+    if (method === 'GET' && pathname === '/') return refuse('The ids query parameter is deprecated in v26.0+.');
+    const one = /^\/(\d+)$/.exec(pathname);
+    if (method === 'GET' && one) {
+      const id = one[1] as string;
+      const o = this.objects.get(id);
+      if (!o || o.status === 'DELETED') return refuse(`Unsupported get request. Object with ID '${id}' does not exist`);
+      // Meta refuses a field the object does not have: a budget and an end time exist on an ad set only.
+      const asked = (fields['fields'] ?? '').split(',').filter(Boolean);
+      if (o.kind !== 'adset') {
+        const bad = asked.find((f) => f === 'lifetime_budget' || f === 'end_time');
+        if (bad) return refuse(`(#100) Tried accessing nonexisting field (${bad}) on node type (${o.kind})`);
       }
-      return [200, out];
+      const row: Record<string, unknown> = { id };
+      for (const f of asked) {
+        if (f === 'status') row['status'] = o.status;
+        else if (f === 'effective_status') row['effective_status'] = this.effective.get(id) ?? o.status;
+        else if (f === 'lifetime_budget' && o.fields['lifetime_budget']) row['lifetime_budget'] = o.fields['lifetime_budget'];
+        else if (f === 'end_time' && o.fields['end_time']) row['end_time'] = o.fields['end_time'];
+      }
+      return [200, row];
     }
     const object = /^\/(\d+)$/.exec(pathname);
     if (method === 'POST' && object) {
