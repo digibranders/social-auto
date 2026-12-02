@@ -95,7 +95,7 @@ export async function createOnMeta(start: Campaign, context: LaunchContext): Pro
 /** Reads the objects back and refuses to go on unless the budget, end time and paused state are as approved. */
 async function verifyPaused(campaign: Campaign, context: LaunchContext): Promise<void> {
   const ids = [campaign.meta.campaignId as string, campaign.meta.adSetId as string, ...Object.values(campaign.meta.ads)];
-  const states = await meta.readStates(context.token, ids);
+  const states = await meta.readStates(context.token, ids, campaign.meta.adSetId);
   const adSet = states.find((s) => s.id === campaign.meta.adSetId);
   if (!adSet || adSet.lifetimeBudget !== meta.toPaise(campaign.totalBudget)) throw new CampaignError('Meta holds a different budget than the one approved. Nothing was switched on.', 502, 'MISMATCH');
   if (!adSet.endTime) throw new CampaignError('Meta holds no end date for the ad set. Nothing was switched on.', 502, 'MISMATCH');
@@ -131,7 +131,14 @@ export async function switchOn(start: Campaign, context: LaunchContext): Promise
 export async function discardOnMeta(start: Campaign, context: Pick<LaunchContext, 'token' | 'save' | 'by' | 'now'>): Promise<Campaign> {
   if (start.state !== 'error' || !start.meta.campaignId) throw new CampaignError('Only a send that stopped with a problem can be started over.', 409, 'CONFLICT');
   const ids = [...Object.values(start.meta.ads), ...(start.meta.adSetId ? [start.meta.adSetId] : []), start.meta.campaignId];
-  const running = (await meta.readStates(context.token, ids)).find((s) => s.status !== 'PAUSED');
+  let running: meta.MetaObjectState | undefined;
+  try {
+    running = (await meta.readStates(context.token, ids)).find((s) => s.status !== 'PAUSED');
+  } catch (error) {
+    const message = failure(error);
+    await context.save(logged({ ...start, lastError: `Checking Meta before removing stopped: ${message}` }, context.by, `Checking Meta before removing stopped: ${message}`, context.now));
+    throw new CampaignError(`Checking Meta before removing stopped: ${message}. Nothing was removed.`, 502, 'META_FAILED');
+  }
   if (running) throw new CampaignError('Something of this campaign is not paused on Meta. Pause it first; nothing was removed.', 409, 'NOT_PAUSED');
   let campaign = start;
   const dropped = async (next: Campaign): Promise<void> => {
