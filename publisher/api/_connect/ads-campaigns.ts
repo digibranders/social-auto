@@ -27,7 +27,7 @@ import {
   type CampaignPatch,
 } from '../../lib/ads-service.js';
 import { adsFor, AdsApiError } from '../../lib/ads.js';
-import { CampaignError, MAX_RADIUS_KM, MIN_RADIUS_KM } from '../../lib/ads-campaign.js';
+import { AD_GOALS, CampaignError, MAX_RADIUS_KM, MIN_RADIUS_KM } from '../../lib/ads-campaign.js';
 import { describeError, isAuthorized, json } from '../../lib/http.js';
 import { loadAds, loadAdsCampaigns, storeConfigured } from '../../lib/store.js';
 
@@ -101,13 +101,15 @@ export async function POST(request: Request): Promise<Response> {
         const startDate = body['startDate'];
         const endDate = body['endDate'];
         const brief = body['brief'] as Record<string, unknown> | null;
+        const goal = body['goal'] === undefined ? 'whatsapp' : AD_GOALS.find((g) => g === body['goal']);
+        if (goal === undefined) return bad('goal must be "whatsapp" or "messenger"');
         if (!name || !areaName || radiusKm === null || ageMin === null || ageMax === null || totalBudget === null) return bad('name, areaName, radiusKm, ageMin, ageMax and totalBudget are required');
         if (typeof startDate !== 'string' || !DAY.test(startDate) || typeof endDate !== 'string' || !DAY.test(endDate)) return bad('startDate and endDate must be YYYY-MM-DD');
         const business = text(brief?.['business'], 80);
         const offer = text(brief?.['offer'], 300);
         if (!business || !offer) return bad('the brief needs the business name and what it offers');
         const audience = typeof brief?.['audience'] === 'string' ? brief['audience'].slice(0, 200) : '';
-        const { campaign, note } = await createDraft({ brand: brand as string, name, areaName, radiusKm, ageMin, ageMax, totalBudget, startDate, endDate, brief: { business, offer, audience, area: areaName } }, now);
+        const { campaign, note } = await createDraft({ brand: brand as string, name, areaName, radiusKm, ageMin, ageMax, totalBudget, startDate, endDate, goal, brief: { business, offer, audience, area: areaName } }, now);
         const view = await answer(campaign.id, campaign.brand);
         const payload = (await view.json()) as Record<string, unknown>;
         return json(200, { ...payload, ...(note ? { note } : {}) });
