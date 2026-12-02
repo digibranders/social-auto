@@ -171,6 +171,8 @@ test('parseStatus reads ad campaigns leniently: an odd campaign is left out and 
   assert.equal(feed.campaigns[0]?.ads[0]?.imageUrl, 'https://x.test/api/edited-image?k=1');
   assert.equal(feed.campaigns[0]?.onMeta, true);
   assert.equal(feed.campaigns[0]?.goal, 'whatsapp', 'a campaign without a goal is a WhatsApp one');
+  // The page reads a feed the server has already read once; what says the campaign is on Meta must survive the second read.
+  assert.equal(parseStatus(JSON.parse(JSON.stringify(parsed))).adCampaigns?.campaigns[0]?.onMeta, true);
   const messenger = parseStatus({ ...valid, adCampaigns: { campaigns: [{ ...good, goal: 'messenger' }], monthlyCaps: {}, pausedAll: false } });
   assert.equal(messenger.adCampaigns?.campaigns[0]?.goal, 'messenger');
   assert.equal(feed.campaigns[0]?.results?.perAd['a1']?.chats, 2);
