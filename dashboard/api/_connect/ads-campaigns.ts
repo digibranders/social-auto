@@ -38,8 +38,11 @@ async function relay(request: Request, path: string, query: string, contentType:
     if (response.ok && answer) return json(200, answer);
     // Pass the publisher's explanation on (it is written for people), but never its raw failures.
     const message = answer?.['error'];
-    const known = response.status >= 400 && response.status < 500 && typeof message === 'string';
-    return json(known ? response.status : 502, known ? { error: message, ...(typeof answer?.['code'] === 'string' ? { code: answer['code'] } : {}) } : { error: `The publisher answered ${response.status}` });
+    const code = typeof answer?.['code'] === 'string' ? answer['code'] : null;
+    const known = response.status >= 400 && typeof message === 'string' && (response.status < 500 || code !== null);
+    // A failure with a code is one the publisher chose to report (Meta refused something): it is passed on with the status 424, because an
+    // answer in the 5xx range has its body replaced by the proxy's own error page, and the reason would be lost.
+    return json(known ? (response.status < 500 ? response.status : 424) : 502, known ? { error: message, ...(code ? { code } : {}) } : { error: `The publisher answered ${response.status}` });
   } catch (error) {
     return json(502, { error: describeError(error) });
   }
