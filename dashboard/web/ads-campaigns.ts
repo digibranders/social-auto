@@ -65,7 +65,7 @@ function newCampaignForm(client: ClientSummary, ctx: CampaignsContext): HTMLElem
   const run = runner(message);
   const name = input('', { 'aria-label': 'Campaign name', placeholder: 'e.g. Diwali offer', maxlength: '80' });
   const area = input('', { 'aria-label': 'City', placeholder: 'e.g. Pune', maxlength: '60' });
-  const radius = input('8', { type: 'number', min: '1', max: '50', 'aria-label': 'Radius in kilometres' });
+  const radius = input('20', { type: 'number', min: '17', max: '80', 'aria-label': 'Radius in kilometres' });
   const ageMin = input('24', { type: 'number', min: '18', max: '65', 'aria-label': 'Youngest age' });
   const ageMax = input('55', { type: 'number', min: '18', max: '65', 'aria-label': 'Oldest age' });
   const budget = input('5000', { type: 'number', min: '500', 'aria-label': 'Total budget in rupees' });
@@ -84,7 +84,7 @@ function newCampaignForm(client: ClientSummary, ctx: CampaignsContext): HTMLElem
     'div',
     { class: 'camp-form camp-editor' },
     h('p', { class: 'muted' }, 'Tell us where, how much and when. We write three ideas and six ads for you to check. Nothing is sent to Meta until you approve it.'),
-    h('div', { class: 'grid-form' }, field('Campaign name', name), field('City', area, 'Meta must know it, e.g. Pune'), field('Radius (km)', radius), field('Ages', h('div', { class: 'row-pair' }, ageMin, ageMax)), field('Total budget (₹)', budget, 'The most this campaign can ever spend'), field('Start day', start), field('End day', end, 'At most 31 days')),
+    h('div', { class: 'grid-form' }, field('Campaign name', name), field('City', area, 'Meta must know it, e.g. Pune'), field('Radius (km)', radius, 'Meta allows 17 to 80 km around a city'), field('Ages', h('div', { class: 'row-pair' }, ageMin, ageMax)), field('Total budget (₹)', budget, 'The most this campaign can ever spend'), field('Start day', start), field('End day', end, 'At most 31 days')),
     field('What the business offers', offer),
     audience,
     h('div', { class: 'actions' }, make),

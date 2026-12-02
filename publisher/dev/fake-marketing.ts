@@ -76,9 +76,12 @@ export class FakeMarketing {
         if (this.objects.get(fields['campaign_id'] ?? '')?.kind !== 'campaign') return refuse('campaign_id is not a campaign');
         const promoted = JSON.parse(fields['promoted_object'] ?? '{}') as { page_id?: string };
         if (!promoted.page_id) return refuse('promoted_object.page_id is required');
-        const targeting = JSON.parse(fields['targeting'] ?? '{}') as { geo_locations?: { cities?: Array<{ key?: string; radius?: number }> } };
+        const targeting = JSON.parse(fields['targeting'] ?? '{}') as { geo_locations?: { cities?: Array<{ key?: string; radius?: number; distance_unit?: string }> } };
         const city = targeting.geo_locations?.cities?.[0];
         if (!city?.key || !city.radius) return refuse('targeting.geo_locations.cities needs a key and a radius');
+        // Meta's rule for a city: 10 to 50 miles (17 to 80 km). The real Meta refused 8 km with "Target location can't be used".
+        const miles = city.distance_unit === 'mile' ? city.radius : city.radius / 1.609344;
+        if (miles < 10 || miles > 50) return refuse("Target location can't be used: the radius must be 10 to 50 miles");
         return this.make('adset', fields);
       }
       if (what === 'adcreatives') {
