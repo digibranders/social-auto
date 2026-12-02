@@ -56,8 +56,9 @@ export async function uploadAdImage(token: string, adAccountId: string, bytes: U
   return first.hash;
 }
 
+/** Meta refuses a campaign that does not say whether its ad sets share one budget. The budget is set on the ad set (a lifetime total), so nothing is shared. */
 export const createCampaign = async (token: string, adAccountId: string, name: string): Promise<string> =>
-  idOf(await post('create campaign', `/${adAccountId}/campaigns`, token, { name, objective: 'OUTCOME_ENGAGEMENT', status: 'PAUSED', special_ad_categories: '[]' }), 'create campaign');
+  idOf(await post('create campaign', `/${adAccountId}/campaigns`, token, { name, objective: 'OUTCOME_ENGAGEMENT', status: 'PAUSED', special_ad_categories: '[]', is_adset_budget_sharing_enabled: false }), 'create campaign');
 
 export interface AdSetInput {
   name: string;
