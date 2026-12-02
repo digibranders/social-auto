@@ -1,0 +1,10 @@
+[Unit]
+Description=Check live paid ads campaigns every 30 minutes
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=30min
+Unit=social-ads.service
+
+[Install]
+WantedBy=timers.target

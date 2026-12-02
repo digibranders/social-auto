@@ -1,0 +1,39 @@
+/**
+ * POST /api/ads-manage   {"brand": "...", "action": "choose" | "disconnect", "adAccountId"?, "pageId"?, "whatsappConfirmed"?}
+ * Changes a client's paid-ads connection that need no new login. Signed-in people only, from this site's own pages only; the
+ * publisher does the work through a secret the browser never sees.
+ */
+import { describeError, json } from '../../lib/http.js';
+import { isSameOrigin, isSignedIn } from '../../lib/security.js';
+
+const MAX_BODY_BYTES = 2 * 1024;
+const TIMEOUT_MS = 25_000;
+
+export async function POST(request: Request): Promise<Response> {
+  if (!isSignedIn(request, process.env['SESSION_SECRET'], Date.now())) return json(401, { error: 'Not signed in' });
+  if (!isSameOrigin(request)) return json(403, { error: 'Request not allowed' });
+
+  const target = process.env['EDIT_URL'];
+  const secret = process.env['EDIT_SECRET'];
+  if (!target || !secret) return json(503, { error: 'Editing is not configured' });
+  if (Number(request.headers.get('content-length') ?? 0) > MAX_BODY_BYTES) return json(413, { error: 'That is too large' });
+  const body = new Uint8Array(await request.arrayBuffer());
+  if (body.length > MAX_BODY_BYTES) return json(413, { error: 'That is too large' });
+
+  try {
+    const response = await fetch(new URL('/api/ads-manage', target), {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${secret}`, 'Content-Type': 'application/json' },
+      body,
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+    const answer = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+    if (response.ok) return json(200, { ok: true });
+    // Pass the publisher's explanation on (it is written for people), but never its raw failures.
+    const message = answer?.['error'];
+    const known = response.status >= 400 && response.status < 500 && typeof message === 'string';
+    return json(known ? response.status : 502, { error: known ? message : `The publisher answered ${response.status}` });
+  } catch (error) {
+    return json(502, { error: describeError(error) });
+  }
+}
