@@ -110,3 +110,28 @@ test('a refusal from the publisher is shown with its reason, and an unexpected f
   delete process.env['EDIT_URL'];
   assert.equal((await crmPost(post({ brand: 'fynix', action: 'addGroup', name: 'vip' }))).status, 503);
 });
+
+test('visual flows: read strictly with their active people, the flow actions are allowed, publishing waits for the switch, and the problems come through', async () => {
+  const good = { id: 'g1', name: 'Order', status: 'active', priority: 2, trigger: { type: 'keywords', keywords: ['order'] }, nodes: [{ id: 'start', type: 'start', x: 0, y: 0, config: {} }, { id: 'a', type: 'sendText', x: 10, y: 0, config: { text: 'hi' } }], edges: [{ from: 'start', fromPort: 'next', to: 'a' }] };
+  const first = { ...good, id: 'g0', name: 'First', priority: 1 };
+  const broken = { ...good, id: 'g2', nodes: [{ id: 'start', type: 'rocket', x: 0, y: 0 }] };
+  const dangling = { ...good, id: 'g3', edges: [{ from: 'start', fromPort: 'next', to: 'nowhere' }] };
+  answer = { status: 200, body: { ...published, flowSessions: { g1: 3 }, crm: { ...published.crm, flowGraphs: [good, broken, dangling, first] } } };
+  const data = (await (await crmGet(get('?brand=fynix'))).json()) as CrmData;
+  assert.deepEqual(data.flowGraphs.map((g) => [g.id, g.sessions, g.status]), [['g0', 0, 'active'], ['g1', 3, 'active']], 'unreadable flows are left out, the rest are in order');
+
+  delete process.env['SOCIAL_PUBLISHING_ENABLED'];
+  asked = [];
+  assert.equal((await crmPost(post({ brand: 'fynix', action: 'publishFlowGraph', id: 'g1' }))).status, 503);
+  assert.deepEqual(asked, []);
+  answer = { status: 200, body: { ok: true, id: 'x', problems: ['The flow has no trigger.', 7], nodes: ['a'], hidden: 'no' } };
+  for (const free of [{ action: 'createFlowGraph', name: 'x' }, { action: 'saveFlowGraph', id: 'g1', name: 'x', trigger: null, nodes: [], edges: [] }, { action: 'unpublishFlowGraph', id: 'g1' }, { action: 'deleteFlowGraph', id: 'g1' }, { action: 'reorderFlowGraphs', ids: ['g1'] }]) {
+    assert.equal((await crmPost(post({ brand: 'fynix', ...free }))).status, 200, JSON.stringify(free));
+  }
+  assert.deepEqual(await (await crmPost(post({ brand: 'fynix', action: 'validateFlowGraph', id: 'g1' }))).json(), { ok: true, id: 'x', problems: ['The flow has no trigger.'], nodes: ['a'] });
+  process.env['SOCIAL_PUBLISHING_ENABLED'] = 'true';
+  answer = { status: 409, body: { error: 'This flow cannot go live yet.', problems: ['Send Text has no message.'] } };
+  const refused = await crmPost(post({ brand: 'fynix', action: 'publishFlowGraph', id: 'g1' }));
+  assert.equal(refused.status, 409);
+  assert.deepEqual(await refused.json(), { error: 'This flow cannot go live yet.', problems: ['Send Text has no message.'] });
+});

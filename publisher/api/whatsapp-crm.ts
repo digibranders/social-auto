@@ -59,9 +59,11 @@ import {
   type CampaignResult,
   type CrmFile,
 } from '../lib/whatsapp-crm.js';
+import { createFlowGraph, deleteFlowGraph, FlowProblemsError, publishFlowGraph, reorderFlowGraphs, saveFlowGraph, unpublishFlowGraph, validateFlowGraph } from '../lib/whatsapp-flow-edit.js';
+import { activeSessionCounts } from '../lib/whatsapp-flows-run.js';
 import { keepSent } from '../lib/whatsapp-keep.js';
 import { BRAND, brandConfig } from '../lib/whatsapp-numbers.js';
-import { fetchTemplates, leadCounts, sendTemplate, submitTemplate, type WhatsAppConfig } from '../lib/whatsapp.js';
+import { fetchTemplates, isTokenError, leadCounts, sendTemplate, submitTemplate, TOKEN_EXPIRED_MESSAGE, type WhatsAppConfig } from '../lib/whatsapp.js';
 import { scopeMessages } from '../lib/whatsapp-numbers.js';
 
 const MAX_BODY_BYTES = 512 * 1024;
@@ -102,6 +104,16 @@ const LOCAL_ACTIONS: Record<string, Change> = {
   },
   setFlowEnabled: (crm, b) => ({ crm: setFlowEnabled(crm, b['id'], b['enabled']) }),
   deleteFlow: (crm, b) => ({ crm: deleteFlow(crm, b['id']) }),
+  createFlowGraph: (crm, b) => {
+    const made = createFlowGraph(crm, { name: b['name'] });
+    return { crm: made.crm, extra: { id: made.flow.id } };
+  },
+  saveFlowGraph: (crm, b) => ({ crm: saveFlowGraph(crm, { id: b['id'], name: b['name'], trigger: b['trigger'], nodes: b['nodes'], edges: b['edges'] }).crm }),
+  validateFlowGraph: (crm, b) => ({ crm, extra: { ...validateFlowGraph(crm, b['id']) } }),
+  publishFlowGraph: (crm, b) => ({ crm: publishFlowGraph(crm, b['id']) }),
+  unpublishFlowGraph: (crm, b) => ({ crm: unpublishFlowGraph(crm, b['id']) }),
+  deleteFlowGraph: (crm, b) => ({ crm: deleteFlowGraph(crm, b['id']) }),
+  reorderFlowGraphs: (crm, b) => ({ crm: reorderFlowGraphs(crm, b['ids']) }),
   setDefaultReply: (crm, b) => ({ crm: setDefaultReply(crm, { kind: b['kind'], reply: b['reply'], buttons: b['buttons'] }) }),
   setDefaultEnabled: (crm, b) => ({ crm: setDefaultEnabled(crm, b['kind'], b['enabled']) }),
   clearDefaultReply: (crm, b) => ({ crm: clearDefaultReply(crm, b['kind']) }),
@@ -117,6 +129,8 @@ const LOCAL_ACTIONS: Record<string, Change> = {
 };
 
 const META_ACTIONS = ['submitTemplate', 'syncTemplates', 'sendCampaign', 'runSequences'] as const;
+/** Every action POST /api/whatsapp-crm knows, for the product API to allow by name. */
+export const CRM_ACTION_NAMES: readonly string[] = [...Object.keys(LOCAL_ACTIONS), ...META_ACTIONS, 'setEvents'];
 type MetaAction = (typeof META_ACTIONS)[number];
 const isMetaAction = (value: string): value is MetaAction => (META_ACTIONS as readonly string[]).includes(value);
 
@@ -170,6 +184,7 @@ export async function GET(request: Request): Promise<Response> {
     setup: { send: config !== null, waba: Boolean(config?.wabaId) },
     crm: open,
     stats,
+    flowSessions: await activeSessionCounts(brand.brand, Date.now()),
     usage: { sentToday: sentToday(file, Date.now()), cap: dailyCap() },
     leads: leadCounts(scopeMessages(messages, numbers, brand.brand)),
     events: events ? { url: events.url } : null,
@@ -193,6 +208,7 @@ async function sendCampaign(brand: string, config: WhatsAppConfig, campaignId: u
   if (plan.recipients.length === 0) throw new CrmError(plan.skipped > 0 ? `Nobody to send to: ${plan.skipped} contact(s) have not agreed to receive messages.` : 'Nobody to send to: the group has no contacts.', 409);
   sending.add(campaign.id);
   const results: CampaignResult[] = [];
+  let tokenFailed = false;
   try {
     for (const contact of plan.recipients) {
       try {
@@ -201,6 +217,11 @@ async function sendCampaign(brand: string, config: WhatsAppConfig, campaignId: u
         results.push({ phone: contact.phone, messageId: id });
         await keepSent({ id, direction: 'out', contact: contact.phone, type: 'template', text: `[template: ${template.name}] ${template.body.replace(/\{\{(\d+)\}\}/g, (_m, n: string) => params[Number(n) - 1] ?? '')}`, at: new Date(now).toISOString(), phoneNumberId: config.phoneNumberId, status: 'sent' });
       } catch (error) {
+        // A token that no longer works fails every send, so stop here: nobody is marked as failed and the rest can go out once it is replaced.
+        if (isTokenError(error)) {
+          tokenFailed = true;
+          break;
+        }
         console.error(`whatsapp: campaign ${campaign.id}: ${contact.phone}: ${describeError(error)}`);
         results.push({ phone: contact.phone, error: 'Meta did not accept this one' });
       }
@@ -209,7 +230,11 @@ async function sendCampaign(brand: string, config: WhatsAppConfig, campaignId: u
     sending.delete(campaign.id);
   }
   const accepted = results.filter((r) => r.messageId).length;
-  await changeCrm(brand, (crm) => ({ crm: addSent(recordCampaign(crm, campaign.id, results, plan.skipped, plan.remaining), accepted, now), extra: null }));
+  if (!(tokenFailed && results.length === 0)) {
+    const left = plan.remaining + (plan.recipients.length - results.length);
+    await changeCrm(brand, (crm) => ({ crm: addSent(recordCampaign(crm, campaign.id, results, plan.skipped, left), accepted, now), extra: null }));
+  }
+  if (tokenFailed) throw new CrmError(TOKEN_EXPIRED_MESSAGE, 409);
   return { sent: results.filter((r) => r.messageId).length, failed: results.filter((r) => r.error).length, skipped: plan.skipped, remaining: plan.remaining };
 }
 
@@ -227,7 +252,10 @@ export async function runDueCampaigns(brand: string, config: WhatsAppConfig, now
     } catch (error) {
       // "Nobody to send to" is not a failure: the campaign is finished or has no agreed contacts, so it is closed rather than tried every run.
       if (error instanceof CrmError && error.message.startsWith('Nobody to send to')) await changeCrm(brand, (crm) => ({ crm: closeCampaign(crm, campaign.id), extra: null }));
-      else if (error instanceof CrmError && error.status === 429) break; // the day's limit is reached: leave every campaign as it is, the next day's run continues
+      else if (error instanceof CrmError && error.message === TOKEN_EXPIRED_MESSAGE) {
+        console.error(`whatsapp: scheduled campaign ${campaign.id}: the access token has expired`);
+        break;
+      } else if (error instanceof CrmError && error.status === 429) break; // the day's limit is reached: leave every campaign as it is, the next day's run continues
       else console.error(`whatsapp: scheduled campaign ${campaign.id}: ${describeError(error)}`);
     }
   }
@@ -257,6 +285,10 @@ export async function runSequences(brand: string, config: WhatsAppConfig, now: n
       sent++;
       room--;
     } catch (error) {
+      if (isTokenError(error)) {
+        console.error('whatsapp: sequences stopped: the access token has expired');
+        break; // not advanced, so every step still due goes out once the token is replaced
+      }
       console.error(`whatsapp: sequence ${sequence.id}: ${contact.phone}: ${describeError(error)}`);
       failed++;
     }
@@ -281,6 +313,7 @@ async function metaAction(brand: string, action: MetaAction, body: Record<string
       try {
         status = await submitTemplate(config, template);
       } catch (error) {
+        if (isTokenError(error)) throw new CrmError(TOKEN_EXPIRED_MESSAGE, 409);
         console.error(`whatsapp: submit template ${template.name}: ${describeError(error)}`);
         throw new CrmError('Meta refused the template. Check the name, the text and the examples.', 502);
       }
@@ -293,6 +326,7 @@ async function metaAction(brand: string, action: MetaAction, body: Record<string
       try {
         statuses = await fetchTemplates(config);
       } catch (error) {
+        if (isTokenError(error)) throw new CrmError(TOKEN_EXPIRED_MESSAGE, 409);
         console.error(`whatsapp: read templates: ${describeError(error)}`);
         throw new CrmError('Meta did not answer for the templates. Check the business account id and the access token.', 502);
       }
@@ -338,7 +372,9 @@ export async function POST(request: Request): Promise<Response> {
     });
     return json(200, { ok: true, ...extra });
   } catch (error) {
+    if (error instanceof FlowProblemsError) return json(error.status, { error: error.message, problems: error.problems });
     if (error instanceof CrmError) return json(error.status, { error: error.message });
+    if (isTokenError(error)) return json(409, { error: TOKEN_EXPIRED_MESSAGE });
     console.error(`whatsapp-crm: ${action} failed: ${describeError(error)}`);
     return json(500, { error: 'That could not be done.' });
   }

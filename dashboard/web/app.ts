@@ -44,6 +44,7 @@ import { makeDraggable, type DragRules } from './drag.ts';
 import { newPostForm } from './new-post.ts';
 import { startMakeStatus } from './make-status.ts';
 import { inboxIcon, inboxPage } from './inbox-page.ts';
+import { syncFlowBuilder } from './flow-builder-page.ts';
 import { whatsappIcon, whatsappPage, type WhatsAppCommand } from './whatsapp-page.ts';
 import type { WhatsAppData } from '../shared/whatsapp.ts';
 import type { CrmData } from '../shared/whatsapp-crm.ts';
@@ -1398,6 +1399,8 @@ function screen(): HTMLElement {
   if (route.page === 'help') {
     return helpPage(route.channel, (channel) => go({ page: 'help', channel }), render);
   }
+  // The flow builder is its own window over the page (see flow-builder-page.ts); nothing is drawn underneath it.
+  if (route.page === 'whatsapp' && route.flowId) return h('div', { class: 'panel-body' });
   if (route.page === 'whatsapp') return whatsappPage({ load: loadWhatsApp, send: sendWhatsApp, act: actWhatsApp, loadCrm: loadWhatsAppCrm, crm: actWhatsAppCrm }, route.section, route.brand, (section, brand) => go({ page: 'whatsapp', section, brand }));
   if (route.page === 'inbox') {
     if (!data) return h('p', { class: 'empty' }, state.error ? 'Could not load the clients.' : 'Loading…');
@@ -1425,6 +1428,7 @@ function render(): void {
   const grid = root.querySelector<HTMLElement>('.tbody');
   if (grid) grid.scrollTop = state.gridScroll ?? firstPostScroll(grid);
   window.scrollTo(0, pageScroll);
+  syncFlowBuilder(state.route.page === 'whatsapp' ? { brand: state.route.brand, ...(state.route.flowId ? { flowId: state.route.flowId } : {}) } : null, { loadCrm: loadWhatsAppCrm });
 }
 
 /** Where to start the hourly grid: just above the earliest post shown, else a little before now. */

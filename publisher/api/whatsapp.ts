@@ -39,9 +39,11 @@ import {
   conversations,
   describeNumber,
   isSendableNumber,
+  isTokenError,
   leadCounts,
   MAX_TEXT_LENGTH,
   sendText,
+  TOKEN_EXPIRED_MESSAGE,
   WHATSAPP_TURN,
   whatsappConfig,
   windowLeftMs,
@@ -287,6 +289,7 @@ export async function POST(request: Request): Promise<Response> {
   try {
     id = await sendText(config, to, text);
   } catch (error) {
+    if (isTokenError(error)) return json(409, { error: TOKEN_EXPIRED_MESSAGE });
     console.error(`whatsapp: send failed: ${describeError(error)}`);
     return json(502, { error: 'WhatsApp did not accept the message. Try again, and check the access token if it keeps failing.' });
   }

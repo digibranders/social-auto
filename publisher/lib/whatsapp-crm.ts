@@ -7,6 +7,7 @@
  * contact carries an opt-in state and a campaign skips anyone whose state is not "yes".
  */
 import { randomUUID } from 'node:crypto';
+import { parseFlowGraphs, type FlowGraph } from './whatsapp-flow-model.js';
 import { isSendableNumber } from './whatsapp.js';
 
 export const MAX_CONTACTS = 10_000;
@@ -172,6 +173,8 @@ export interface CrmFile {
   sequences: Sequence[];
   enrollments: Enrollment[];
   flows: Flow[];
+  /** Visual flows drawn in the dashboard (lib/whatsapp-flow-model.ts). */
+  flowGraphs?: FlowGraph[];
   links: TrackedLink[];
   defaults?: Defaults;
   usage?: Usage;
@@ -263,6 +266,7 @@ export function parseCrmFile(raw: unknown): CrmFile {
       if (!isSendableNumber(phone)) throw new Error(`whatsapp-crm.json: ${w}.phone is not a number`);
       return { id: need(e['id'], w, 'id'), name: need(e['name'], w, 'name'), code: need(e['code'], w, 'code'), phone, text: text(e['text']) ?? '', views: typeof e['views'] === 'number' && e['views'] >= 0 ? e['views'] : 0, createdAt: when(e['createdAt'], w, 'createdAt') };
     }),
+    ...(raw['flowGraphs'] === undefined ? {} : { flowGraphs: parseFlowGraphs(raw['flowGraphs']) }),
     ...parseDefaults(raw['defaults']),
     ...(isRecord(raw['usage']) && typeof raw['usage']['day'] === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw['usage']['day']) && typeof raw['usage']['sent'] === 'number' && raw['usage']['sent'] >= 0 ? { usage: { day: raw['usage']['day'], sent: Math.floor(raw['usage']['sent']) } } : {}),
     ...(isRecord(raw['events']) && text(raw['events']['url']) && text(raw['events']['secret']) ? { events: { url: text(raw['events']['url']) as string, secret: text(raw['events']['secret']) as string } } : {}),
