@@ -296,3 +296,44 @@ test('a link\'s QR picture is an SVG or PNG of the link\'s address, and an unkno
   assert.equal((await qr(new Request('https://x/api/whatsapp-qr?b=../x&l=1'))).status, 404);
   delete process.env['PUBLIC_ORIGIN'];
 });
+
+test('default replies: a new person gets the welcome, a known one the no-match reply once a day, a matching flow wins, and nothing goes out while publishing is off', async () => {
+  assert.equal((await post({ action: 'setDefaultReply', kind: 'bogus', reply: 'x' })).status, 400);
+  assert.equal((await post({ action: 'setDefaultEnabled', kind: 'welcome', enabled: true })).status, 404, 'write it first');
+  await ok({ action: 'setDefaultReply', kind: 'welcome', reply: 'Welcome to Brandbasket!', buttons: ['Pricing'] });
+  await ok({ action: 'setDefaultReply', kind: 'fallback', reply: 'Sorry, I did not catch that.' });
+  const saved = (await read()).crm['defaults'] as unknown as { welcome: { enabled: boolean } };
+  assert.equal(saved.welcome.enabled, false, 'starts off');
+  await ok({ action: 'setDefaultEnabled', kind: 'welcome', enabled: true });
+  await ok({ action: 'setDefaultEnabled', kind: 'fallback', enabled: true });
+  const m = (id: string, from: string, type: string, text: string) => ({ id, from, name: 'Test', type, text, at: new Date().toISOString(), phoneNumberId: '111222333' });
+  calls = [];
+  const meta = fakeMeta();
+  try {
+    process.env['SOCIAL_PUBLISHING_ENABLED'] = 'false';
+    await onIncoming([m('d-0', '919866000001', 'text', 'hi')], Date.now());
+    assert.equal(calls.length, 0, 'publishing off: nothing sent, and the person is now known');
+    process.env['SOCIAL_PUBLISHING_ENABLED'] = 'true';
+    await onIncoming([m('d-1', '919866000002', 'text', 'hi there')], Date.now());
+    await onIncoming([m('d-2', '919866000002', 'text', 'anyone?')], Date.now());
+    await onIncoming([m('d-3', '919866000002', 'text', 'hello again')], Date.now());
+    await onIncoming([m('d-4', '919866000001', 'interactive', 'Pricing')], Date.now()); // starts the earlier Pricing flow, so no default reply
+    await onIncoming([m('d-5', '919866000001', 'text', 'blah')], Date.now());
+    const menu = await ok({ action: 'createFlow', name: 'Hours', keywords: 'hours', reply: 'We open at 9.' });
+    await ok({ action: 'setFlowEnabled', id: menu['id'], enabled: true });
+    await onIncoming([m('d-6', '919866000003', 'text', 'what are your hours')], Date.now());
+  } finally {
+    meta.mock.restore();
+  }
+  const sent = calls.filter((c) => c.url.includes('/messages')).map((c) => `${c.body.to}: ${c.body.text?.body ?? c.body.interactive?.body?.text}`);
+  assert.deepEqual(sent, [
+    '919866000002: Welcome to Brandbasket!',
+    '919866000002: Sorry, I did not catch that.',
+    '919866000001: Plans start at 999.',
+    '919866000001: Sorry, I did not catch that.',
+    '919866000003: We open at 9.',
+  ]);
+  await ok({ action: 'clearDefaultReply', kind: 'welcome' });
+  await ok({ action: 'clearDefaultReply', kind: 'fallback' });
+  assert.equal((await read()).crm['defaults'], undefined);
+});
