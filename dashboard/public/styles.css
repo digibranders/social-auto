@@ -826,3 +826,33 @@ select.limit-select { padding-right: 40px; background-position: right 14px cente
 .good-text { color: var(--ok, #1a7f37); }
 .bad-text { color: var(--bad, #c62828); margin: 0; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+
+/* WhatsApp page: the number card's rows and the small line under a sent message. */
+.wa-row { display: flex; justify-content: space-between; gap: 16px; padding: 7px 0; border-bottom: 1px solid var(--cell-border); }
+.wa-row:last-child { border-bottom: 0; }
+.bubble small { display: block; margin-top: 4px; }
+
+/* WhatsApp section: the second menu beside the page. On a narrow screen it becomes a strip across the top. */
+.wa-layout { display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: 14px; align-items: start; }
+.wa-nav { position: sticky; top: 10px; background: var(--panel); border-radius: 16px; padding: 10px; display: grid; gap: 2px; }
+.wa-nav-title { display: flex; align-items: center; gap: 8px; font-weight: 700; padding: 8px 10px 12px; }
+.wa-logo { width: 22px; height: 22px; flex: none; }
+.wa-logo path { fill: #25d366; stroke: none; }
+.wa-nav-title .wa-logo { width: 20px; height: 20px; }
+.wa-nav-item { text-align: left; padding: 9px 12px; border-radius: 10px; border: 0; background: transparent; color: var(--muted); font: inherit; font-weight: 600; cursor: pointer; }
+.wa-nav-item:hover { background: var(--surface-hover); color: var(--text); }
+.wa-nav-item.on { background: var(--tab-on); color: var(--tab-on-text); cursor: default; }
+.wa-nav-item:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.wa-main { display: grid; gap: 14px; min-width: 0; align-content: start; }
+.wa-todo { display: inline-block; width: 16px; height: 16px; border: 2px solid var(--muted); border-radius: 50%; box-sizing: border-box; }
+@media (max-width: 900px) {
+  .wa-layout { grid-template-columns: minmax(0, 1fr); }
+  .wa-nav { position: static; display: flex; gap: 4px; overflow-x: auto; padding: 8px; }
+  .wa-nav-title { display: none; }
+  .wa-nav-item { white-space: nowrap; }
+}
+
+.wa-client { display: inline-flex; align-items: center; gap: 8px; }
+.wa-client select { min-width: 180px; text-transform: capitalize; }
+.wa-field { display: grid; gap: 4px; margin: 10px 0; max-width: 460px; }
+.wa-field input { width: 100%; }
