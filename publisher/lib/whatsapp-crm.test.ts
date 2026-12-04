@@ -25,6 +25,11 @@ import {
   setSequenceEnabled,
   setTemplateStatus,
   CAMPAIGN_BATCH,
+  clearDefaultReply,
+  FALLBACK_COOLDOWN_MS,
+  pickDefaultReply,
+  setDefaultEnabled,
+  setDefaultReply,
   type CrmFile,
 } from './whatsapp-crm.ts';
 
@@ -191,4 +196,70 @@ test('a template can carry a footer and up to three distinct short buttons', asy
   for (const bad of ['http://example.com/x', 'https://localhost/x', 'https://127.0.0.1/x', 'https://[::1]/x', 'https://10.0.0.5/x', 'https://example.com:8443/x', 'https://user:pw@example.com/x', 'https://intranet/x', 'https://printer.local/x', 'not a url', '']) {
     refused(() => cleanEventsUrl(bad));
   }
+});
+
+/* ───────────── default replies ───────────── */
+
+const DAY = Date.parse('2026-12-04T10:00:00Z');
+const withReplies = (): CrmFile => setDefaultEnabled(setDefaultEnabled(setDefaultReply(setDefaultReply(EMPTY_CRM, { kind: 'welcome', reply: 'Welcome!', buttons: ['Pricing'] }), { kind: 'fallback', reply: 'Sorry, say that again?' }), 'welcome', true), 'fallback', true);
+
+test('a default reply starts off and keeps its state when the words change', () => {
+  const first = setDefaultReply(EMPTY_CRM, { kind: 'welcome', reply: ' Hello ', buttons: 'A, B' });
+  assert.deepEqual(first.defaults?.welcome, { enabled: false, reply: 'Hello', buttons: ['A', 'B'] });
+  const on = setDefaultEnabled(first, 'welcome', true);
+  assert.equal(setDefaultReply(on, { kind: 'welcome', reply: 'Hi again' }).defaults?.welcome?.enabled, true);
+});
+
+test('default replies are validated', () => {
+  assert.throws(() => setDefaultReply(EMPTY_CRM, { kind: 'other', reply: 'x' }), CrmError);
+  assert.throws(() => setDefaultReply(EMPTY_CRM, { kind: 'welcome', reply: '  ' }), CrmError);
+  assert.throws(() => setDefaultReply(EMPTY_CRM, { kind: 'welcome', reply: 'x'.repeat(1025) }), CrmError);
+  assert.throws(() => setDefaultReply(EMPTY_CRM, { kind: 'welcome', reply: 'x', buttons: ['a', 'b', 'c', 'd'] }), CrmError);
+  assert.throws(() => setDefaultEnabled(EMPTY_CRM, 'welcome', true), CrmError);
+  assert.throws(() => clearDefaultReply(EMPTY_CRM, 'fallback'), CrmError);
+});
+
+test('clearing the last default reply leaves no defaults behind', () => {
+  const one = setDefaultReply(EMPTY_CRM, { kind: 'welcome', reply: 'Hi' });
+  assert.equal('defaults' in clearDefaultReply(one, 'welcome'), false);
+  assert.deepEqual(Object.keys(clearDefaultReply(withReplies(), 'welcome').defaults ?? {}), ['fallback']);
+});
+
+test('someone new gets the welcome only when it is on', () => {
+  const crm = withReplies();
+  const picked = pickDefaultReply(crm, { phone: '919800000001', known: false, matched: false, typed: true }, DAY);
+  assert.equal(picked.kind, 'welcome');
+  assert.equal(picked.reply?.reply, 'Welcome!');
+  const off = setDefaultEnabled(crm, 'welcome', false);
+  assert.equal(pickDefaultReply(off, { phone: '919800000001', known: false, matched: false, typed: true }, DAY).kind, null);
+});
+
+test('a matching flow wins over both default replies', () => {
+  const crm = withReplies();
+  assert.equal(pickDefaultReply(crm, { phone: '919800000001', known: false, matched: true, typed: true }, DAY).kind, null);
+  assert.equal(pickDefaultReply(crm, { phone: '919800000001', known: true, matched: true, typed: true }, DAY).kind, null);
+});
+
+test('the no-match reply answers typed text once a day per person', () => {
+  const crm = withReplies();
+  const situation = { phone: '919800000001', known: true, matched: false, typed: true };
+  const first = pickDefaultReply(crm, situation, DAY);
+  assert.equal(first.kind, 'fallback');
+  assert.equal(pickDefaultReply(first.crm, situation, DAY + 3_600_000).kind, null, 'an hour later: quiet');
+  assert.equal(pickDefaultReply(first.crm, { ...situation, phone: '919800000002' }, DAY + 3_600_000).kind, 'fallback', 'another person is answered');
+  assert.equal(pickDefaultReply(first.crm, situation, DAY + FALLBACK_COOLDOWN_MS + 1).kind, 'fallback', 'a day later: answered again');
+});
+
+test('the no-match reply is not sent for a tapped button or a picture, and old records are dropped', () => {
+  const crm = withReplies();
+  assert.equal(pickDefaultReply(crm, { phone: '919800000001', known: true, matched: false, typed: false }, DAY).kind, null);
+  const old: CrmFile = { ...crm, defaults: { ...crm.defaults, fallbackAt: { '919800000009': new Date(DAY - 2 * FALLBACK_COOLDOWN_MS).toISOString() } } };
+  const after = pickDefaultReply(old, { phone: '919800000001', known: true, matched: false, typed: true }, DAY);
+  assert.deepEqual(Object.keys(after.crm.defaults?.fallbackAt ?? {}), ['919800000001']);
+});
+
+test('default replies survive saving and reading the document', () => {
+  const crm = pickDefaultReply(withReplies(), { phone: '919800000001', known: true, matched: false, typed: true }, DAY).crm;
+  assert.deepEqual(parseCrmFile(JSON.parse(JSON.stringify(crm))), crm);
+  assert.throws(() => parseCrmFile({ ...EMPTY_CRM, defaults: { welcome: { enabled: true } } }));
 });

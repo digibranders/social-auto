@@ -63,6 +63,13 @@ export interface CrmFlow {
   addToGroup: string | null;
 }
 
+/** A reply that is not tied to a keyword: the welcome for someone new, or the answer when no flow matches. */
+export interface CrmDefaultReply {
+  enabled: boolean;
+  reply: string;
+  buttons: string[];
+}
+
 export interface CrmLink {
   id: string;
   name: string;
@@ -86,6 +93,7 @@ export interface CrmData {
   sequences: CrmSequence[];
   flows: CrmFlow[];
   links: CrmLink[];
+  defaults: { welcome: CrmDefaultReply | null; fallback: CrmDefaultReply | null };
   /** Where new messages are reported to another system, if set (the secret is never sent here). */
   eventsUrl: string | null;
 }
@@ -97,6 +105,11 @@ const optional = (v: unknown): string | null => (typeof v === 'string' && v !== 
 const count = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0);
 const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
 const isTime = (v: unknown): v is string => typeof v === 'string' && !Number.isNaN(Date.parse(v));
+
+const defaultReply = (v: unknown): CrmDefaultReply | null => {
+  const r = object(v);
+  return str(r['reply']) ? { enabled: r['enabled'] === true, reply: str(r['reply']), buttons: strings(r['buttons']) } : null;
+};
 
 /** A part that cannot be read is left out so the rest still shows; only a wrong shape as a whole is refused. */
 export function parseCrm(raw: unknown): CrmData {
@@ -140,6 +153,7 @@ export function parseCrm(raw: unknown): CrmData {
       const lead = leads.find((x) => x['ref'] === l['code']);
       return [{ id: str(l['id']), name: str(l['name']), code: str(l['code']), phone: str(l['phone']), text: str(l['text']), views: count(l['views']), messages: count(lead?.['messages']), people: count(lead?.['people']) }];
     }),
+    defaults: { welcome: defaultReply(object(crm['defaults'])['welcome']), fallback: defaultReply(object(crm['defaults'])['fallback']) },
     eventsUrl: optional(object(body['events'])['url']),
   };
 }

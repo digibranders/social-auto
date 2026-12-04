@@ -244,7 +244,30 @@ function flowsView(ui: CrmUi): HTMLElement[] {
       button(f.enabled ? 'Turn off' : 'Turn on', f.enabled ? 'btn' : 'btn btn-primary', () => (f.enabled ? void ui.run('setFlowEnabled', { id: f.id, enabled: false }, 'Turned off') : confirmed(`Turn on "${f.name}"? It replies to real people on WhatsApp.`, () => void ui.run('setFlowEnabled', { id: f.id, enabled: true }, 'Turned on')))),
       button('Delete', 'btn', () => confirmed(`Delete the flow "${f.name}"?`, () => void ui.run('deleteFlow', { id: f.id }, 'Flow deleted')))),
   ]);
-  return [create, card(`Flows (${data.flows.length})`, h('p', { class: 'muted' }, 'A reply goes out only while publishing is switched on for the server. The first flow that matches answers.'), rows.length === 0 ? empty('No flows yet.') : table(['Flow', 'Reply', 'State', ''], rows))];
+  return [
+    create,
+    card(`Flows (${data.flows.length})`, h('p', { class: 'muted' }, 'A reply goes out only while publishing is switched on for the server. The first flow that matches answers.'), rows.length === 0 ? empty('No flows yet.') : table(['Flow', 'Reply', 'State', ''], rows)),
+    defaultReplyCard(ui, 'welcome', 'Welcome reply', 'Sent once to someone who writes to this number for the first time and is not a contact yet. A flow that matches their first message answers instead.'),
+    defaultReplyCard(ui, 'fallback', 'No-match reply', 'Sent when a known contact types something no flow understands, at most once a day per person. A tapped button or a picture does not trigger it.'),
+  ];
+}
+
+/** One default reply (welcome or no-match): its words and buttons, and the switch that makes it send. */
+function defaultReplyCard(ui: CrmUi, kind: 'welcome' | 'fallback', title: string, explanation: string): HTMLElement {
+  const current = ui.data.defaults[kind];
+  const reply = area(kind === 'welcome' ? 'Hi! Thanks for writing to us. How can we help?' : 'Sorry, I did not catch that. Reply PRICE for plans or CALL to talk to us.', 3);
+  reply.value = current?.reply ?? '';
+  const buttons = input('Optional buttons, separated by commas (up to 3)');
+  buttons.value = current?.buttons.join(', ') ?? '';
+  const save = button(current ? 'Save changes' : 'Save reply', 'btn btn-primary', () => void ui.run('setDefaultReply', { kind, reply: reply.value, buttons: buttons.value.split(',').map((b) => b.trim()).filter(Boolean) }, 'Saved'));
+  const actions = current
+    ? [
+        h('span', { class: `pill ${current.enabled ? 'state-published' : 'state-due'}` }, current.enabled ? 'On' : 'Off'),
+        button(current.enabled ? 'Turn off' : 'Turn on', current.enabled ? 'btn' : 'btn btn-primary', () => (current.enabled ? void ui.run('setDefaultEnabled', { kind, enabled: false }, 'Turned off') : confirmed(`Turn on the ${title.toLowerCase()}? It replies to real people on WhatsApp.`, () => void ui.run('setDefaultEnabled', { kind, enabled: true }, 'Turned on')))),
+        button('Remove', 'btn', () => confirmed(`Remove the ${title.toLowerCase()}?`, () => void ui.run('clearDefaultReply', { kind }, 'Removed'))),
+      ]
+    : [];
+  return card(title, h('p', { class: 'muted' }, explanation), field('Reply', reply), field('Buttons', buttons), h('div', { class: 'c-row' }, save, ...actions));
 }
 
 /** A read-only box with an address that selects itself when clicked. */
