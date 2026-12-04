@@ -38,6 +38,13 @@ const ACTIONS: Record<string, readonly string[]> = {
   createFlow: ['name', 'keywords', 'reply', 'addToGroup', 'buttons'],
   setFlowEnabled: ['id', 'enabled'],
   deleteFlow: ['id'],
+  createFlowGraph: ['name'],
+  saveFlowGraph: ['id', 'name', 'trigger', 'nodes', 'edges'],
+  validateFlowGraph: ['id'],
+  publishFlowGraph: ['id'],
+  unpublishFlowGraph: ['id'],
+  deleteFlowGraph: ['id'],
+  reorderFlowGraphs: ['ids'],
   setDefaultReply: ['kind', 'reply', 'buttons'],
   setDefaultEnabled: ['kind', 'enabled'],
   clearDefaultReply: ['kind'],
@@ -49,7 +56,7 @@ const ACTIONS: Record<string, readonly string[]> = {
 
 /** Actions that start messages to customers (directly, or by turning on something that will). */
 const sends = (action: string, body: Record<string, unknown>): boolean =>
-  action === 'sendCampaign' || action === 'runSequences' || ((action === 'setSequenceEnabled' || action === 'setFlowEnabled' || action === 'setDefaultEnabled') && body['enabled'] === true);
+  action === 'sendCampaign' || action === 'runSequences' || action === 'publishFlowGraph' || ((action === 'setSequenceEnabled' || action === 'setFlowEnabled' || action === 'setDefaultEnabled') && body['enabled'] === true);
 
 function publisher(): { url: URL; secret: string } | null {
   const target = process.env['EDIT_URL'];
@@ -104,11 +111,17 @@ export async function POST(request: Request): Promise<Response> {
         const value = answer?.[key];
         if (typeof value === 'string' || typeof value === 'number') keep[key] = value;
       }
+      // What checking a flow found: plain sentences and the ids of the steps they are about.
+      for (const key of ['problems', 'nodes']) {
+        const value = answer?.[key];
+        if (Array.isArray(value)) keep[key] = value.filter((v): v is string => typeof v === 'string').slice(0, 100);
+      }
       return json(200, keep);
     }
     const reason = answer?.['error'];
     const known = response.status >= 400 && response.status < 500 && typeof reason === 'string';
-    return json(known ? response.status : 502, { error: known ? reason : `The publisher answered ${response.status}` });
+    const problems = Array.isArray(answer?.['problems']) ? answer['problems'].filter((v): v is string => typeof v === 'string').slice(0, 100) : undefined;
+    return json(known ? response.status : 502, { error: known ? reason : `The publisher answered ${response.status}`, ...(known && problems ? { problems } : {}) });
   } catch (error) {
     return json(502, { error: describeError(error) });
   }

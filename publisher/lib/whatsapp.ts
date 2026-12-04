@@ -354,6 +354,12 @@ export class WhatsAppApiError extends Error {
   }
 }
 
+/** Meta answers a token that has expired, been revoked or is wrong with code 190. */
+export const isTokenError = (error: unknown): boolean => error instanceof WhatsAppApiError && /"code"\s*:\s*190\b/.test(error.message);
+
+export const TOKEN_EXPIRED_MESSAGE =
+  'The WhatsApp access token has expired or is no longer valid. Make a new one (Meta Business Settings, System users, Generate token), put it in WHATSAPP_ACCESS_TOKEN on the server and restart the publisher. Nothing was sent.';
+
 /** One Graph call. The token travels in a header, never in the address, so it cannot end up in a log line. */
 async function graph(step: string, config: WhatsAppConfig, path: string, init: RequestInit = {}): Promise<Record<string, unknown>> {
   const response = await fetch(`${whatsappGraph()}${path}`, {

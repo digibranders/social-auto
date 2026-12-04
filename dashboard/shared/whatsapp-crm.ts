@@ -1,5 +1,7 @@
 /** What the publisher's /api/whatsapp-crm answers (one client's contacts, templates, campaigns, sequences and flows), read strictly, so the page never shows something it did not understand. */
 
+import { parseFlowGraph, type CrmFlowGraph } from './flow-graph.ts';
+
 export type OptIn = 'yes' | 'no' | 'unknown';
 export type TemplateStatus = 'draft' | 'pending' | 'approved' | 'rejected' | 'paused';
 
@@ -92,6 +94,8 @@ export interface CrmData {
   campaigns: CrmCampaign[];
   sequences: CrmSequence[];
   flows: CrmFlow[];
+  /** Visual flows, in the order they are tried. */
+  flowGraphs: CrmFlowGraph[];
   links: CrmLink[];
   defaults: { welcome: CrmDefaultReply | null; fallback: CrmDefaultReply | null };
   /** Template messages sent today and the most this number may send in a day. */
@@ -150,6 +154,7 @@ export function parseCrm(raw: unknown): CrmData {
     ),
     sequences,
     flows: list(crm['flows']).flatMap((f): CrmFlow[] => (str(f['id']) && str(f['name']) && str(f['reply']) ? [{ id: str(f['id']), name: str(f['name']), enabled: f['enabled'] === true, keywords: strings(f['keywords']), reply: str(f['reply']), buttons: strings(f['buttons']), addToGroup: optional(f['addToGroup']) }] : [])),
+    flowGraphs: list(crm['flowGraphs']).flatMap((g) => parseFlowGraph(g, count(object(body['flowSessions'])[str(g['id'])])) ?? []).sort((a, b) => a.priority - b.priority),
     links: list(crm['links']).flatMap((l): CrmLink[] => {
       if (!str(l['id']) || !str(l['name']) || !str(l['code']) || !/^\d{7,15}$/.test(str(l['phone']))) return [];
       const lead = leads.find((x) => x['ref'] === l['code']);

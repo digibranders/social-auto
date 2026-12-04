@@ -859,3 +859,118 @@ select.limit-select { padding-right: 40px; background-position: right 14px cente
 
 .qr-cell { display: grid; gap: 6px; justify-items: start; }
 .qr-img { background: #fff; border-radius: 6px; padding: 4px; }
+
+/* ───────── WhatsApp flow builder (web/flow-builder*.ts) and the flow cards (web/flow-list.ts) ───────── */
+.fl-head { justify-content: space-between; align-items: center; }
+.fl-list { display: grid; gap: 10px; margin-top: 10px; }
+.fl-card { border: 1px solid var(--border); border-radius: var(--radius); padding: 12px; display: grid; gap: 8px; background: var(--surface); }
+.fl-main { display: flex; align-items: center; gap: 10px; }
+.fl-menu { position: relative; }
+.fl-menu summary { list-style: none; cursor: pointer; }
+.fl-menu summary::-webkit-details-marker { display: none; }
+.fl-menu-items { position: absolute; left: 0; top: 38px; z-index: 5; display: flex; flex-direction: column; min-width: 160px; padding: 4px; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; }
+.fl-menu-items .btn { justify-content: flex-start; }
+
+.fb { position: fixed; inset: 0; z-index: 60; display: flex; flex-direction: column; background: var(--bg); color: var(--text); }
+.fb.loading .fb-stage { opacity: 0.5; }
+.fb input, .fb select, .fb textarea { background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 7px 10px; font: inherit; width: 100%; box-sizing: border-box; }
+.fb textarea { resize: vertical; }
+.fb input:focus-visible, .fb select:focus-visible, .fb textarea:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.fc:focus-visible { outline: none; }
+.fb-top { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--border); background: var(--panel); flex-wrap: wrap; }
+.fb .fb-name { width: min(320px, 34vw); font-weight: 600; background: transparent; border-color: transparent; }
+.fb .fb-name:hover:not(:disabled), .fb .fb-name:focus { background: var(--surface); border-color: var(--border); }
+.fb-arrow { font-size: 1.15rem; line-height: 1; }
+.fb-badge { font-size: 0.7rem; font-weight: 700; letter-spacing: 0.06em; padding: 3px 9px; border-radius: 999px; background: var(--unknown-bg); color: var(--unknown); }
+.fb-badge.on { background: var(--published-bg); color: var(--published); }
+.fb-unsaved { background: var(--due-bg); color: var(--due); }
+.fb-badge[hidden] { display: none; }
+.fb-toast { color: var(--muted); font-size: 0.85rem; }
+.fb-spacer { flex: 1; }
+.fb-note { margin: 0; padding: 8px 14px; background: var(--due-bg); color: var(--due); font-size: 0.85rem; }
+.fb-note[hidden] { display: none; }
+.fb-body { flex: 1; display: flex; min-height: 0; }
+.fb-stage { flex: 1; position: relative; min-width: 0; }
+.fb-palette { width: 220px; flex: none; overflow: auto; padding: 12px; border-right: 1px solid var(--border); background: var(--panel); display: flex; flex-direction: column; gap: 10px; }
+.fb-palette[hidden] { display: none; }
+.fb-palette.disabled { opacity: 0.55; }
+.fb-palette-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+.fb-group-label { display: flex; align-items: center; gap: 6px; font-size: 0.75rem; font-weight: 700; color: var(--muted); margin: 10px 0 6px; }
+.fb-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+.fb-tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.fb-tile { display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 4px; min-height: 64px; padding: 8px 2px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text); font: inherit; font-size: 0.7rem; line-height: 1.2; text-align: center; cursor: grab; touch-action: none; user-select: none; }
+.fb-tile:hover { background: var(--surface-hover); }
+.fb-tile[hidden] { display: none; }
+.fb-tile-mark { font-weight: 800; font-size: 0.85rem; }
+.fb-show-palette { position: absolute; left: 12px; top: 12px; z-index: 2; }
+.fb-show-palette[hidden] { display: none; }
+.fb-ghost { position: fixed; z-index: 80; pointer-events: none; padding: 6px 10px; border-radius: 8px; background: var(--panel); border: 1px solid var(--accent); font-size: 0.8rem; }
+.fb-panel { display: none; width: 340px; flex: none; overflow: auto; padding: 14px; border-left: 1px solid var(--border); background: var(--panel); }
+.fb.panel-open .fb-panel { display: block; }
+.fb-problems { position: absolute; top: 12px; right: 12px; z-index: 3; width: min(380px, calc(100% - 24px)); max-height: 60%; overflow: auto; padding: 10px 12px; background: var(--panel); border: 1px solid color-mix(in srgb, var(--missed) 45%, var(--border)); border-radius: var(--radius); }
+.fb-problems[hidden] { display: none; }
+.fb-problems-head { display: flex; justify-content: space-between; align-items: center; color: var(--missed); }
+.fb-problems ul { margin: 6px 0 0; padding-left: 18px; display: grid; gap: 4px; }
+
+.fp-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+.fp-title { font-weight: 700; font-size: 1.05rem; }
+.fp-form { display: grid; gap: 12px; margin-top: 10px; }
+.fp-field { display: grid; gap: 4px; }
+.fp-label { font-size: 0.8rem; font-weight: 600; color: var(--muted); }
+.fp-row { display: flex; gap: 6px; align-items: center; }
+.fp-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.fp-chip { display: inline-flex; align-items: center; gap: 4px; padding: 3px 4px 3px 10px; border-radius: 999px; background: var(--surface); border: 1px solid var(--border); font-size: 0.8rem; }
+.fp-chip-x { border: 0; background: transparent; color: var(--muted); cursor: pointer; font-size: 1rem; line-height: 1; padding: 0 6px; }
+.fp-preview { margin: 0; padding: 8px 10px; border-radius: 8px; background: var(--surface); color: var(--muted); font-size: 0.85rem; white-space: pre-wrap; }
+.fp-foot { margin-top: 16px; }
+
+.fc { position: absolute; inset: 0; overflow: hidden; cursor: grab; touch-action: none; user-select: none; background-color: var(--bg); background-image: radial-gradient(circle, var(--cell-border) 1.2px, transparent 1.6px); }
+.fc:active { cursor: grabbing; }
+.fc-world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+.fc-edges { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
+.fc-edge-line { fill: none; stroke-width: 2; }
+.fc-edge.ok .fc-edge-line { stroke: var(--published); }
+.fc-edge.bad .fc-edge-line { stroke: var(--missed); }
+.fc-edge-hit { fill: none; stroke: transparent; stroke-width: 16; pointer-events: stroke; cursor: pointer; }
+.fc-edge:hover .fc-edge-line, .fc-edge.selected .fc-edge-line { stroke-width: 3.5; }
+.fc-edge-del { display: none; pointer-events: all; cursor: pointer; }
+.fc-edge:hover .fc-edge-del, .fc-edge.selected .fc-edge-del { display: block; }
+.fc-edge-del circle { fill: var(--panel); stroke: var(--border); stroke-width: 1.5; }
+.fc-edge-del path { stroke: var(--text); stroke-width: 1.6; fill: none; }
+.fc-ghost { fill: none; stroke: var(--muted); stroke-width: 2; stroke-dasharray: 5 4; }
+.fc.locked .fc-edge-del { display: none; }
+
+.fc-node { position: absolute; box-sizing: border-box; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; cursor: pointer; }
+.fc.locked .fc-node { cursor: default; }
+.fc-node.selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.fc-node.fc-bad { border-color: var(--missed); }
+.fc-node.fc-target { outline: 2px dashed var(--accent); outline-offset: 2px; }
+.fc-head { display: flex; align-items: center; gap: 10px; height: 40px; padding: 8px 10px 0; }
+.fc-mark { flex: none; width: 28px; height: 28px; border-radius: 7px; display: inline-flex; align-items: center; justify-content: center; font-size: 0.72rem; font-weight: 800; background: color-mix(in srgb, currentColor 16%, transparent); }
+.fc-send .fc-mark { color: var(--scheduled); }
+.fc-ask .fc-mark { color: var(--due); }
+.fc-utility .fc-mark { color: var(--unknown); }
+.fc-start .fc-mark { color: var(--published); }
+.fc-play { width: 0; height: 0; border-style: solid; border-width: 6px 0 6px 10px; border-color: transparent transparent transparent currentColor; margin-left: 2px; }
+.fc-titles { min-width: 0; }
+.fc-title { font-weight: 600; font-size: 0.85rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fc-type { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.62rem; letter-spacing: 0.04em; color: var(--muted); text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fc-sum { height: 24px; line-height: 24px; padding: 0 12px; font-size: 0.78rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fc-port { position: relative; display: flex; align-items: center; justify-content: flex-end; height: 26px; padding-right: 14px; font-size: 0.75rem; color: var(--muted); }
+.fc-out { position: absolute; right: -7px; top: 50%; width: 12px; height: 12px; margin-top: -6px; border-radius: 50%; background: var(--published); border: 2px solid var(--panel); cursor: crosshair; box-sizing: content-box; }
+.fc-port.bad .fc-out { background: var(--missed); }
+.fc-out:hover { transform: scale(1.3); }
+.fc-in { position: absolute; left: -7px; top: 50%; width: 12px; height: 12px; margin-top: -6px; border-radius: 50%; background: var(--unknown); border: 2px solid var(--panel); box-sizing: content-box; }
+.fc-pill { position: absolute; right: 0; top: -38px; display: flex; gap: 2px; padding: 3px; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; }
+.fc-act { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border: 0; border-radius: 6px; background: transparent; color: var(--text); cursor: pointer; }
+.fc-act:hover { background: var(--surface-hover); }
+.fc-tools { position: absolute; left: 12px; bottom: 12px; z-index: 2; display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; overflow: hidden; cursor: default; }
+.fc-tool { width: 34px; height: 34px; display: inline-flex; align-items: center; justify-content: center; border: 0; border-bottom: 1px solid var(--border); background: transparent; color: var(--text); cursor: pointer; }
+.fc-tool:last-child { border-bottom: 0; }
+.fc-tool:hover { background: var(--surface-hover); }
+
+@media (max-width: 899px) {
+  .fb-palette { display: none; }
+  .fb-show-palette { display: none; }
+  .fb.panel-open .fb-panel { position: fixed; left: 0; right: 0; bottom: 0; top: 30%; width: auto; z-index: 70; border-left: 0; border-top: 1px solid var(--border); }
+}

@@ -19,6 +19,9 @@ test('addresses map to screens, with safe fallbacks', () => {
   assert.deepEqual(parseRoute('#/whatsapp/chat/fynix'), { page: 'whatsapp', section: 'chat', brand: 'fynix' });
   assert.deepEqual(parseRoute('#/whatsapp/chat/unassigned'), { page: 'whatsapp', section: 'chat', brand: 'unassigned' });
   assert.deepEqual(parseRoute('#/whatsapp/chat/NOT OK'), { page: 'whatsapp', section: 'chat', brand: null });
+  assert.deepEqual(parseRoute('#/whatsapp/flows/fynix/builder/3f2a-bc'), { page: 'whatsapp', section: 'flows', brand: 'fynix', flowId: '3f2a-bc' });
+  assert.deepEqual(parseRoute('#/whatsapp/flows/fynix/builder/bad id'), { page: 'whatsapp', section: 'flows', brand: 'fynix' });
+  assert.deepEqual(parseRoute('#/whatsapp/flows/fynix/builder'), { page: 'whatsapp', section: 'flows', brand: 'fynix' });
   assert.deepEqual(parseRoute('#/help/linkedin'), { page: 'help', channel: 'linkedin' });
   assert.deepEqual(parseRoute('#/help/nonsense'), { page: 'help', channel: 'facebook' });
   assert.deepEqual(parseRoute('#/client/../etc'), { page: 'clients' });
@@ -27,6 +30,7 @@ test('addresses map to screens, with safe fallbacks', () => {
 
 test('every screen turns into an address and back', () => {
   for (const route of [
+    { page: 'whatsapp', section: 'flows', brand: 'fynix', flowId: 'abc-123' },
     { page: 'clients' },
     { page: 'calendar' },
     { page: 'client', brand: 'a-b', tab: 'posts' },

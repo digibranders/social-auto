@@ -395,3 +395,57 @@ test('the timer leaves a scheduled campaign for tomorrow when the day\'s limit i
     else process.env['WHATSAPP_DAILY_CAP'] = previous;
   }
 });
+
+const expiredToken = () => mock.method(globalThis, 'fetch', async () => Response.json({ error: { message: 'Error validating access token: Session has expired', type: 'OAuthException', code: 190, error_subcode: 463 } }, { status: 401 }));
+
+test('an expired token is explained, nothing is marked as failed, and a campaign and its sequence steps wait for a new token', async () => {
+  const template = (await read()).crm['templates']?.[0];
+  await ok({ action: 'addGroup', name: 'expired' });
+  await ok({ action: 'importContacts', text: '919879000001\n919879000002\n919879000003', group: 'expired', optIn: 'yes' });
+  const made = await ok({ action: 'createCampaign', name: 'Expired', templateId: template?.id, group: 'expired', params: ['{name}', 'Friday'] });
+  const bad = expiredToken();
+  try {
+    const refused = await post({ action: 'sendCampaign', id: made['id'] });
+    assert.equal(refused.status, 409);
+    assert.match(((await refused.json()) as { error: string }).error, /access token has expired/i);
+    const campaign = (await read()).crm['campaigns']?.find((c) => c.id === made['id']);
+    assert.deepEqual([campaign.status, campaign.sent, campaign.failed, campaign.results.length], ['draft', 0, 0, 0], 'nobody was recorded as failed or done');
+    const sync = await post({ action: 'syncTemplates' });
+    assert.equal(sync.status, 409, 'reading templates says the same, not a vague failure');
+  } finally {
+    bad.mock.restore();
+  }
+  calls = [];
+  const good = fakeMeta();
+  try {
+    const sent = await ok({ action: 'sendCampaign', id: made['id'] });
+    assert.deepEqual([sent['sent'], sent['failed'], sent['remaining']], [3, 0, 0], 'with a working token the same campaign goes out to everyone');
+  } finally {
+    good.mock.restore();
+  }
+});
+
+test('the timer does not close a scheduled campaign or advance sequence steps while the token is expired', async () => {
+  const template = (await read()).crm['templates']?.[0];
+  await ok({ action: 'addGroup', name: 'expired-timer' });
+  await ok({ action: 'importContacts', text: '919880000001', group: 'expired-timer', optIn: 'yes' });
+  const made = await ok({ action: 'createCampaign', name: 'Expired timer', templateId: template?.id, group: 'expired-timer', params: ['{name}', 'Sunday'], scheduledAt: new Date(Date.now() - 30_000).toISOString() });
+  const bad = expiredToken();
+  try {
+    const run = await collect(new Request('https://x/api/whatsapp-collect', { headers: { authorization: 'Bearer cron-secret' } }));
+    assert.equal(run.status, 200, 'the timer itself does not fail');
+    const campaign = (await read()).crm['campaigns']?.find((c) => c.id === made['id']);
+    assert.notEqual(campaign.status, 'done');
+    assert.equal(campaign.results.length, 0);
+  } finally {
+    bad.mock.restore();
+  }
+  calls = [];
+  const good = fakeMeta();
+  try {
+    await collect(new Request('https://x/api/whatsapp-collect', { headers: { authorization: 'Bearer cron-secret' } }));
+    assert.ok(calls.some((c) => c.body?.to === '919880000001'), 'it goes out on the next run with a working token');
+  } finally {
+    good.mock.restore();
+  }
+});
