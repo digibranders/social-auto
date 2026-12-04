@@ -25,7 +25,13 @@ import {
   setSequenceEnabled,
   setTemplateStatus,
   CAMPAIGN_BATCH,
+  addSent,
+  capLeft,
   clearDefaultReply,
+  dailyCap,
+  DEFAULT_DAILY_CAP,
+  MAX_CONTACTS,
+  sentToday,
   FALLBACK_COOLDOWN_MS,
   pickDefaultReply,
   setDefaultEnabled,
@@ -262,4 +268,49 @@ test('default replies survive saving and reading the document', () => {
   const crm = pickDefaultReply(withReplies(), { phone: '919800000001', known: true, matched: false, typed: true }, DAY).crm;
   assert.deepEqual(parseCrmFile(JSON.parse(JSON.stringify(crm))), crm);
   assert.throws(() => parseCrmFile({ ...EMPTY_CRM, defaults: { welcome: { enabled: true } } }));
+});
+
+/* ───────────── bigger lists and the daily limit ───────────── */
+
+test('a client can hold ten thousand contacts, and an import stops there', () => {
+  assert.equal(MAX_CONTACTS, 10_000);
+  const lines = Array.from({ length: 10_050 }, (_, i) => `91${String(9_000_000_000 + i)}`).join('\n');
+  const done = importContacts(EMPTY_CRM, lines, undefined, 'yes', Date.now());
+  assert.equal(done.crm.contacts.length, 10_000);
+  assert.throws(() => addContact(done.crm, { phone: '919999999999' }, Date.now()), CrmError);
+});
+
+test('the daily limit is the setting when it is a whole number above zero, else the default', () => {
+  assert.equal(dailyCap({}), DEFAULT_DAILY_CAP);
+  assert.equal(dailyCap({ WHATSAPP_DAILY_CAP: '1000' }), 1000);
+  for (const bad of ['0', '-5', 'abc', '2.5', '']) assert.equal(dailyCap({ WHATSAPP_DAILY_CAP: bad }), DEFAULT_DAILY_CAP, bad);
+});
+
+test('messages are counted per day and the count starts again the next day', () => {
+  const noon = Date.parse('2026-12-04T12:00:00Z');
+  const counted = addSent(addSent(EMPTY_CRM, 30, noon), 20, noon + 3_600_000);
+  assert.equal(sentToday(counted, noon), 50);
+  assert.equal(capLeft(counted, 250, noon), 200);
+  assert.equal(capLeft(counted, 40, noon), 0, 'never below zero');
+  assert.equal(sentToday(counted, Date.parse('2026-12-05T00:00:01Z')), 0, 'a new day');
+  assert.equal(sentToday(addSent(counted, 5, Date.parse('2026-12-05T08:00:00Z')), Date.parse('2026-12-05T09:00:00Z')), 5);
+});
+
+test('a campaign round is smaller when the daily limit leaves less room, and the rest wait', () => {
+  let crm = EMPTY_CRM;
+  crm = addContact(crm, { phone: '919800000001', groups: [], optIn: 'yes' }, DAY, 'import');
+  for (let i = 2; i <= 6; i++) crm = addContact(crm, { phone: `91980000000${i}`, optIn: 'yes' }, DAY, 'import');
+  const base = { id: 'c', name: 'n', templateId: 't', group: null, params: [], createdAt: new Date(DAY).toISOString(), status: 'draft' as const, sent: 0, failed: 0, skipped: 0, results: [] };
+  const plan = nextRecipients(crm, base, 4);
+  assert.equal(plan.recipients.length, 4);
+  assert.equal(plan.remaining, 2);
+  assert.equal(nextRecipients(crm, base, 0).recipients.length, 0);
+  assert.equal(nextRecipients(crm, base).recipients.length, 6);
+});
+
+test('the day count survives saving and reading the document, and a broken one is ignored', () => {
+  const crm = addSent(EMPTY_CRM, 7, DAY);
+  assert.deepEqual(parseCrmFile(JSON.parse(JSON.stringify(crm))).usage, { day: '2026-12-04', sent: 7 });
+  assert.equal(parseCrmFile({ ...EMPTY_CRM, usage: { day: 'today', sent: 3 } }).usage, undefined);
+  assert.equal(parseCrmFile({ ...EMPTY_CRM, usage: { day: '2026-12-04', sent: -1 } }).usage, undefined);
 });
