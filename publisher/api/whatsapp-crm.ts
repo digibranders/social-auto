@@ -21,7 +21,9 @@ import {
   addGroup,
   advanceEnrollment,
   applyMetaStatuses,
+  addSent,
   campaignById,
+  capLeft,
   cleanEventsUrl,
   closeCampaign,
   createCampaign,
@@ -30,6 +32,7 @@ import {
   dueCampaigns,
   clearDefaultReply,
   createFlow,
+  dailyCap,
   createSequence,
   createTemplate,
   CrmError,
@@ -48,6 +51,7 @@ import {
   setContact,
   setDefaultEnabled,
   setDefaultReply,
+  sentToday,
   setFlowEnabled,
   setSequenceEnabled,
   setTemplateStatus,
@@ -166,6 +170,7 @@ export async function GET(request: Request): Promise<Response> {
     setup: { send: config !== null, waba: Boolean(config?.wabaId) },
     crm: open,
     stats,
+    usage: { sentToday: sentToday(file, Date.now()), cap: dailyCap() },
     leads: leadCounts(scopeMessages(messages, numbers, brand.brand)),
     events: events ? { url: events.url } : null,
   });
@@ -179,7 +184,12 @@ async function sendCampaign(brand: string, config: WhatsAppConfig, campaignId: u
   const template = templateById(file, campaign.templateId);
   if (template.status !== 'approved') throw new CrmError('That template is no longer approved.', 409);
   if (sending.has(campaign.id)) throw new CrmError('This campaign is already being sent.', 409);
-  const plan = nextRecipients(file, campaign);
+  const cap = dailyCap();
+  const room = capLeft(file, cap, now);
+  const plan = nextRecipients(file, campaign, room);
+  if (plan.recipients.length === 0 && room === 0 && (plan.remaining > 0 || nextRecipients(file, campaign).recipients.length > 0)) {
+    throw new CrmError(`Today's limit of ${cap} messages is reached. The rest goes out tomorrow.`, 429);
+  }
   if (plan.recipients.length === 0) throw new CrmError(plan.skipped > 0 ? `Nobody to send to: ${plan.skipped} contact(s) have not agreed to receive messages.` : 'Nobody to send to: the group has no contacts.', 409);
   sending.add(campaign.id);
   const results: CampaignResult[] = [];
@@ -198,7 +208,8 @@ async function sendCampaign(brand: string, config: WhatsAppConfig, campaignId: u
   } finally {
     sending.delete(campaign.id);
   }
-  await changeCrm(brand, (crm) => ({ crm: recordCampaign(crm, campaign.id, results, plan.skipped, plan.remaining), extra: null }));
+  const accepted = results.filter((r) => r.messageId).length;
+  await changeCrm(brand, (crm) => ({ crm: addSent(recordCampaign(crm, campaign.id, results, plan.skipped, plan.remaining), accepted, now), extra: null }));
   return { sent: results.filter((r) => r.messageId).length, failed: results.filter((r) => r.error).length, skipped: plan.skipped, remaining: plan.remaining };
 }
 
@@ -216,6 +227,7 @@ export async function runDueCampaigns(brand: string, config: WhatsAppConfig, now
     } catch (error) {
       // "Nobody to send to" is not a failure: the campaign is finished or has no agreed contacts, so it is closed rather than tried every run.
       if (error instanceof CrmError && error.message.startsWith('Nobody to send to')) await changeCrm(brand, (crm) => ({ crm: closeCampaign(crm, campaign.id), extra: null }));
+      else if (error instanceof CrmError && error.status === 429) break; // the day's limit is reached: leave every campaign as it is, the next day's run continues
       else console.error(`whatsapp: scheduled campaign ${campaign.id}: ${describeError(error)}`);
     }
   }
@@ -228,7 +240,9 @@ export async function runSequences(brand: string, config: WhatsAppConfig, now: n
   const { file } = await loadWhatsAppCrm(brand);
   let sent = 0;
   let failed = 0;
+  let room = capLeft(file, dailyCap(), now);
   for (const enrollment of dueEnrollments(file, now)) {
+    if (room <= 0) break; // the day's limit is reached: what is still due waits until tomorrow
     const sequence = file.sequences.find((s) => s.id === enrollment.sequenceId);
     const contact = file.contacts.find((c) => c.id === enrollment.contactId);
     const step = sequence?.steps[enrollment.step];
@@ -241,6 +255,7 @@ export async function runSequences(brand: string, config: WhatsAppConfig, now: n
       const id = await sendTemplate(config, contact.phone, template.name, template.language, params);
       await keepSent({ id, direction: 'out', contact: contact.phone, type: 'template', text: `[template: ${template.name}] ${template.body.replace(/\{\{(\d+)\}\}/g, (_m, n: string) => params[Number(n) - 1] ?? '')}`, at: new Date(now).toISOString(), phoneNumberId: config.phoneNumberId, status: 'sent' });
       sent++;
+      room--;
     } catch (error) {
       console.error(`whatsapp: sequence ${sequence.id}: ${contact.phone}: ${describeError(error)}`);
       failed++;
@@ -248,6 +263,7 @@ export async function runSequences(brand: string, config: WhatsAppConfig, now: n
     // Moves on even after a failure, so one bad number does not hold the others back or get retried every minute.
     await changeCrm(brand, (crm) => ({ crm: advanceEnrollment(crm, enrollment, now), extra: null }));
   }
+  if (sent > 0) await changeCrm(brand, (crm) => ({ crm: addSent(crm, sent, now), extra: null }));
   return { sent, failed };
 }
 

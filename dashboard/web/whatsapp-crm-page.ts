@@ -148,6 +148,9 @@ function campaignsView(ui: CrmUi): HTMLElement[] {
   const create = card(
     'New campaign',
     approved.length === 0 ? h('p', { class: 'banner banner-warn', role: 'status' }, 'No template is approved yet. Create one under Templates and wait for Meta.') : null,
+    data.usage.cap > 0
+      ? h('p', { class: data.usage.sentToday >= data.usage.cap ? 'banner banner-warn' : 'muted', role: 'status' }, `Sent today: ${data.usage.sentToday} of ${data.usage.cap}. The daily limit protects the number from being restricted by Meta; a campaign that reaches it carries on the next day.`)
+      : null,
     field('Name', name),
     field('Template', template),
     field('Send to', group),
