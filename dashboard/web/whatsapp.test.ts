@@ -92,6 +92,6 @@ test('the sections not built yet each say what they will do and what they need, 
 });
 
 test('the callback address for Meta is this site\'s own, with no doubled slash', () => {
-  assert.equal(callbackAddress('https://social.digibranders.com'), 'https://social.digibranders.com/api/webhooks/whatsapp');
-  assert.equal(callbackAddress('https://social.digibranders.com/'), 'https://social.digibranders.com/api/webhooks/whatsapp');
+  assert.equal(callbackAddress('https://social.digibranders.com'), 'https://social.digibranders.com/publisher/api/webhooks/whatsapp');
+  assert.equal(callbackAddress('https://social.digibranders.com/'), 'https://social.digibranders.com/publisher/api/webhooks/whatsapp');
 });

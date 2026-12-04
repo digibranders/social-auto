@@ -126,4 +126,4 @@ export function belongsTo(chat: { status: 'open' | 'resolved'; assignee: string 
 }
 
 /** The address Meta must be given for the webhook, for the page to show. */
-export const callbackAddress = (origin: string): string => `${origin.replace(/\/$/, '')}/api/webhooks/whatsapp`;
+export const callbackAddress = (origin: string): string => `${origin.replace(/\/$/, '')}/publisher/api/webhooks/whatsapp`;
