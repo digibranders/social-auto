@@ -16,6 +16,8 @@ import {
   SERVICE_WINDOW_MS,
   whatsappConfig,
   WhatsAppApiError,
+  isTokenError,
+  TOKEN_EXPIRED_MESSAGE,
   windowLeftMs,
   type WhatsAppFile,
   type WhatsAppMessage,
@@ -283,4 +285,14 @@ test('what Meta says about the number is read with the fields the screen shows',
   } finally {
     fetchMock.mock.restore();
   }
+});
+
+test('an expired or invalid token is recognised from Meta\'s code 190, and other errors are not', () => {
+  const expired = new WhatsAppApiError('read templates', '{"message":"Error validating access token: Session has expired","type":"OAuthException","code":190,"error_subcode":463}');
+  assert.equal(isTokenError(expired), true);
+  assert.equal(isTokenError(new WhatsAppApiError('send', '{"message":"Invalid parameter","code":100}')), false);
+  assert.equal(isTokenError(new WhatsAppApiError('send', '{"message":"x","code":1900}')), false, 'only 190 exactly');
+  assert.equal(isTokenError(new Error('code 190')), false, 'only Meta answers');
+  assert.equal(isTokenError('code 190'), false);
+  assert.match(TOKEN_EXPIRED_MESSAGE, /WHATSAPP_ACCESS_TOKEN/);
 });

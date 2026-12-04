@@ -6,6 +6,8 @@
  * POST /api/v1/send
  * POST|GET|PATCH|DELETE /api/v1/posts
  * POST|GET /api/v1/site-jobs      POST|GET /api/v1/facts      POST|GET /api/v1/batches
+
+ * POST|GET /api/v1/whatsapp
  * POST|GET /api/v1/posters      GET /api/v1/events      GET /api/v1/topics      GET /api/v1/analytics      GET /api/v1/limits
  */
 import { json } from '../../lib/http.js';
@@ -21,6 +23,7 @@ import * as posts from '../_v1/posts.js';
 import * as send from '../_v1/send.js';
 import * as siteJobs from '../_v1/site-jobs.js';
 import * as topics from '../_v1/topics.js';
+import * as whatsapp from '../_v1/whatsapp.js';
 import * as workspaceArchive from '../_v1/workspace-archive.js';
 import * as workspaceBilling from '../_v1/workspace-billing.js';
 import * as workspaces from '../_v1/workspaces.js';
@@ -49,6 +52,8 @@ export function GET(request: Request): Response | Promise<Response> {
       return limits.GET(request);
     case 'analytics':
       return analytics.GET(request);
+    case 'whatsapp':
+      return whatsapp.GET(request);
     default:
       return json(404, { error: 'Not found' });
   }
@@ -78,6 +83,8 @@ export function POST(request: Request): Response | Promise<Response> {
       return batches.POST(request);
     case 'posters':
       return posters.POST(request);
+    case 'whatsapp':
+      return whatsapp.POST(request);
     default:
       return json(404, { error: 'Not found' });
   }

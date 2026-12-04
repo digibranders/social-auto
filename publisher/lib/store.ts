@@ -19,6 +19,7 @@ import { EMPTY_WHATSAPP, parseWhatsAppFile, type WhatsAppFile } from './whatsapp
 import { inTurn } from './in-turn.js';
 import { EMPTY_TEAM, parseTeamFile, type TeamFile } from './whatsapp-team.js';
 import { EMPTY_CRM, parseCrmFile, type CrmFile } from './whatsapp-crm.js';
+import { EMPTY_SESSIONS, parseSessionsFile, type SessionsFile } from './whatsapp-flow-sessions.js';
 import { BRAND, EMPTY_NUMBERS, parseNumbersFile, type NumbersFile } from './whatsapp-numbers.js';
 import { EditError, isImageKey, parseOverrides, type OverrideMap } from './overrides.js';
 
@@ -398,4 +399,17 @@ export async function loadWhatsAppCrm(brand: string): Promise<{ file: CrmFile; e
 export function saveWhatsAppCrm(brand: string, file: CrmFile, etag: string | null): Promise<void> {
   if (!BRAND.test(brand)) throw new Error(`whatsapp: "${brand}" is not a valid client name`);
   return writeJson(`whatsapp-crm-${brand}.json`, file, etag);
+}
+
+/** Where each person is in a visual flow, one file per client (lib/whatsapp-flow-sessions.ts). */
+export async function loadFlowSessions(brand: string): Promise<{ file: SessionsFile; etag: string | null }> {
+  if (!BRAND.test(brand)) throw new Error(`whatsapp: "${brand}" is not a valid client name`);
+  if (!storeConfigured()) return { file: EMPTY_SESSIONS, etag: null };
+  const { value, etag } = await readJson(`whatsapp-flow-sessions-${brand}.json`);
+  return { file: value === null ? EMPTY_SESSIONS : parseSessionsFile(value), etag };
+}
+
+export function saveFlowSessions(brand: string, file: SessionsFile, etag: string | null): Promise<void> {
+  if (!BRAND.test(brand)) throw new Error(`whatsapp: "${brand}" is not a valid client name`);
+  return writeJson(`whatsapp-flow-sessions-${brand}.json`, file, etag);
 }

@@ -106,15 +106,25 @@ test('bad input is turned away with a plain reason', async () => {
   }
 });
 
-test('when Meta refuses the message, the answer is a plain 502 with no token in it, and nothing is kept', async () => {
+test('when Meta refuses the message, the answer is plain with no token in it, and nothing is kept; an expired token says so', async () => {
   const before = (await loadWhatsApp()).file.messages.length;
-  const fetchMock = mock.method(globalThis, 'fetch', async () => Response.json({ error: { message: 'Invalid token SECRET-TOKEN', code: 190 } }, { status: 401 }));
+  const refused = mock.method(globalThis, 'fetch', async () => Response.json({ error: { message: 'Invalid parameter SECRET-TOKEN', code: 100 } }, { status: 400 }));
   try {
     const answer = await POST(send({ to: '919800000002', text: 'Another reply' }));
     assert.equal(answer.status, 502);
     assert.equal(JSON.stringify(await answer.json()).includes('SECRET-TOKEN'), false);
   } finally {
-    fetchMock.mock.restore();
+    refused.mock.restore();
+  }
+  const expired = mock.method(globalThis, 'fetch', async () => Response.json({ error: { message: 'Invalid token SECRET-TOKEN', code: 190 } }, { status: 401 }));
+  try {
+    const answer = await POST(send({ to: '919800000002', text: 'Another reply' }));
+    assert.equal(answer.status, 409, 'not a 502, which Cloudflare would replace with its own page');
+    const text = JSON.stringify(await answer.json());
+    assert.match(text, /access token has expired/i);
+    assert.equal(text.includes('SECRET-TOKEN'), false);
+  } finally {
+    expired.mock.restore();
   }
   assert.equal((await loadWhatsApp()).file.messages.length, before);
 });

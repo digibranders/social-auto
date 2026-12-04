@@ -3,6 +3,7 @@
  * plain forms and lists; nothing is sent to a customer without a confirmation, and every change goes through `ui.run`.
  */
 import type { CrmData, CrmTemplate, OptIn } from '../shared/whatsapp-crm.ts';
+import { flowGraphList } from './flow-list.ts';
 import { button, h } from './ui.ts';
 
 export type CrmSection = 'contacts' | 'templates' | 'campaigns' | 'sequences' | 'flows' | 'links';
@@ -248,6 +249,7 @@ function flowsView(ui: CrmUi): HTMLElement[] {
       button('Delete', 'btn', () => confirmed(`Delete the flow "${f.name}"?`, () => void ui.run('deleteFlow', { id: f.id }, 'Flow deleted')))),
   ]);
   return [
+    flowGraphList(ui),
     create,
     card(`Flows (${data.flows.length})`, h('p', { class: 'muted' }, 'A reply goes out only while publishing is switched on for the server. The first flow that matches answers.'), rows.length === 0 ? empty('No flows yet.') : table(['Flow', 'Reply', 'State', ''], rows)),
     defaultReplyCard(ui, 'welcome', 'Welcome reply', 'Sent once to someone who writes to this number for the first time and is not a contact yet. A flow that matches their first message answers instead.'),
