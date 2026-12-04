@@ -376,7 +376,7 @@ test('the timer leaves a scheduled campaign for tomorrow when the day\'s limit i
   const template = (await read()).crm['templates']?.[0];
   await ok({ action: 'addGroup', name: 'waiting' });
   await ok({ action: 'importContacts', text: '919878000001\n919878000002', group: 'waiting', optIn: 'yes' });
-  const made = await ok({ action: 'createCampaign', name: 'Waiting', templateId: template?.id, group: 'waiting', params: ['{name}', 'Tuesday'], scheduledAt: new Date(Date.now() - 60_000).toISOString() });
+  const made = await ok({ action: 'createCampaign', name: 'Waiting', templateId: template?.id, group: 'waiting', params: ['{name}', 'Tuesday'], scheduledAt: new Date(Date.now() - 30_000).toISOString() });
   const previous = process.env['WHATSAPP_DAILY_CAP'];
   process.env['WHATSAPP_DAILY_CAP'] = String(used);
   calls = [];
