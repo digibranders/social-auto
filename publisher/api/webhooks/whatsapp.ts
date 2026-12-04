@@ -14,8 +14,9 @@ import { describeError, json } from '../../lib/http.js';
 import { inTurn } from '../../lib/in-turn.js';
 import { EditError } from '../../lib/overrides.js';
 import { loadWhatsApp, saveWhatsApp, storeConfigured } from '../../lib/store.js';
-import { onIncoming } from '../../lib/whatsapp-automation.js';
-import { applyEvents, parseWhatsAppWebhook, WHATSAPP_TURN, type IncomingMessage } from '../../lib/whatsapp.js';
+import { applyTemplateUpdates, onIncoming } from '../../lib/whatsapp-automation.js';
+import { loadWhatsAppNumbers } from '../../lib/store.js';
+import { applyEvents, parseTemplateUpdates, parseWhatsAppWebhook, WHATSAPP_TURN, type IncomingMessage } from '../../lib/whatsapp.js';
 
 const MAX_WEBHOOK_BYTES = 256 * 1024;
 const SAVE_TRIES = 4;
@@ -55,6 +56,11 @@ export async function POST(request: Request): Promise<Response> {
   }
 
   const events = parseWhatsAppWebhook(payload, Date.now());
+  const templateUpdates = parseTemplateUpdates(payload);
+  if (templateUpdates.length > 0 && storeConfigured()) {
+    // A template's review result: kept for the client that owns the business account. A failure is logged, not retried by Meta, because the "Check Meta's answers" button reads the same truth.
+    await applyTemplateUpdates(templateUpdates, (await loadWhatsAppNumbers()).file).catch((error: unknown) => console.error(`whatsapp webhook: template update failed: ${describeError(error)}`));
+  }
   if (events.messages.length === 0 && events.statuses.length === 0) return json(200, { ok: true, processed: 0 });
   if (!storeConfigured()) {
     console.error('whatsapp webhook: storage is not set up, so the post was not kept');

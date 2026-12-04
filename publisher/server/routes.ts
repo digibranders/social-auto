@@ -81,6 +81,7 @@ export const routes: Record<string, { method: string; load: () => Promise<Handle
       return (request) => (request.method === 'POST' ? m.POST(request) : m.GET(request));
     },
   },
+  '/api/whatsapp-link': { method: 'GET', load: () => import('../api/whatsapp-link.js').then((m) => m.GET) },
   '/api/whatsapp-collect': { method: 'GET', load: () => import('../api/whatsapp-collect.js').then((m) => m.GET) },
   '/api/edited-image': { method: 'GET', load: () => import('../api/edited-image.js').then((m) => m.GET) },
   '/api/ads-connect': { method: 'POST', load: () => import('../api/_connect/ads.js').then((m) => m.POST) },

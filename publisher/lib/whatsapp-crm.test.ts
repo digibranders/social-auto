@@ -157,3 +157,38 @@ test('a saved document reads back as written, and a damaged one is refused with 
   assert.throws(() => parseCrmFile({ contacts: [{ id: 'x', phone: 'abc', createdAt: new Date().toISOString() }] }), /contacts\[0\]\.phone/);
   assert.throws(() => parseCrmFile([]), /must be an object/);
 });
+
+test('a template can carry a footer and up to three distinct short buttons', async () => {
+  const { createTemplate, cleanEventsUrl, createLink, linkTarget, dueCampaigns, createCampaign: make } = await import('./whatsapp-crm.ts');
+  const made = createTemplate(EMPTY_CRM, { name: 'with_extras', body: 'Hello', examples: [], footer: 'Reply STOP to opt out', buttons: ['Yes', 'No'] }, NOW);
+  assert.deepEqual([made.template.footer, made.template.buttons], ['Reply STOP to opt out', ['Yes', 'No']]);
+  assert.deepEqual(parseCrmFile(JSON.parse(JSON.stringify(made.crm))), made.crm);
+  refused(() => createTemplate(EMPTY_CRM, { name: 'x_one', body: 'Hello', buttons: ['a', 'b', 'c', 'd'] }, NOW));
+  refused(() => createTemplate(EMPTY_CRM, { name: 'x_one', body: 'Hello', buttons: ['Yes', 'yes'] }, NOW));
+  refused(() => createTemplate(EMPTY_CRM, { name: 'x_one', body: 'Hello', buttons: ['y'.repeat(26)] }, NOW));
+  refused(() => createTemplate(EMPTY_CRM, { name: 'x_one', body: 'Hello', footer: 'f'.repeat(61) }, NOW));
+
+  // A campaign can be scheduled, and is due only from its time, until it is done.
+  const { crm, id } = approved(EMPTY_CRM);
+  const later = new Date(NOW + 3_600_000).toISOString();
+  const scheduled = make(crm, { name: 'Later', templateId: id, params: ['a', 'b'], scheduledAt: later }, NOW);
+  assert.equal(dueCampaigns(scheduled.crm, NOW).length, 0);
+  assert.equal(dueCampaigns(scheduled.crm, NOW + 3_600_001).length, 1);
+  refused(() => make(crm, { name: 'Past', templateId: id, params: ['a', 'b'], scheduledAt: new Date(NOW - 3_600_000).toISOString() }, NOW));
+  refused(() => make(crm, { name: 'Far', templateId: id, params: ['a', 'b'], scheduledAt: new Date(NOW + 90 * 24 * 3_600_000).toISOString() }, NOW));
+  refused(() => make(crm, { name: 'Bad', templateId: id, params: ['a', 'b'], scheduledAt: 'tomorrow-ish' }, NOW));
+
+  // A tracked link opens a chat with the code written into the message.
+  const link = createLink(EMPTY_CRM, { name: 'Spring poster', phone: '+91 98000 00001', text: 'Hi, I saw your poster' }, NOW);
+  assert.equal(link.link.code, 'SPRINGPO');
+  assert.equal(linkTarget(link.link), 'https://wa.me/919800000001?text=Hi%2C%20I%20saw%20your%20poster%20ref%3ASPRINGPO');
+  refused(() => createLink(link.crm, { name: 'Another', phone: '919800000001', code: 'springpo' }, NOW), 409);
+  refused(() => createLink(EMPTY_CRM, { name: 'No number', phone: '12' }, NOW));
+  refused(() => createLink(EMPTY_CRM, { name: 'Bad code', phone: '919800000001', code: 'a b' }, NOW));
+
+  // Events may go only to a public https address.
+  assert.equal(cleanEventsUrl('https://hooks.example.com/whatsapp'), 'https://hooks.example.com/whatsapp');
+  for (const bad of ['http://example.com/x', 'https://localhost/x', 'https://127.0.0.1/x', 'https://[::1]/x', 'https://10.0.0.5/x', 'https://example.com:8443/x', 'https://user:pw@example.com/x', 'https://intranet/x', 'https://printer.local/x', 'not a url', '']) {
+    refused(() => cleanEventsUrl(bad));
+  }
+});

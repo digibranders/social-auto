@@ -42,13 +42,14 @@ const ok = async (body: Record<string, unknown>): Promise<Record<string, any>> =
 
 type Call = { url: string; auth: string | null; body: any };
 let calls: Call[] = [];
+let outCounter = 0;
 const fakeMeta = (templates: unknown[] = []) =>
   mock.method(globalThis, 'fetch', async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input);
     calls.push({ url, auth: new Headers(init?.headers).get('authorization'), body: init?.body ? JSON.parse(String(init.body)) : null });
     if (url.includes('/message_templates') && init?.method === 'POST') return Response.json({ id: 't1', status: 'PENDING' });
     if (url.includes('/message_templates')) return Response.json({ data: templates });
-    return Response.json({ messages: [{ id: `wamid.out-${calls.length}` }] });
+    return Response.json({ messages: [{ id: `wamid.out-${++outCounter}` }] });
   });
 
 test('the endpoints need the dashboard secret, a real client, and a known action', async () => {
@@ -176,4 +177,103 @@ test('deleting a template or group that something still uses is refused', async 
   const crm = (await read()).crm;
   assert.equal((await post({ action: 'deleteTemplate', id: crm['templates']?.[0].id })).status, 409);
   assert.equal((await post({ action: 'deleteGroup', name: 'welcome' })).status, 409);
+});
+
+const { GET: link } = await import('../api/whatsapp-link.ts');
+const { POST: webhookPost } = await import('../api/webhooks/whatsapp.ts');
+const { createHmac } = await import('node:crypto');
+
+test('a scheduled campaign is sent by the timer once its time comes, and its delivery counts come from Meta\'s updates', async () => {
+  const crm = (await read()).crm;
+  const template = crm['templates']?.[0];
+  await ok({ action: 'addGroup', name: 'timed' });
+  await ok({ action: 'addContact', phone: '919844000001', name: 'Timo', groups: ['timed'], optIn: 'yes' });
+  const soon = new Date(Date.now() + 2000).toISOString();
+  const made = await ok({ action: 'createCampaign', name: 'Timed', templateId: template?.id, group: 'timed', params: ['{name}', 'Friday'], scheduledAt: soon });
+  calls = [];
+  const meta = fakeMeta();
+  try {
+    const early = await collect(new Request('https://x/api/whatsapp-collect', { headers: { authorization: 'Bearer cron-secret' } }));
+    assert.equal(calls.filter((c) => c.body?.to === '919844000001').length, 0, 'not before its time');
+    await early.text();
+    await new Promise((resolve) => setTimeout(resolve, 2100));
+    await collect(new Request('https://x/api/whatsapp-collect', { headers: { authorization: 'Bearer cron-secret' } }));
+    assert.deepEqual(calls.filter((c) => c.body?.to === '919844000001').length, 1);
+    await collect(new Request('https://x/api/whatsapp-collect', { headers: { authorization: 'Bearer cron-secret' } }));
+    assert.equal(calls.filter((c) => c.body?.to === '919844000001').length, 1, 'and only once');
+  } finally {
+    meta.mock.restore();
+  }
+  const sentId = (await loadWhatsApp()).file.messages.find((m) => m.contact === '919844000001' && m.type === 'template')?.id ?? '';
+  const secret = 'app-secret';
+  process.env['WHATSAPP_APP_SECRET'] = secret;
+  process.env['WHATSAPP_WEBHOOK_VERIFY_TOKEN'] = 'v';
+  const body = JSON.stringify({ object: 'whatsapp_business_account', entry: [{ id: '999000111', changes: [{ field: 'messages', value: { metadata: { phone_number_id: '111222333' }, statuses: [{ id: sentId, status: 'read', recipient_id: '919844000001', timestamp: String(Math.floor(Date.now() / 1000)) }] } }] }] });
+  const signed = await webhookPost(new Request('https://x/api/webhooks/whatsapp', { method: 'POST', headers: { 'content-type': 'application/json', 'x-hub-signature-256': `sha256=${createHmac('sha256', secret).update(body).digest('hex')}` }, body }));
+  assert.equal(signed.status, 200);
+  const view = (await (await GET(new Request('https://x/api/whatsapp-crm?brand=brandbasket', { headers: authed }))).json()) as any;
+  assert.deepEqual(view.stats[made['id']], { delivered: 1, read: 1 });
+});
+
+test('Meta\'s template review posts update the client that owns the business account', async () => {
+  const made = await ok({ action: 'createTemplate', name: 'review_me', body: 'Hello', examples: [] });
+  const id = made['id'] as string;
+  calls = [];
+  const meta = fakeMeta();
+  try {
+    await ok({ action: 'submitTemplate', id });
+  } finally {
+    meta.mock.restore();
+  }
+  const body = JSON.stringify({ object: 'whatsapp_business_account', entry: [{ id: '999000111', changes: [{ field: 'message_template_status_update', value: { event: 'REJECTED', message_template_name: 'review_me', message_template_language: 'en', reason: 'INVALID_FORMAT' } }] }] });
+  const answer = await webhookPost(new Request('https://x/api/webhooks/whatsapp', { method: 'POST', headers: { 'content-type': 'application/json', 'x-hub-signature-256': `sha256=${createHmac('sha256', 'app-secret').update(body).digest('hex')}` }, body }));
+  assert.equal(answer.status, 200);
+  const t = ((await read()).crm['templates'] ?? []).find((x) => x.id === id);
+  assert.deepEqual([t?.status, t?.rejectedReason], ['rejected', 'INVALID_FORMAT']);
+});
+
+test('a tracked link counts the visit and sends the visitor to WhatsApp with the code; an unknown link is a 404', async () => {
+  const made = await ok({ action: 'createLink', name: 'Poster', phone: '919800000001', text: 'Hi' });
+  const url = `https://x/api/whatsapp-link?b=brandbasket&l=${made['id']}`;
+  const first = await link(new Request(url));
+  assert.equal(first.status, 302);
+  assert.equal(first.headers.get('location'), 'https://wa.me/919800000001?text=Hi%20ref%3APOSTER');
+  await link(new Request(url));
+  assert.equal((await read()).crm['links']?.[0].views, 2);
+  assert.equal((await link(new Request('https://x/api/whatsapp-link?b=brandbasket&l=00000000-0000-0000-0000-000000000000'))).status, 404);
+  assert.equal((await link(new Request('https://x/api/whatsapp-link?b=../x&l=1'))).status, 404);
+});
+
+test('a flow with buttons sends them, a tapped button starts the flow with those words, and events are posted signed to the client\'s address', async () => {
+  await ok({ action: 'addGroup', name: 'chain' });
+  const first = await ok({ action: 'createFlow', name: 'Menu', keywords: 'menu', reply: 'What do you need?', buttons: ['Pricing', 'Book a call'] });
+  const second = await ok({ action: 'createFlow', name: 'Pricing', keywords: 'pricing', reply: 'Plans start at 999.' });
+  await ok({ action: 'setFlowEnabled', id: first['id'], enabled: true });
+  await ok({ action: 'setFlowEnabled', id: second['id'], enabled: true });
+  assert.equal((await post({ action: 'createFlow', name: 'Too many', keywords: 'x', reply: 'y', buttons: ['a', 'b', 'c', 'd'] })).status, 400);
+  const bad = await post({ action: 'setEvents', url: 'https://localhost/hook' });
+  assert.equal(bad.status, 400);
+  const set = await ok({ action: 'setEvents', url: 'https://hooks.example.com/wa' });
+  const secret = set['secret'] as string;
+  assert.match(secret, /^[0-9a-f]{48}$/);
+  assert.equal(JSON.stringify(await read()).includes(secret), false, 'the secret is never read back');
+  calls = [];
+  const meta = fakeMeta();
+  try {
+    const m = (id: string, type: string, text: string) => ({ id, from: '919855000001', name: 'Rhea', type, text, at: new Date().toISOString(), phoneNumberId: '111222333' });
+    await onIncoming([m('in-menu', 'text', 'menu please')], Date.now());
+    await onIncoming([m('in-tap', 'interactive', 'Pricing')], Date.now());
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  } finally {
+    meta.mock.restore();
+  }
+  const sends = calls.filter((c) => c.url.includes('/messages'));
+  assert.deepEqual(sends[0]?.body.interactive, { type: 'button', body: { text: 'What do you need?' }, action: { buttons: [{ type: 'reply', reply: { id: 'btn_1', title: 'Pricing' } }, { type: 'reply', reply: { id: 'btn_2', title: 'Book a call' } }] } });
+  assert.equal(sends[1]?.body.text.body, 'Plans start at 999.');
+  const posted = calls.filter((c) => c.url === 'https://hooks.example.com/wa');
+  assert.equal(posted.length, 2);
+  assert.equal(posted[0]?.body.event, 'message.received');
+  assert.equal(posted[0]?.body.from, '919855000001');
+  await ok({ action: 'clearEvents' });
+  assert.equal((await (await GET(new Request('https://x/api/whatsapp-crm?brand=brandbasket', { headers: authed }))).json() as any).events, null);
 });

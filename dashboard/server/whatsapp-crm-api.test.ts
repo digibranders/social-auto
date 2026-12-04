@@ -94,6 +94,12 @@ test('sending a campaign, or turning on a sequence or a flow, waits for the publ
   }
 });
 
+test('the secret of the events address comes back once, only for that action', async () => {
+  answer = { status: 200, body: { ok: true, secret: 'abc123' } };
+  assert.deepEqual(await (await crmPost(post({ brand: 'fynix', action: 'setEvents', url: 'https://example.com/hook' }))).json(), { ok: true, secret: 'abc123' });
+  assert.deepEqual(await (await crmPost(post({ brand: 'fynix', action: 'clearEvents' }))).json(), { ok: true });
+});
+
 test('a refusal from the publisher is shown with its reason, and an unexpected failure is a bad gateway', async () => {
   answer = { status: 409, body: { error: 'A saved reply with that title already exists.' } };
   const refused = await crmPost(post({ brand: 'fynix', action: 'addGroup', name: 'vip' }));

@@ -13,6 +13,7 @@ export const WA_MENU: ReadonlyArray<{ section: WhatsAppSection; label: string }>
   { section: 'contacts', label: 'Contacts' },
   { section: 'templates', label: 'Templates' },
   { section: 'flows', label: 'Flows' },
+  { section: 'links', label: 'Links & QR' },
   { section: 'chat', label: 'Chat' },
   { section: 'settings', label: 'Settings' },
   { section: 'developers', label: 'Developers' },

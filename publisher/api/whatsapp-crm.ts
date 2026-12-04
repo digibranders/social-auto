@@ -7,20 +7,27 @@
  * Local actions only change the document. Meta actions talk to WhatsApp: submitting a template, reading the approvals, sending a
  * campaign (an approved template to the contacts who agreed, at most one batch at a time) and sending the sequence steps that are due.
  */
+import { randomBytes } from 'node:crypto';
 import { allBrands } from '../lib/clients.js';
+import { encrypt, parseKey } from '../lib/crypto.js';
 import { describeError, isAuthorized, json } from '../lib/http.js';
 import { inTurn } from '../lib/in-turn.js';
 import { EditError } from '../lib/overrides.js';
 import { scheduleData } from '../lib/schedule-source.js';
 import { parseSchedule } from '../lib/schedule.js';
-import { loadClients, loadWhatsAppCrm, loadWhatsAppNumbers, saveWhatsAppCrm, storeConfigured } from '../lib/store.js';
+import { loadClients, loadWhatsApp, loadWhatsAppCrm, loadWhatsAppNumbers, saveWhatsAppCrm, storeConfigured } from '../lib/store.js';
 import {
   addContact,
   addGroup,
   advanceEnrollment,
   applyMetaStatuses,
   campaignById,
+  cleanEventsUrl,
+  closeCampaign,
   createCampaign,
+  createLink,
+  deleteLink,
+  dueCampaigns,
   createFlow,
   createSequence,
   createTemplate,
@@ -47,7 +54,8 @@ import {
 } from '../lib/whatsapp-crm.js';
 import { keepSent } from '../lib/whatsapp-keep.js';
 import { BRAND, brandConfig } from '../lib/whatsapp-numbers.js';
-import { fetchTemplates, sendTemplate, submitTemplate, type WhatsAppConfig } from '../lib/whatsapp.js';
+import { fetchTemplates, leadCounts, sendTemplate, submitTemplate, type WhatsAppConfig } from '../lib/whatsapp.js';
+import { scopeMessages } from '../lib/whatsapp-numbers.js';
 
 const MAX_BODY_BYTES = 512 * 1024;
 const CRM_TURN = 'whatsapp:crm';
@@ -66,12 +74,12 @@ const LOCAL_ACTIONS: Record<string, Change> = {
   addGroup: (crm, b) => ({ crm: addGroup(crm, b['name']) }),
   deleteGroup: (crm, b) => ({ crm: deleteGroup(crm, b['name']) }),
   createTemplate: (crm, b, now) => {
-    const made = createTemplate(crm, { name: b['name'], language: b['language'], category: b['category'], body: b['body'], examples: b['examples'] }, now);
+    const made = createTemplate(crm, { name: b['name'], language: b['language'], category: b['category'], body: b['body'], examples: b['examples'], footer: b['footer'], buttons: b['buttons'] }, now);
     return { crm: made.crm, extra: { id: made.template.id } };
   },
   deleteTemplate: (crm, b) => ({ crm: deleteTemplate(crm, b['id']) }),
   createCampaign: (crm, b, now) => {
-    const made = createCampaign(crm, { name: b['name'], templateId: b['templateId'], group: b['group'], params: b['params'] }, now);
+    const made = createCampaign(crm, { name: b['name'], templateId: b['templateId'], group: b['group'], params: b['params'], scheduledAt: b['scheduledAt'] }, now);
     return { crm: made.crm, extra: { id: made.campaign.id } };
   },
   deleteCampaign: (crm, b) => ({ crm: deleteCampaign(crm, b['id']) }),
@@ -82,11 +90,20 @@ const LOCAL_ACTIONS: Record<string, Change> = {
   setSequenceEnabled: (crm, b, now) => ({ crm: b['enabled'] === true ? enrollNew(setSequenceEnabled(crm, b['id'], true), now) : setSequenceEnabled(crm, b['id'], false) }),
   deleteSequence: (crm, b) => ({ crm: deleteSequence(crm, b['id']) }),
   createFlow: (crm, b) => {
-    const made = createFlow(crm, { name: b['name'], keywords: b['keywords'], reply: b['reply'], addToGroup: b['addToGroup'] });
+    const made = createFlow(crm, { name: b['name'], keywords: b['keywords'], reply: b['reply'], addToGroup: b['addToGroup'], buttons: b['buttons'] });
     return { crm: made.crm, extra: { id: made.flow.id } };
   },
   setFlowEnabled: (crm, b) => ({ crm: setFlowEnabled(crm, b['id'], b['enabled']) }),
   deleteFlow: (crm, b) => ({ crm: deleteFlow(crm, b['id']) }),
+  createLink: (crm, b, now) => {
+    const made = createLink(crm, { name: b['name'], phone: b['phone'], code: b['code'], text: b['text'] }, now);
+    return { crm: made.crm, extra: { id: made.link.id } };
+  },
+  deleteLink: (crm, b) => ({ crm: deleteLink(crm, b['id']) }),
+  clearEvents: (crm) => {
+    const { events: _gone, ...rest } = crm;
+    return { crm: rest };
+  },
 };
 
 const META_ACTIONS = ['submitTemplate', 'syncTemplates', 'sendCampaign', 'runSequences'] as const;
@@ -128,9 +145,24 @@ export async function GET(request: Request): Promise<Response> {
   if (refused) return refused;
   const brand = await readBrand(new URL(request.url).searchParams.get('brand'));
   if (brand instanceof Response) return brand;
-  const [{ file }, { file: numbers }] = await Promise.all([loadWhatsAppCrm(brand.brand), loadWhatsAppNumbers()]);
+  const [{ file }, { file: numbers }, { file: messages }] = await Promise.all([loadWhatsAppCrm(brand.brand), loadWhatsAppNumbers(), loadWhatsApp()]);
   const config = brandConfig(numbers, brand.brand);
-  return json(200, { brand: brand.brand, setup: { send: config !== null, waba: Boolean(config?.wabaId) }, crm: file });
+  // How each campaign's messages did, from the delivery updates Meta sent for them.
+  const state = new Map(scopeMessages(messages, numbers, brand.brand).messages.map((m) => [m.id, m.status]));
+  const stats: Record<string, { delivered: number; read: number }> = {};
+  for (const campaign of file.campaigns) {
+    const mine = campaign.results.flatMap((r) => (r.messageId ? [state.get(r.messageId)] : []));
+    stats[campaign.id] = { delivered: mine.filter((x) => x === 'delivered' || x === 'read').length, read: mine.filter((x) => x === 'read').length };
+  }
+  const { events, ...open } = file;
+  return json(200, {
+    brand: brand.brand,
+    setup: { send: config !== null, waba: Boolean(config?.wabaId) },
+    crm: open,
+    stats,
+    leads: leadCounts(scopeMessages(messages, numbers, brand.brand)),
+    events: events ? { url: events.url } : null,
+  });
 }
 
 /** Sends the next batch of a campaign. The campaign is looked at again after the sends, so a change made meanwhile is not lost. */
@@ -162,6 +194,26 @@ async function sendCampaign(brand: string, config: WhatsAppConfig, campaignId: u
   }
   await changeCrm(brand, (crm) => ({ crm: recordCampaign(crm, campaign.id, results, plan.skipped, plan.remaining), extra: null }));
   return { sent: results.filter((r) => r.messageId).length, failed: results.filter((r) => r.error).length, skipped: plan.skipped, remaining: plan.remaining };
+}
+
+/** Sends the next batch of every scheduled campaign whose time has come. */
+export async function runDueCampaigns(brand: string, config: WhatsAppConfig, now: number): Promise<{ campaigns: number; sent: number; failed: number }> {
+  const { file } = await loadWhatsAppCrm(brand);
+  let sent = 0;
+  let failed = 0;
+  const due = dueCampaigns(file, now);
+  for (const campaign of due) {
+    try {
+      const done = await sendCampaign(brand, config, campaign.id, now);
+      sent += Number(done['sent'] ?? 0);
+      failed += Number(done['failed'] ?? 0);
+    } catch (error) {
+      // "Nobody to send to" is not a failure: the campaign is finished or has no agreed contacts, so it is closed rather than tried every run.
+      if (error instanceof CrmError && error.message.startsWith('Nobody to send to')) await changeCrm(brand, (crm) => ({ crm: closeCampaign(crm, campaign.id), extra: null }));
+      else console.error(`whatsapp: scheduled campaign ${campaign.id}: ${describeError(error)}`);
+    }
+  }
+  return { campaigns: due.length, sent, failed };
 }
 
 /** Sends the sequence steps that are due. Contacts who joined a group since the last run are enrolled first. */
@@ -242,6 +294,19 @@ export async function POST(request: Request): Promise<Response> {
   const action = typeof body['action'] === 'string' ? body['action'] : '';
   const now = Date.now();
   try {
+    if (action === 'setEvents') {
+      const url = cleanEventsUrl(body['url']);
+      let key: Buffer;
+      try {
+        key = parseKey(process.env['CHANNEL_KEY']);
+      } catch {
+        throw new CrmError('The server cannot keep a secret safely yet (its encryption key is not set).', 503);
+      }
+      const secret = randomBytes(24).toString('hex');
+      await changeCrm(scope.brand, (crm) => ({ crm: { ...crm, events: { url, secret: encrypt(secret, key) } }, extra: null }));
+      // The secret is shown once, here: the other system needs it to check our signature.
+      return json(200, { ok: true, secret });
+    }
     if (isMetaAction(action)) return json(200, { ok: true, ...(await metaAction(scope.brand, action, body, now)) });
     const local = Object.hasOwn(LOCAL_ACTIONS, action) ? LOCAL_ACTIONS[action] : undefined;
     if (!local) return json(400, { error: 'That action is not known.' });

@@ -8,7 +8,7 @@
 import type { WhatsAppConversationView, WhatsAppData, WhatsAppQuickReplyView } from '../shared/whatsapp.ts';
 import type { CrmData } from '../shared/whatsapp-crm.ts';
 import { myName } from './inbox-page.ts';
-import { crmSection, isCrmSection } from './whatsapp-crm-page.ts';
+import { crmSection, eventsCard, isCrmSection } from './whatsapp-crm-page.ts';
 import type { WhatsAppSection } from './route.ts';
 import { button, h, statusMark } from './ui.ts';
 import { agoLabel, belongsTo, callbackAddress, deliveryLabel, qualityLabel, sinceLabel, snippetOf, WA_MENU, whoLabel, windowLabel, type ChatTab } from './whatsapp.ts';
@@ -366,7 +366,8 @@ export function whatsappPage(ctx: WhatsAppContext, section: WhatsAppSection, cho
         row('Signature', 'Every post is checked with the app secret and refused if it does not match'),
         row('Repeated posts', 'Meta resends a post that was not answered, so each message is kept once by its id'),
       ),
-      h('div', { class: 'panel-card' }, h('h2', {}, 'API keys and outgoing events'), h('p', { class: 'muted' }, 'Keys for other products to send messages and read conversations, and events sent out when a message arrives, are not built yet.')),
+      view.crm && current() !== OTHER ? eventsCard({ data: view.crm, run: crmRun }) : h('div', { class: 'panel-card' }, h('h2', {}, 'Events to another system'), h('p', { class: 'muted' }, current() === OTHER ? 'Pick a client to set this up.' : 'Loading…')),
+      h('div', { class: 'panel-card' }, h('h2', {}, 'API keys'), h('p', { class: 'muted' }, 'Keys for other products to send messages and read conversations are not built yet. Events above go the other way: we tell them.')),
     ];
   };
 
@@ -538,7 +539,7 @@ export function whatsappPage(ctx: WhatsAppContext, section: WhatsAppSection, cho
   };
 
   const loadCrm = async (): Promise<void> => {
-    if (!isCrmSection(section) || current() === OTHER) return;
+    if (!(isCrmSection(section) || section === 'developers') || current() === OTHER) return;
     try {
       view.crm = await ctx.loadCrm(current());
     } catch (error) {

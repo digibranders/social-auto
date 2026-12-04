@@ -15,6 +15,7 @@ export const MAX_TEMPLATES = 100;
 export const MAX_CAMPAIGNS = 200;
 export const MAX_SEQUENCES = 30;
 export const MAX_FLOWS = 50;
+export const MAX_LINKS = 50;
 export const MAX_RESULTS = 500;
 /** The most a campaign sends in one request; a bigger group is sent in several rounds. */
 export const CAMPAIGN_BATCH = 100;
@@ -44,6 +45,10 @@ export interface Template {
   body: string;
   /** An example for each {{n}}, which Meta requires to review the template. */
   examples: string[];
+  /** A small line of grey text under the message (at most 60 characters). */
+  footer?: string;
+  /** Up to three quick-reply buttons under the message (at most 25 characters each). */
+  buttons?: string[];
   status: TemplateStatus;
   rejectedReason?: string;
   createdAt: string;
@@ -64,6 +69,8 @@ export interface Campaign {
   /** What fills {{1}}, {{2}}…; the text "{name}" becomes the contact's name. */
   params: string[];
   createdAt: string;
+  /** When to send it (ISO); the timer sends it at or after this time. Missing means it waits for "Send now". */
+  scheduledAt?: string;
   status: 'draft' | 'sending' | 'done';
   sent: number;
   failed: number;
@@ -102,8 +109,30 @@ export interface Flow {
   /** A message containing any of these words starts it (not case sensitive). */
   keywords: string[];
   reply: string;
+  /** Up to three buttons under the reply. A person who taps one writes its words, which can start another flow. */
+  buttons?: string[];
   /** The group the sender is added to, if any. */
   addToGroup?: string;
+}
+
+/** A link that counts who opens it and then opens WhatsApp with a message already written, carrying a campaign code. */
+export interface TrackedLink {
+  id: string;
+  name: string;
+  /** The code that rides in the message (shown as ref:CODE); messages carrying it are counted as leads. */
+  code: string;
+  /** The business number the link opens a chat with, digits only. */
+  phone: string;
+  /** The words that are pre-written, before the code. */
+  text: string;
+  views: number;
+  createdAt: string;
+}
+
+/** Where we tell another system about new messages, if the client wants it. The secret is kept encrypted. */
+export interface EventsTarget {
+  url: string;
+  secret: string;
 }
 
 export interface CrmFile {
@@ -114,9 +143,11 @@ export interface CrmFile {
   sequences: Sequence[];
   enrollments: Enrollment[];
   flows: Flow[];
+  links: TrackedLink[];
+  events?: EventsTarget;
 }
 
-export const EMPTY_CRM: CrmFile = { contacts: [], groups: [], templates: [], campaigns: [], sequences: [], enrollments: [], flows: [] };
+export const EMPTY_CRM: CrmFile = { contacts: [], groups: [], templates: [], campaigns: [], sequences: [], enrollments: [], flows: [], links: [] };
 
 export class CrmError extends Error {
   readonly status: number;
@@ -170,14 +201,16 @@ export function parseCrmFile(raw: unknown): CrmFile {
       const category = e['category'] === 'UTILITY' ? 'UTILITY' : 'MARKETING';
       const status = (['draft', 'pending', 'approved', 'rejected', 'paused'] as const).find((s) => s === e['status']) ?? 'draft';
       const reason = text(e['rejectedReason']);
-      return { id: need(e['id'], w, 'id'), name: need(e['name'], w, 'name'), language: need(e['language'], w, 'language'), category, body: need(e['body'], w, 'body'), examples: strings(e['examples']), status, ...(reason ? { rejectedReason: reason } : {}), createdAt: when(e['createdAt'], w, 'createdAt') };
+      const footer = text(e['footer']);
+      const buttons = strings(e['buttons']);
+      return { id: need(e['id'], w, 'id'), name: need(e['name'], w, 'name'), language: need(e['language'], w, 'language'), category, body: need(e['body'], w, 'body'), examples: strings(e['examples']), ...(footer ? { footer } : {}), ...(buttons.length ? { buttons } : {}), status, ...(reason ? { rejectedReason: reason } : {}), createdAt: when(e['createdAt'], w, 'createdAt') };
     }),
     campaigns: listOf(raw, 'campaigns', (e, w): Campaign => {
       const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0);
       const results = Array.isArray(e['results'])
         ? e['results'].flatMap((r): CampaignResult[] => (isRecord(r) && typeof r['phone'] === 'string' ? [{ phone: r['phone'], ...(text(r['messageId']) ? { messageId: text(r['messageId']) as string } : {}), ...(text(r['error']) ? { error: text(r['error']) as string } : {}) }] : []))
         : [];
-      return { id: need(e['id'], w, 'id'), name: need(e['name'], w, 'name'), templateId: need(e['templateId'], w, 'templateId'), group: text(e['group']), params: strings(e['params']), createdAt: when(e['createdAt'], w, 'createdAt'), status: e['status'] === 'sending' || e['status'] === 'done' ? e['status'] : 'draft', sent: num(e['sent']), failed: num(e['failed']), skipped: num(e['skipped']), results };
+      return { id: need(e['id'], w, 'id'), name: need(e['name'], w, 'name'), templateId: need(e['templateId'], w, 'templateId'), group: text(e['group']), params: strings(e['params']), createdAt: when(e['createdAt'], w, 'createdAt'), ...(isTime(e['scheduledAt']) ? { scheduledAt: e['scheduledAt'] } : {}), status: e['status'] === 'sending' || e['status'] === 'done' ? e['status'] : 'draft', sent: num(e['sent']), failed: num(e['failed']), skipped: num(e['skipped']), results };
     }),
     sequences: listOf(raw, 'sequences', (e, w): Sequence => ({
       id: need(e['id'], w, 'id'),
@@ -191,8 +224,15 @@ export function parseCrmFile(raw: unknown): CrmFile {
     enrollments: listOf(raw, 'enrollments', (e, w): Enrollment => ({ contactId: need(e['contactId'], w, 'contactId'), sequenceId: need(e['sequenceId'], w, 'sequenceId'), step: typeof e['step'] === 'number' && e['step'] >= 0 ? e['step'] : 0, nextAt: when(e['nextAt'], w, 'nextAt') })),
     flows: listOf(raw, 'flows', (e, w): Flow => {
       const group = text(e['addToGroup']);
-      return { id: need(e['id'], w, 'id'), name: need(e['name'], w, 'name'), enabled: e['enabled'] === true, keywords: strings(e['keywords']), reply: need(e['reply'], w, 'reply'), ...(group ? { addToGroup: group } : {}) };
+      const buttons = strings(e['buttons']);
+      return { id: need(e['id'], w, 'id'), name: need(e['name'], w, 'name'), enabled: e['enabled'] === true, keywords: strings(e['keywords']), reply: need(e['reply'], w, 'reply'), ...(buttons.length ? { buttons } : {}), ...(group ? { addToGroup: group } : {}) };
     }),
+    links: listOf(raw, 'links', (e, w): TrackedLink => {
+      const phone = need(e['phone'], w, 'phone');
+      if (!isSendableNumber(phone)) throw new Error(`whatsapp-crm.json: ${w}.phone is not a number`);
+      return { id: need(e['id'], w, 'id'), name: need(e['name'], w, 'name'), code: need(e['code'], w, 'code'), phone, text: text(e['text']) ?? '', views: typeof e['views'] === 'number' && e['views'] >= 0 ? e['views'] : 0, createdAt: when(e['createdAt'], w, 'createdAt') };
+    }),
+    ...(isRecord(raw['events']) && text(raw['events']['url']) && text(raw['events']['secret']) ? { events: { url: text(raw['events']['url']) as string, secret: text(raw['events']['secret']) as string } } : {}),
   };
 }
 
@@ -319,7 +359,16 @@ export function placeholderCount(body: string): number {
   return distinct.length;
 }
 
-export function createTemplate(crm: CrmFile, input: { name: unknown; language?: unknown; category?: unknown; body: unknown; examples?: unknown }, now: number): { crm: CrmFile; template: Template } {
+/** Quick-reply buttons: up to three, each short, none repeated. */
+export function cleanButtons(value: unknown, max: number): string[] {
+  const list = (Array.isArray(value) ? strings(value) : typeof value === 'string' ? value.split(/[,\n]/) : []).map((b) => b.trim()).filter(Boolean);
+  if (list.length > 3) throw new CrmError('At most three buttons.');
+  if (list.some((b) => b.length > max)) throw new CrmError(`A button can be at most ${max} characters.`);
+  if (new Set(list.map((b) => b.toLowerCase())).size !== list.length) throw new CrmError('Two buttons have the same words.');
+  return list;
+}
+
+export function createTemplate(crm: CrmFile, input: { name: unknown; language?: unknown; category?: unknown; body: unknown; examples?: unknown; footer?: unknown; buttons?: unknown }, now: number): { crm: CrmFile; template: Template } {
   const name = text(input.name);
   if (!name || !TEMPLATE_NAME.test(name)) throw new CrmError('A template name is lower-case letters, numbers and underscores only, such as spring_offer.');
   const language = text(input.language) ?? 'en';
@@ -332,7 +381,10 @@ export function createTemplate(crm: CrmFile, input: { name: unknown; language?: 
   if (examples.length < count || examples.slice(0, count).some((e) => !e)) throw new CrmError(`Give an example for each of the ${count} variables: Meta reviews templates with them.`);
   if (crm.templates.some((t) => t.name === name && t.language === language)) throw new CrmError('A template with that name and language already exists.', 409);
   if (crm.templates.length >= MAX_TEMPLATES) throw new CrmError(`At most ${MAX_TEMPLATES} templates.`, 409);
-  const template: Template = { id: randomUUID(), name, language, category: input.category === 'UTILITY' ? 'UTILITY' : 'MARKETING', body, examples: examples.slice(0, count), status: 'draft', createdAt: new Date(now).toISOString() };
+  const footer = text(input.footer);
+  if (footer && footer.length > 60) throw new CrmError('The footer can be at most 60 characters.');
+  const buttons = cleanButtons(input.buttons, 25);
+  const template: Template = { id: randomUUID(), name, language, category: input.category === 'UTILITY' ? 'UTILITY' : 'MARKETING', body, examples: examples.slice(0, count), ...(footer ? { footer } : {}), ...(buttons.length ? { buttons } : {}), status: 'draft', createdAt: new Date(now).toISOString() };
   return { crm: { ...crm, templates: [...crm.templates, template] }, template };
 }
 
@@ -394,7 +446,7 @@ export function fillParams(template: Template, params: readonly string[], contac
 
 /* ───────────────────────── campaigns ───────────────────────── */
 
-export function createCampaign(crm: CrmFile, input: { name: unknown; templateId: unknown; group?: unknown; params?: unknown }, now: number): { crm: CrmFile; campaign: Campaign } {
+export function createCampaign(crm: CrmFile, input: { name: unknown; templateId: unknown; group?: unknown; params?: unknown; scheduledAt?: unknown }, now: number): { crm: CrmFile; campaign: Campaign } {
   const name = text(input.name)?.slice(0, 80);
   if (!name) throw new CrmError('Give the campaign a name.');
   const template = templateById(crm, input.templateId);
@@ -404,8 +456,16 @@ export function createCampaign(crm: CrmFile, input: { name: unknown; templateId:
   const params = strings(input.params);
   const probe: Contact = { id: 'probe', phone: '10000000000', groups: [], optIn: 'yes', source: 'manual', createdAt: new Date(now).toISOString() };
   fillParams(template, params, probe);
+  let scheduledAt: string | undefined;
+  if (input.scheduledAt !== undefined && input.scheduledAt !== null && input.scheduledAt !== '') {
+    const at = typeof input.scheduledAt === 'string' ? Date.parse(input.scheduledAt) : NaN;
+    if (Number.isNaN(at)) throw new CrmError('That date and time is not valid.');
+    if (at < now - 60_000) throw new CrmError('Pick a time in the future.');
+    if (at > now + 60 * 24 * 3_600_000) throw new CrmError('A campaign can be scheduled at most 60 days ahead.');
+    scheduledAt = new Date(at).toISOString();
+  }
   if (crm.campaigns.length >= MAX_CAMPAIGNS) throw new CrmError(`At most ${MAX_CAMPAIGNS} campaigns.`, 409);
-  const campaign: Campaign = { id: randomUUID(), name, templateId: template.id, group, params, createdAt: new Date(now).toISOString(), status: 'draft', sent: 0, failed: 0, skipped: 0, results: [] };
+  const campaign: Campaign = { id: randomUUID(), name, templateId: template.id, group, params, createdAt: new Date(now).toISOString(), ...(scheduledAt ? { scheduledAt } : {}), status: 'draft', sent: 0, failed: 0, skipped: 0, results: [] };
   return { crm: { ...crm, campaigns: [...crm.campaigns, campaign] }, campaign };
 }
 
@@ -434,6 +494,9 @@ export function recordCampaign(crm: CrmFile, id: string, results: CampaignResult
     }),
   };
 }
+
+/** Marks a campaign finished without sending anything more (nobody is left to reach). */
+export const closeCampaign = (crm: CrmFile, id: string): CrmFile => ({ ...crm, campaigns: crm.campaigns.map((c) => (c.id === id ? { ...c, status: 'done' } : c)) });
 
 export function deleteCampaign(crm: CrmFile, id: unknown): CrmFile {
   const campaign = campaignById(crm, id);
@@ -505,7 +568,7 @@ export function advanceEnrollment(crm: CrmFile, enrollment: Enrollment, now: num
 
 /* ───────────────────────── flows ───────────────────────── */
 
-export function createFlow(crm: CrmFile, input: { name: unknown; keywords: unknown; reply: unknown; addToGroup?: unknown }): { crm: CrmFile; flow: Flow } {
+export function createFlow(crm: CrmFile, input: { name: unknown; keywords: unknown; reply: unknown; addToGroup?: unknown; buttons?: unknown }): { crm: CrmFile; flow: Flow } {
   const name = text(input.name)?.slice(0, 80);
   if (!name) throw new CrmError('Give the flow a name.');
   const keywords = [...new Set((Array.isArray(input.keywords) ? strings(input.keywords) : typeof input.keywords === 'string' ? input.keywords.split(/[,\n]/) : []).map((k) => k.trim().toLowerCase()).filter(Boolean))];
@@ -516,7 +579,8 @@ export function createFlow(crm: CrmFile, input: { name: unknown; keywords: unkno
   const group = input.addToGroup === undefined || input.addToGroup === null || input.addToGroup === '' ? null : cleanGroup(input.addToGroup);
   if (group !== null && !crm.groups.includes(group)) throw new CrmError('That group does not exist.', 404);
   if (crm.flows.length >= MAX_FLOWS) throw new CrmError(`At most ${MAX_FLOWS} flows.`, 409);
-  const flow: Flow = { id: randomUUID(), name, enabled: false, keywords, reply, ...(group ? { addToGroup: group } : {}) };
+  const buttons = cleanButtons(input.buttons, 20);
+  const flow: Flow = { id: randomUUID(), name, enabled: false, keywords, reply, ...(buttons.length ? { buttons } : {}), ...(group ? { addToGroup: group } : {}) };
   return { crm: { ...crm, flows: [...crm.flows, flow] }, flow };
 }
 
@@ -538,4 +602,57 @@ export function matchFlow(crm: CrmFile, message: string): Flow | null {
   return (
     crm.flows.find((f) => f.enabled && f.keywords.some((k) => new RegExp(`(^|[^\\p{L}\\p{N}])${k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[^\\p{L}\\p{N}])`, 'u').test(words))) ?? null
   );
+}
+
+/** The scheduled campaigns whose time has come and that still have people to reach. */
+export const dueCampaigns = (crm: CrmFile, now: number): Campaign[] => crm.campaigns.filter((c) => c.scheduledAt !== undefined && Date.parse(c.scheduledAt) <= now && c.status !== 'done');
+
+/* ───────────────────────── tracked links ───────────────────────── */
+
+const CODE = /^[A-Za-z0-9]{3,12}$/;
+
+export function createLink(crm: CrmFile, input: { name: unknown; phone: unknown; code?: unknown; text?: unknown }, now: number): { crm: CrmFile; link: TrackedLink } {
+  const name = text(input.name)?.slice(0, 80);
+  if (!name) throw new CrmError('Give the link a name.');
+  const phone = digitsOf(input.phone);
+  if (!isSendableNumber(phone)) throw new CrmError('The business number must include the country code, such as 919800000001.');
+  const given = text(input.code);
+  const code = (given ?? name.replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 8)).toUpperCase();
+  if (!CODE.test(code)) throw new CrmError('The code is 3 to 12 letters or numbers.');
+  if (crm.links.some((l) => l.code === code)) throw new CrmError('Another link already uses that code.', 409);
+  const words = text(input.text) ?? '';
+  if (words.length > 200) throw new CrmError('The message can be at most 200 characters.');
+  if (crm.links.length >= MAX_LINKS) throw new CrmError(`At most ${MAX_LINKS} links.`, 409);
+  const link: TrackedLink = { id: randomUUID(), name, code, phone, text: words, views: 0, createdAt: new Date(now).toISOString() };
+  return { crm: { ...crm, links: [...crm.links, link] }, link };
+}
+
+export function deleteLink(crm: CrmFile, id: unknown): CrmFile {
+  const found = typeof id === 'string' ? crm.links.find((l) => l.id === id) : undefined;
+  if (!found) throw new CrmError('That link does not exist.', 404);
+  return { ...crm, links: crm.links.filter((l) => l.id !== found.id) };
+}
+
+export const countView = (crm: CrmFile, id: string): CrmFile => ({ ...crm, links: crm.links.map((l) => (l.id === id ? { ...l, views: l.views + 1 } : l)) });
+
+/** Where the link sends the visitor: a chat with the business, with the words and the code already written. */
+export const linkTarget = (link: TrackedLink): string => `https://wa.me/${link.phone}?text=${encodeURIComponent(`${link.text ? `${link.text} ` : ''}ref:${link.code}`)}`;
+
+/* ───────────────────────── events to another system ───────────────────────── */
+
+/** Where events may be sent: a public https address. Private, local and internal names are refused so this cannot be pointed at our own network. */
+export function cleanEventsUrl(value: unknown): string {
+  const raw = text(value);
+  let url: URL;
+  try {
+    url = new URL(raw ?? '');
+  } catch {
+    throw new CrmError('That address is not valid.');
+  }
+  const host = url.hostname.toLowerCase();
+  const literalIp = /^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.includes(':') || host.startsWith('[');
+  if (url.protocol !== 'https:' || url.username || url.password || url.port !== '' || literalIp || host === 'localhost' || !host.includes('.') || /\.(local|internal|localhost|lan|home)$/.test(host)) {
+    throw new CrmError('Use a public https address with a name (no port, no IP number).');
+  }
+  return url.toString();
 }

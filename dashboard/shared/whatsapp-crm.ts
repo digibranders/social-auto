@@ -19,6 +19,8 @@ export interface CrmTemplate {
   language: string;
   category: 'MARKETING' | 'UTILITY';
   body: string;
+  footer: string | null;
+  buttons: string[];
   status: TemplateStatus;
   rejectedReason: string | null;
 }
@@ -30,7 +32,11 @@ export interface CrmCampaign {
   group: string | null;
   params: string[];
   createdAt: string;
+  scheduledAt: string | null;
   status: 'draft' | 'sending' | 'done';
+  /** Of the messages sent, how many Meta says arrived and how many were read. */
+  delivered: number;
+  read: number;
   sent: number;
   failed: number;
   skipped: number;
@@ -53,7 +59,20 @@ export interface CrmFlow {
   enabled: boolean;
   keywords: string[];
   reply: string;
+  buttons: string[];
   addToGroup: string | null;
+}
+
+export interface CrmLink {
+  id: string;
+  name: string;
+  code: string;
+  phone: string;
+  text: string;
+  views: number;
+  /** Messages that arrived carrying the code, and how many different people sent them. */
+  messages: number;
+  people: number;
 }
 
 export interface CrmData {
@@ -66,6 +85,9 @@ export interface CrmData {
   campaigns: CrmCampaign[];
   sequences: CrmSequence[];
   flows: CrmFlow[];
+  links: CrmLink[];
+  /** Where new messages are reported to another system, if set (the secret is never sent here). */
+  eventsUrl: string | null;
 }
 
 const object = (v: unknown): Record<string, unknown> => (typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
@@ -81,6 +103,8 @@ export function parseCrm(raw: unknown): CrmData {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw new Error('The WhatsApp answer is not an object');
   const body = raw as Record<string, unknown>;
   const crm = object(body['crm']);
+  const stats = object(body['stats']);
+  const leads = list(body['leads']);
   const setup = object(body['setup']);
   const sequenceStates = list(crm['enrollments']);
   const sequences = list(crm['sequences']).flatMap((s): CrmSequence[] => {
@@ -102,14 +126,20 @@ export function parseCrm(raw: unknown): CrmData {
     templates: list(crm['templates']).flatMap((t): CrmTemplate[] => {
       if (!str(t['id']) || !str(t['name']) || !str(t['body'])) return [];
       const status = (['draft', 'pending', 'approved', 'rejected', 'paused'] as const).find((x) => x === t['status']) ?? 'draft';
-      return [{ id: str(t['id']), name: str(t['name']), language: str(t['language']) || 'en', category: t['category'] === 'UTILITY' ? 'UTILITY' : 'MARKETING', body: str(t['body']), status, rejectedReason: optional(t['rejectedReason']) }];
+      return [{ id: str(t['id']), name: str(t['name']), language: str(t['language']) || 'en', category: t['category'] === 'UTILITY' ? 'UTILITY' : 'MARKETING', body: str(t['body']), footer: optional(t['footer']), buttons: strings(t['buttons']), status, rejectedReason: optional(t['rejectedReason']) }];
     }),
     campaigns: list(crm['campaigns']).flatMap((c): CrmCampaign[] =>
       str(c['id']) && str(c['name']) && isTime(c['createdAt'])
-        ? [{ id: str(c['id']), name: str(c['name']), templateId: str(c['templateId']), group: optional(c['group']), params: strings(c['params']), createdAt: c['createdAt'], status: c['status'] === 'sending' || c['status'] === 'done' ? c['status'] : 'draft', sent: count(c['sent']), failed: count(c['failed']), skipped: count(c['skipped']) }]
+        ? [{ id: str(c['id']), name: str(c['name']), templateId: str(c['templateId']), group: optional(c['group']), params: strings(c['params']), createdAt: c['createdAt'], scheduledAt: isTime(c['scheduledAt']) ? c['scheduledAt'] : null, status: c['status'] === 'sending' || c['status'] === 'done' ? c['status'] : 'draft', delivered: count(object(stats[str(c['id'])])['delivered']), read: count(object(stats[str(c['id'])])['read']), sent: count(c['sent']), failed: count(c['failed']), skipped: count(c['skipped']) }]
         : [],
     ),
     sequences,
-    flows: list(crm['flows']).flatMap((f): CrmFlow[] => (str(f['id']) && str(f['name']) && str(f['reply']) ? [{ id: str(f['id']), name: str(f['name']), enabled: f['enabled'] === true, keywords: strings(f['keywords']), reply: str(f['reply']), addToGroup: optional(f['addToGroup']) }] : [])),
+    flows: list(crm['flows']).flatMap((f): CrmFlow[] => (str(f['id']) && str(f['name']) && str(f['reply']) ? [{ id: str(f['id']), name: str(f['name']), enabled: f['enabled'] === true, keywords: strings(f['keywords']), reply: str(f['reply']), buttons: strings(f['buttons']), addToGroup: optional(f['addToGroup']) }] : [])),
+    links: list(crm['links']).flatMap((l): CrmLink[] => {
+      if (!str(l['id']) || !str(l['name']) || !str(l['code']) || !/^\d{7,15}$/.test(str(l['phone']))) return [];
+      const lead = leads.find((x) => x['ref'] === l['code']);
+      return [{ id: str(l['id']), name: str(l['name']), code: str(l['code']), phone: str(l['phone']), text: str(l['text']), views: count(l['views']), messages: count(lead?.['messages']), people: count(lead?.['people']) }];
+    }),
+    eventsUrl: optional(object(body['events'])['url']),
   };
 }

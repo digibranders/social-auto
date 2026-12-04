@@ -24,20 +24,24 @@ const ACTIONS: Record<string, readonly string[]> = {
   deleteContact: ['id'],
   addGroup: ['name'],
   deleteGroup: ['name'],
-  createTemplate: ['name', 'language', 'category', 'body', 'examples'],
+  createTemplate: ['name', 'language', 'category', 'body', 'examples', 'footer', 'buttons'],
   deleteTemplate: ['id'],
   submitTemplate: ['id'],
   syncTemplates: [],
-  createCampaign: ['name', 'templateId', 'group', 'params'],
+  createCampaign: ['name', 'templateId', 'group', 'params', 'scheduledAt'],
   deleteCampaign: ['id'],
   sendCampaign: ['id'],
   createSequence: ['name', 'group', 'steps'],
   setSequenceEnabled: ['id', 'enabled'],
   deleteSequence: ['id'],
   runSequences: [],
-  createFlow: ['name', 'keywords', 'reply', 'addToGroup'],
+  createFlow: ['name', 'keywords', 'reply', 'addToGroup', 'buttons'],
   setFlowEnabled: ['id', 'enabled'],
   deleteFlow: ['id'],
+  createLink: ['name', 'phone', 'code', 'text'],
+  deleteLink: ['id'],
+  setEvents: ['url'],
+  clearEvents: [],
 };
 
 /** Actions that start messages to customers (directly, or by turning on something that will). */
@@ -92,7 +96,8 @@ export async function POST(request: Request): Promise<Response> {
     if (response.ok) {
       // Only the plain facts the page shows come back: counts, a status and the id of something just made.
       const keep: Record<string, unknown> = { ok: true };
-      for (const key of ['id', 'status', 'added', 'skipped', 'sent', 'failed', 'remaining', 'changed']) {
+      // The secret of the events address is handed back once, and only for that action.
+      for (const key of ['id', 'status', 'added', 'skipped', 'sent', 'failed', 'remaining', 'changed', ...(action === 'setEvents' ? ['secret'] : [])]) {
         const value = answer?.[key];
         if (typeof value === 'string' || typeof value === 'number') keep[key] = value;
       }

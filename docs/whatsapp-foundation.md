@@ -92,6 +92,15 @@ optionally `WHATSAPP_WABA_ID`. See `deploy/env/publisher.env.example`.
 - **Sequences run by a timer**: install `deploy/systemd/social-whatsapp.service` and `.timer`, then `systemctl enable --now social-whatsapp.timer`. It calls `/api/whatsapp-collect` with `CRON_SECRET`.
 - A step that fails is not retried (so one bad number never blocks the rest); a person who finished a sequence is not put through it again.
 
+## Added after the first five sections
+
+- **Scheduled campaigns:** a campaign can have a send time; the `social-whatsapp` timer sends it at or soon after that time (a big group over several runs). Each campaign shows sent, delivered, read, failed and skipped; delivered and read come from Meta's delivery updates.
+- **Template extras:** a footer and up to three quick-reply buttons. Meta's review result also arrives by itself (the `message_template_status_update` field of the same webhook; subscribe to it in the Meta app); "Check Meta's answers" still works.
+- **Flows with buttons:** a flow's reply can carry up to three buttons. A tapped button arrives as a message with its words, so another flow with that keyword answers it: that is how a conversation is chained. There is no visual builder.
+- **Links & QR:** a permanent address `https://<site>/publisher/api/whatsapp-link?b=<client>&l=<id>` counts a view and opens WhatsApp with a pre-written message ending in `ref:CODE`; messages that arrive with the code are counted as leads. The page shows the address, not a QR picture: paste it into any QR generator (the address never changes). Views include people whose phone previews the link.
+- **Events to another system (Developers):** each new message is posted as JSON to a public https address, signed with an HMAC (`X-Social-Signature: sha256=...`) using a secret shown once. Private, local and IP addresses are refused.
+- **CSV upload** in Contacts fills the import box.
+
 ## Not built (next slices)
 
-Scheduling a campaign for a later time and delivered/read counts per campaign; the Meta status-update webhook for templates (use "Check Meta's answers" for now); buttons and question steps in flows, and Meta's own WhatsApp Flows forms; the counting link (a redirect that counts a view and forwards to WhatsApp with a code); AI replies; Click-to-WhatsApp ad tracking; API keys for other products; customers connecting their own numbers (Tech Provider review).
+A QR picture drawn by the dashboard; a visual flow builder and Meta's own WhatsApp Flows forms; contact tags and custom fields beyond groups; template headers, images and call-to-action buttons; AI replies; Click-to-WhatsApp ad tracking; API keys for other products to send messages; customers connecting their own numbers (Tech Provider review).

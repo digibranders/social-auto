@@ -5,8 +5,8 @@
 import type { CrmData, CrmTemplate, OptIn } from '../shared/whatsapp-crm.ts';
 import { button, h } from './ui.ts';
 
-export type CrmSection = 'contacts' | 'templates' | 'campaigns' | 'sequences' | 'flows';
-export const CRM_SECTIONS: readonly CrmSection[] = ['contacts', 'templates', 'campaigns', 'sequences', 'flows'];
+export type CrmSection = 'contacts' | 'templates' | 'campaigns' | 'sequences' | 'flows' | 'links';
+export const CRM_SECTIONS: readonly CrmSection[] = ['contacts', 'templates', 'campaigns', 'sequences', 'flows', 'links'];
 export const isCrmSection = (value: string): value is CrmSection => (CRM_SECTIONS as readonly string[]).includes(value);
 
 export interface CrmUi {
@@ -61,9 +61,19 @@ function contactsView(ui: CrmUi): HTMLElement[] {
 
   const pasted = area('One contact per line:\n919800000001, Asha\n919800000002, Ravi', 5);
   const importGroup = select(groupOptions(data, 'No group'));
+  const file = h('input', { type: 'file', accept: '.csv,.txt,text/csv,text/plain', 'aria-label': 'Choose a file' });
+  file.addEventListener('change', () => {
+    const chosen = file.files?.[0];
+    if (!chosen) return;
+    if (chosen.size > 400_000) return void window.alert('That file is too large. Split it into parts of up to about 5000 contacts.');
+    void chosen.text().then((content) => {
+      pasted.value = content;
+    });
+  });
   const importAgreed = h('input', { type: 'checkbox' });
   const imported = card(
     'Import contacts',
+    field('Or choose a CSV file', file, 'The first column is the number, the second the name. It fills the box below so you can check it before importing.'),
     field('Contacts', pasted, 'The number, then the name. Commas, semicolons or tabs all work.'),
     field('Add them to the group', importGroup),
     h('label', { class: 'check-row' }, importAgreed, ' These people agreed to receive messages from this business'),
@@ -93,6 +103,8 @@ function templatesView(ui: CrmUi): HTMLElement[] {
   const category = select([['MARKETING', 'Marketing (offers, news)'], ['UTILITY', 'Utility (orders, bookings)']]);
   const body = area('Hi {{1}}, our spring offer ends {{2}}. Reply YES to claim it.', 4);
   const examples = input('Examples for {{1}}, {{2}}, separated by commas', '');
+  const footer = input('Optional small grey line, such as Reply STOP to opt out');
+  const buttons = input('Optional buttons, separated by commas (up to 3), such as Yes, No');
   const create = card(
     'New template',
     h('p', { class: 'muted' }, 'A template is sent to Meta for review, which usually takes minutes to a day. Only approved templates can be sent.'),
@@ -100,11 +112,13 @@ function templatesView(ui: CrmUi): HTMLElement[] {
     field('Kind', category),
     field('Message', body, 'Use {{1}}, {{2}} for the parts that change, numbered in order.'),
     field('Examples for the variables', examples, 'Meta asks for a sample of each variable. In the same order, separated by commas.'),
-    button('Save as draft', 'btn btn-primary', () => void ui.run('createTemplate', { name: name.value, category: category.value, body: body.value, examples: examples.value.split(',').map((e) => e.trim()).filter(Boolean) }, 'Template saved')),
+    field('Footer', footer),
+    field('Quick-reply buttons', buttons, 'A person who taps one writes its words, which can start a flow.'),
+    button('Save as draft', 'btn btn-primary', () => void ui.run('createTemplate', { name: name.value, category: category.value, body: body.value, examples: examples.value.split(',').map((e) => e.trim()).filter(Boolean), footer: footer.value, buttons: buttons.value.split(',').map((b) => b.trim()).filter(Boolean) }, 'Template saved')),
   );
   const rows = data.templates.map((t) => [
     h('span', {}, h('b', {}, t.name), h('br'), h('span', { class: 'muted' }, `${t.language} · ${t.category === 'UTILITY' ? 'Utility' : 'Marketing'}`)),
-    text(t.body),
+    h('span', {}, t.body, t.footer ? h('small', { class: 'muted' }, ` — ${t.footer}`) : null, t.buttons.length ? h('small', { class: 'muted' }, ` [${t.buttons.join('] [')}]`) : null),
     h('span', {}, h('span', { class: `pill ${STATUS_CLASS[t.status]}` }, STATUS_LABEL[t.status]), t.rejectedReason ? h('small', { class: 'muted' }, ` ${t.rejectedReason}`) : null),
     h(
       'span',
@@ -129,6 +143,7 @@ function campaignsView(ui: CrmUi): HTMLElement[] {
   const name = input('Spring offer');
   const template = select(approved.map((t): [string, string] => [t.id, `${t.name} (${t.language})`]));
   const group = select(groupOptions(data, 'Everyone who agreed'));
+  const when = h('input', { type: 'datetime-local', 'aria-label': 'Send at' });
   const params = area('One value per variable, in order.\nUse {name} for the contact\'s first name.\nFor "Hi {{1}}, ends {{2}}":\n{name}\nFriday', 4);
   const create = card(
     'New campaign',
@@ -137,14 +152,15 @@ function campaignsView(ui: CrmUi): HTMLElement[] {
     field('Template', template),
     field('Send to', group),
     field('Values for the variables', params),
-    button('Create campaign', 'btn btn-primary', () => void ui.run('createCampaign', { name: name.value, templateId: template.value, group: group.value || undefined, params: lines(params.value) }, 'Campaign created'), undefined, approved.length === 0),
+    field('Send at (optional)', when, 'Leave empty to send it yourself with "Send now". A scheduled campaign is sent by the server timer at or soon after this time, in your browser\'s time zone.'),
+    button('Create campaign', 'btn btn-primary', () => void ui.run('createCampaign', { name: name.value, templateId: template.value, group: group.value || undefined, params: lines(params.value), scheduledAt: when.value ? new Date(when.value).toISOString() : undefined }, 'Campaign created'), undefined, approved.length === 0),
   );
   const rows = [...data.campaigns].reverse().map((c) => {
     const tpl = data.templates.find((t) => t.id === c.templateId);
     return [
       h('span', {}, h('b', {}, c.name), h('br'), h('span', { class: 'muted' }, `${tpl?.name ?? 'template removed'} → ${c.group ?? 'everyone who agreed'}`)),
-      h('span', { class: `pill ${c.status === 'done' ? 'state-published' : 'state-due'}` }, c.status === 'done' ? 'Sent' : c.status === 'sending' ? 'Partly sent' : 'Not sent'),
-      text(`${c.sent} sent · ${c.failed} failed · ${c.skipped} skipped`),
+      h('span', { class: `pill ${c.status === 'done' ? 'state-published' : 'state-due'}` }, c.status === 'done' ? 'Sent' : c.status === 'sending' ? 'Partly sent' : c.scheduledAt ? `Scheduled ${new Date(c.scheduledAt).toLocaleString()}` : 'Not sent'),
+      text(`${c.sent} sent · ${c.delivered} delivered · ${c.read} read · ${c.failed} failed · ${c.skipped} skipped`),
       h(
         'span',
         { class: 'c-row' },
@@ -153,7 +169,7 @@ function campaignsView(ui: CrmUi): HTMLElement[] {
       ),
     ];
   });
-  return [create, card(`Campaigns (${data.campaigns.length})`, h('p', { class: 'muted' }, 'Skipped means the person has not agreed to receive messages. A big group is sent in batches of 100.'), rows.length === 0 ? empty('No campaigns yet.') : table(['Campaign', 'State', 'Result', ''], rows))];
+  return [create, card(`Campaigns (${data.campaigns.length})`, h('p', { class: 'muted' }, 'Skipped means the person has not agreed to receive messages. Delivered and read come from Meta\'s updates. A big group is sent in batches of 100.'), rows.length === 0 ? empty('No campaigns yet.') : table(['Campaign', 'State', 'Result', ''], rows))];
 }
 
 interface StepDraft {
@@ -208,6 +224,7 @@ function flowsView(ui: CrmUi): HTMLElement[] {
   const name = input('Price question');
   const keywords = input('price, cost, rates');
   const reply = area('Plans start at 999 a month. Reply BOOK to talk to us.', 3);
+  const buttons = input('Optional buttons, separated by commas (up to 3), such as Book a call, Pricing');
   const group = select(groupOptions(data, 'Do not add to a group'));
   const create = card(
     'New flow',
@@ -215,18 +232,71 @@ function flowsView(ui: CrmUi): HTMLElement[] {
     field('Name', name),
     field('Keywords', keywords, 'Whole words, not case sensitive, separated by commas.'),
     field('Reply', reply),
+    field('Buttons', buttons, 'Each button is shown under the reply. When someone taps one, its words arrive as a message, so another flow with that keyword can answer it: that is how a conversation is chained.'),
     field('Add the person to', group),
-    button('Create flow', 'btn btn-primary', () => void ui.run('createFlow', { name: name.value, keywords: keywords.value, reply: reply.value, addToGroup: group.value || undefined }, 'Flow created')),
+    button('Create flow', 'btn btn-primary', () => void ui.run('createFlow', { name: name.value, keywords: keywords.value, reply: reply.value, buttons: buttons.value.split(',').map((b) => b.trim()).filter(Boolean), addToGroup: group.value || undefined }, 'Flow created')),
   );
   const rows = data.flows.map((f) => [
     h('span', {}, h('b', {}, f.name), h('br'), h('span', { class: 'muted' }, `Keywords: ${f.keywords.join(', ')}`)),
-    text(f.reply),
+    h('span', {}, f.reply, f.buttons.length ? h('small', { class: 'muted' }, ` [${f.buttons.join('] [')}]`) : null),
     h('span', { class: `pill ${f.enabled ? 'state-published' : 'state-due'}` }, f.enabled ? 'On' : 'Off'),
     h('span', { class: 'c-row' },
       button(f.enabled ? 'Turn off' : 'Turn on', f.enabled ? 'btn' : 'btn btn-primary', () => (f.enabled ? void ui.run('setFlowEnabled', { id: f.id, enabled: false }, 'Turned off') : confirmed(`Turn on "${f.name}"? It replies to real people on WhatsApp.`, () => void ui.run('setFlowEnabled', { id: f.id, enabled: true }, 'Turned on')))),
       button('Delete', 'btn', () => confirmed(`Delete the flow "${f.name}"?`, () => void ui.run('deleteFlow', { id: f.id }, 'Flow deleted')))),
   ]);
   return [create, card(`Flows (${data.flows.length})`, h('p', { class: 'muted' }, 'A reply goes out only while publishing is switched on for the server. The first flow that matches answers.'), rows.length === 0 ? empty('No flows yet.') : table(['Flow', 'Reply', 'State', ''], rows))];
+}
+
+/** A read-only box with an address that selects itself when clicked. */
+function shown(value: string, label: string): HTMLInputElement {
+  const box = h('input', { type: 'text', readonly: '', 'aria-label': label });
+  box.value = value;
+  box.addEventListener('focus', () => box.select());
+  return box;
+}
+
+/** Links and QR: an address that counts who opens it, then opens WhatsApp with the message and campaign code already written. */
+function linksView(ui: CrmUi): HTMLElement[] {
+  const { data } = ui;
+  const name = input('Spring poster');
+  const phone = input('Business number, such as 919800000001');
+  const words = input('Optional words before the code, such as Hi, I saw your poster');
+  const code = input('Optional code, 3 to 12 letters or numbers (made from the name if empty)');
+  const create = card(
+    'New tracked link',
+    h('p', { class: 'muted' }, 'Put the link behind a QR code, a bio or an ad. Each visit is counted as a view; each message that arrives with its code is counted as a lead, so you can see how many who looked went on to write.'),
+    field('Name', name),
+    field('The business WhatsApp number it opens', phone, 'The number customers write to, with the country code.'),
+    field('Pre-written message', words),
+    field('Code', code),
+    button('Create link', 'btn btn-primary', () => void ui.run('createLink', { name: name.value, phone: phone.value, text: words.value, code: code.value || undefined }, 'Link created')),
+  );
+  const address = (id: string): string => `${window.location.origin}/publisher/api/whatsapp-link?b=${encodeURIComponent(data.brand)}&l=${encodeURIComponent(id)}`;
+  const rows = data.links.map((l) => [
+    h('span', {}, h('b', {}, l.name), h('br'), h('span', { class: 'muted' }, `Code ${l.code} · +${l.phone}`)),
+    shown(address(l.id), `Address of ${l.name}`),
+    text(`${l.views} views · ${l.messages} messages from ${l.people} people${l.views > 0 ? ` · ${Math.round((l.people / l.views) * 100)}% wrote` : ''}`),
+    h('span', { class: 'c-row' }, button('Copy', 'btn', () => void navigator.clipboard?.writeText(address(l.id)).then(() => window.alert('Copied.'))), button('Delete', 'btn', () => confirmed(`Delete the link "${l.name}"? Anyone using it will see that it is not active.`, () => void ui.run('deleteLink', { id: l.id }, 'Link deleted')))),
+  ]);
+  return [
+    create,
+    card(`Tracked links (${data.links.length})`, h('p', { class: 'muted' }, 'To make a QR code, paste the address into any QR generator (the address is permanent, so a printed code keeps working). Views also count people who preview the link, so treat them as a little high.'), rows.length === 0 ? empty('No links yet.') : table(['Link', 'Address', 'Results', ''], rows)),
+  ];
+}
+
+/** Where new messages are reported to another system, for the Developers page. */
+export function eventsCard(ui: CrmUi): HTMLElement {
+  const { data } = ui;
+  const url = input('https://example.com/whatsapp-events', data.eventsUrl ?? '');
+  return card(
+    'Events to another system',
+    h('p', { class: 'muted' }, 'Each new message to this client\'s number is posted to your address as JSON (event message.received: id, from, name, text, time), signed with a secret in the X-Social-Signature header (sha256 HMAC of the body). The address must be public https.'),
+    field('Address', url),
+    h('div', { class: 'c-row' },
+      button(data.eventsUrl ? 'Save a new address' : 'Start sending events', 'btn btn-primary', () => void ui.run('setEvents', { url: url.value }, 'Events switched on').then((r) => { if (r?.['secret']) window.prompt('Copy this secret now. It is shown only once; the other system needs it to check the signature:', String(r['secret'])); })),
+      data.eventsUrl ? button('Stop', 'btn', () => confirmed('Stop sending events?', () => void ui.run('clearEvents', {}, 'Events stopped'))) : null,
+    ),
+  );
 }
 
 export function crmSection(section: CrmSection, ui: CrmUi, redraw: () => void): HTMLElement[] {
@@ -241,5 +311,7 @@ export function crmSection(section: CrmSection, ui: CrmUi, redraw: () => void): 
       return sequencesView(ui, redraw);
     case 'flows':
       return flowsView(ui);
+    case 'links':
+      return linksView(ui);
   }
 }
