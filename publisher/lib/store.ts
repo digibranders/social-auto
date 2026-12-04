@@ -6,7 +6,7 @@ import { EMPTY_INBOX, parseInbox, type InboxFile } from './inbox.js';
 import { EMPTY_OUTBOX, parseOutbox, type Outbox } from './outbox.js';
 import { NO_ALERTS, parseAlertLog, type AlertLog } from './missed.js';
 import { NO_PAUSES, parsePauses, type PauseFile } from './pauses.js';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { BlobPreconditionFailedError, del, get, put } from '@vercel/blob';
@@ -15,6 +15,10 @@ import { parseClientsFile, type ClientsFile } from './clients.js';
 import { parseManualFile, type ManualFile } from './manual.js';
 import { parseAutoDmFile, type AutoDmFile } from './autodm.js';
 import { extensionOf, isFileKey, mimeOf, type FileKind } from './autodm-file.js';
+import { EMPTY_WHATSAPP, parseWhatsAppFile, type WhatsAppFile } from './whatsapp.js';
+import { inTurn } from './in-turn.js';
+import { EMPTY_TEAM, parseTeamFile, type TeamFile } from './whatsapp-team.js';
+import { BRAND, EMPTY_NUMBERS, parseNumbersFile, type NumbersFile } from './whatsapp-numbers.js';
 import { EditError, isImageKey, parseOverrides, type OverrideMap } from './overrides.js';
 
 /**
@@ -154,13 +158,18 @@ const CONFLICT = 'Another change was saved at the same moment. Try again.';
 async function writeJson(path: string, value: unknown, etag: string | null, conflict: string = CONFLICT): Promise<void> {
   const dir = localDir();
   if (dir) {
-    const current = await readJson(path);
-    if (current.etag !== etag) throw new EditError(conflict, 409, 'CONFLICT');
-    const file = join(dir, path);
-    await mkdir(dirname(file), { recursive: true });
-    await writeFile(`${file}.tmp`, JSON.stringify(value), { mode: 0o600 });
-    await rename(`${file}.tmp`, file);
-    return;
+    // The local folder has no conditional write, so the check of the version and the write are made one after the other for the
+    // same file. Without that, two saves at the same moment can both pass the check and the second erases the first (a message
+    // Meta was already told we have). The Blob store does this itself with `ifMatch`.
+    return inTurn(`file:${dir}/${path}`, async () => {
+      const current = await readJson(path);
+      if (current.etag !== etag) throw new EditError(conflict, 409, 'CONFLICT');
+      const file = join(dir, path);
+      const temporary = `${file}.${randomUUID()}.tmp`;
+      await mkdir(dirname(file), { recursive: true });
+      await writeFile(temporary, JSON.stringify(value), { mode: 0o600 });
+      await rename(temporary, file);
+    });
   }
   try {
     await put(path, JSON.stringify(value), {
@@ -331,4 +340,48 @@ export async function loadAutoDm(): Promise<{ file: AutoDmFile; etag: string | n
 
 export function saveAutoDm(file: AutoDmFile, etag: string | null): Promise<void> {
   return writeJson(AUTODM_PATH, file, etag);
+}
+
+const WHATSAPP_PATH = 'whatsapp.json';
+
+/** The WhatsApp messages kept, in and out (lib/whatsapp.ts). */
+export async function loadWhatsApp(): Promise<{ file: WhatsAppFile; etag: string | null }> {
+  if (!storeConfigured()) return { file: EMPTY_WHATSAPP, etag: null };
+  const { value, etag } = await readJson(WHATSAPP_PATH);
+  return { file: value === null ? EMPTY_WHATSAPP : parseWhatsAppFile(value), etag };
+}
+
+export function saveWhatsApp(file: WhatsAppFile, etag: string | null): Promise<void> {
+  return writeJson(WHATSAPP_PATH, file, etag);
+}
+
+/** The file for one client's team bookkeeping; conversations on a number no client owns keep the original, unsuffixed file. */
+function teamPath(brand: string | null): string {
+  if (brand === null) return 'whatsapp-team.json';
+  if (!BRAND.test(brand)) throw new Error(`whatsapp: "${brand}" is not a valid client name`);
+  return `whatsapp-team-${brand}.json`;
+}
+
+/** What the team did about one client's conversations: who has each, which are resolved, the saved replies (lib/whatsapp-team.ts). `null` is the conversations no client owns. */
+export async function loadWhatsAppTeam(brand: string | null): Promise<{ file: TeamFile; etag: string | null }> {
+  if (!storeConfigured()) return { file: EMPTY_TEAM, etag: null };
+  const { value, etag } = await readJson(teamPath(brand));
+  return { file: value === null ? EMPTY_TEAM : parseTeamFile(value), etag };
+}
+
+export function saveWhatsAppTeam(brand: string | null, file: TeamFile, etag: string | null): Promise<void> {
+  return writeJson(teamPath(brand), file, etag);
+}
+
+const WHATSAPP_NUMBERS_PATH = 'whatsapp-numbers.json';
+
+/** The WhatsApp number each client sends from, tokens encrypted (lib/whatsapp-numbers.ts). */
+export async function loadWhatsAppNumbers(): Promise<{ file: NumbersFile; etag: string | null }> {
+  if (!storeConfigured()) return { file: EMPTY_NUMBERS, etag: null };
+  const { value, etag } = await readJson(WHATSAPP_NUMBERS_PATH);
+  return { file: value === null ? EMPTY_NUMBERS : parseNumbersFile(value), etag };
+}
+
+export function saveWhatsAppNumbers(file: NumbersFile, etag: string | null): Promise<void> {
+  return writeJson(WHATSAPP_NUMBERS_PATH, file, etag);
 }

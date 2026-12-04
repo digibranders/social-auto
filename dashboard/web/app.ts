@@ -44,6 +44,8 @@ import { makeDraggable, type DragRules } from './drag.ts';
 import { newPostForm } from './new-post.ts';
 import { startMakeStatus } from './make-status.ts';
 import { inboxIcon, inboxPage } from './inbox-page.ts';
+import { whatsappIcon, whatsappPage, type WhatsAppCommand } from './whatsapp-page.ts';
+import type { WhatsAppData } from '../shared/whatsapp.ts';
 import { parseRoute, routeHash, type Route } from './route.ts';
 
 type View = 'day' | 'week' | 'month' | 'list';
@@ -896,12 +898,12 @@ function go(route: Route): void {
 }
 
 /** The page a route belongs to, for the menu: a client's folder counts as Clients. */
-const sectionOf = (route: Route): 'clients' | 'calendar' | 'review' | 'inbox' | 'help' => (route.page === 'client' ? 'clients' : route.page);
+const sectionOf = (route: Route): 'clients' | 'calendar' | 'review' | 'inbox' | 'whatsapp' | 'help' => (route.page === 'client' ? 'clients' : route.page);
 
 function rail(): HTMLElement {
   const section = sectionOf(state.route);
-  const item = (name: 'clients' | 'calendar' | 'review' | 'inbox' | 'help', iconName: string | SVGSVGElement, label: string): HTMLElement => {
-    const route: Route = name === 'help' ? { page: 'help', channel: 'facebook' } : name === 'inbox' ? { page: 'inbox', brand: null } : { page: name };
+  const item = (name: 'clients' | 'calendar' | 'review' | 'inbox' | 'whatsapp' | 'help', iconName: string | SVGSVGElement, label: string): HTMLElement => {
+    const route: Route = name === 'help' ? { page: 'help', channel: 'facebook' } : name === 'inbox' ? { page: 'inbox', brand: null } : name === 'whatsapp' ? { page: 'whatsapp', section: 'dashboard', brand: null } : { page: name };
     return button([typeof iconName === 'string' ? icon(iconName) : iconName, h('span', {}, label)], `rail-item rail-button${section === name ? ' rail-on' : ''}`, () => go(route), label);
   };
   return h(
@@ -912,13 +914,14 @@ function rail(): HTMLElement {
     item('calendar', 'calendar', 'Calendar'),
     item('review', 'review', 'Review'),
     item('inbox', inboxIcon(), 'Inbox'),
+    item('whatsapp', whatsappIcon(), 'WhatsApp'),
     h('span', { class: 'rail-spacer' }),
     item('help', 'help', 'Help'),
     button([icon('logout'), h('span', {}, 'Sign out')], 'rail-item rail-button', () => void signOut(), 'Sign out'),
   );
 }
 
-const TITLES = { clients: 'Clients', client: 'Clients', calendar: 'Calendar', review: 'Review posters', inbox: 'Inbox', help: 'Help · Connect a channel' } as const;
+const TITLES = { clients: 'Clients', client: 'Clients', calendar: 'Calendar', review: 'Review posters', inbox: 'Inbox', whatsapp: 'WhatsApp', help: 'Help · Connect a channel' } as const;
 
 function clientPicker(): HTMLElement {
   const clients = summarizeClients(state.data ?? { generatedAt: '', pauses: NO_PAUSES, channels: [], posts: [], runway: [], costs: [] }, Date.now());
@@ -1173,6 +1176,40 @@ async function actInbox(command: { id: string; action: string; text?: string; as
   }
 }
 
+/** One client's WhatsApp conversations, read through the dashboard's server (which holds the secrets); with `check` Meta is asked about its number too. */
+async function loadWhatsApp(brand: string, check: boolean): Promise<WhatsAppData> {
+  const response = await fetch(`/api/whatsapp?brand=${encodeURIComponent(brand)}${check ? '&check=1' : ''}`, { credentials: 'same-origin', cache: 'no-store' });
+  if (response.status === 401) throw new Error('You were signed out. Reload the page and sign in again.');
+  const body = (await response.json().catch(() => ({}))) as { error?: string };
+  if (!response.ok) throw new Error(body.error ?? 'WhatsApp could not be loaded.');
+  // The dashboard's server has already read the publisher's answer strictly (api/whatsapp.ts), so this is the shape the screen expects.
+  return body as unknown as WhatsAppData;
+}
+
+/** Sends a free-form WhatsApp reply from a client's number; resolves to an explanation when it could not be sent. */
+async function sendWhatsApp(brand: string, to: string, text: string): Promise<string | null> {
+  try {
+    const response = await fetch('/api/whatsapp', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ brand, to, text }) });
+    if (response.ok) return null;
+    const body = (await response.json().catch(() => ({}))) as { error?: string };
+    return response.status === 401 ? 'You were signed out. Reload the page and sign in again.' : (body.error ?? 'The reply could not be sent.');
+  } catch {
+    return 'The dashboard could not be reached. Try again.';
+  }
+}
+
+/** Resolves, reopens or assigns a WhatsApp conversation, changes the saved replies or a client's number; resolves to an explanation when it could not be done. */
+async function actWhatsApp(brand: string, command: WhatsAppCommand): Promise<string | null> {
+  try {
+    const response = await fetch('/api/whatsapp', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ brand, ...command }) });
+    if (response.ok) return null;
+    const body = (await response.json().catch(() => ({}))) as { error?: string };
+    return response.status === 401 ? 'You were signed out. Reload the page and sign in again.' : (body.error ?? 'That could not be done.');
+  } catch {
+    return 'The dashboard could not be reached. Try again.';
+  }
+}
+
 /** Asks the publisher, through the dashboard's server, to read this client's numbers again now; resolves to an explanation when it could not. */
 async function refreshAnalytics(brand: string): Promise<string | null> {
   try {
@@ -1338,6 +1375,7 @@ function screen(): HTMLElement {
   if (route.page === 'help') {
     return helpPage(route.channel, (channel) => go({ page: 'help', channel }), render);
   }
+  if (route.page === 'whatsapp') return whatsappPage({ load: loadWhatsApp, send: sendWhatsApp, act: actWhatsApp }, route.section, route.brand, (section, brand) => go({ page: 'whatsapp', section, brand }));
   if (route.page === 'inbox') {
     if (!data) return h('p', { class: 'empty' }, state.error ? 'Could not load the clients.' : 'Loading…');
     const withComments = summarizeClients(data, Date.now()).filter((c) => c.channels.some((ch) => ch.platform === 'instagram' || ch.platform === 'facebook')).map((c) => ({ brand: c.brand, label: c.label }));
