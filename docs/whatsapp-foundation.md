@@ -70,7 +70,7 @@ optionally `WHATSAPP_WABA_ID`. See `deploy/env/publisher.env.example`.
 1. In the Meta app's WhatsApp API setup: note the test number's **phone number id**, add your own phone as a recipient, and send the test template.
    Do not paste the temporary access token anywhere but the server's env file.
 2. Put the four settings above in `/etc/social-auto/publisher.env` and restart `social-publisher`.
-3. In Meta's WhatsApp configuration, set the callback to `https://<this site>/api/webhooks/whatsapp` with the same verify token, and subscribe to the
+3. In Meta's WhatsApp configuration, set the callback to `https://<this site>/publisher/api/webhooks/whatsapp` (the publisher sits under `/publisher/` in nginx) with the same verify token, and subscribe to the
    **messages** field. Check the web server forwards `/api/webhooks/` to the publisher the way it does for `/api/webhooks/instagram`.
 4. Message the test number from your phone. The conversation should appear in the tab within seconds; reply from the tab.
 
