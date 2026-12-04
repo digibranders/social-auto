@@ -1,15 +1,17 @@
 /**
- * The WhatsApp section: a second menu beside the main one, and one view for each entry. Dashboard, Chat, Settings and Developers work;
- * the others say plainly that they are not built yet (see SOON in whatsapp.ts).
+ * The WhatsApp section: a second menu beside the main one, and one view for each entry. Dashboard, Chat, Settings and Developers are here;
+ * Contacts, Templates, Campaigns, Sequences and Flows are in whatsapp-crm-page.ts.
  *
  * Everything is shown for one client at a time, each with its own WhatsApp number; the picker at the top chooses the client, and the choice is
  * kept in the address (#/whatsapp/chat/<client>). Conversations on a number no client owns are under "Other numbers".
  */
 import type { WhatsAppConversationView, WhatsAppData, WhatsAppQuickReplyView } from '../shared/whatsapp.ts';
+import type { CrmData } from '../shared/whatsapp-crm.ts';
 import { myName } from './inbox-page.ts';
+import { crmSection, eventsCard, isCrmSection } from './whatsapp-crm-page.ts';
 import type { WhatsAppSection } from './route.ts';
 import { button, h, statusMark } from './ui.ts';
-import { agoLabel, belongsTo, callbackAddress, deliveryLabel, isSoon, qualityLabel, sinceLabel, SOON, snippetOf, WA_MENU, whoLabel, windowLabel, type ChatTab } from './whatsapp.ts';
+import { agoLabel, belongsTo, callbackAddress, deliveryLabel, qualityLabel, sinceLabel, snippetOf, WA_MENU, whoLabel, windowLabel, type ChatTab } from './whatsapp.ts';
 
 /** A change the team makes to a conversation, or to the saved replies. */
 export type WhatsAppCommand =
@@ -27,6 +29,10 @@ export interface WhatsAppContext {
   send(brand: string, to: string, text: string): Promise<string | null>;
   /** Resolves, reopens or assigns a conversation, changes the saved replies or the client's number; resolves to an explanation when it could not be done. */
   act(brand: string, command: WhatsAppCommand): Promise<string | null>;
+  /** Reads one client's contacts, templates, campaigns, sequences and flows. */
+  loadCrm(brand: string): Promise<CrmData>;
+  /** Changes them or talks to WhatsApp for them; resolves to the facts the server gave back, or to the reason it could not be done. */
+  crm(brand: string, action: string, payload: Record<string, unknown>): Promise<Record<string, unknown> | string>;
 }
 
 const OTHER = 'unassigned';
@@ -35,6 +41,7 @@ interface View {
   /** The client the data below belongs to. */
   brand: string | null;
   data: WhatsAppData | null;
+  crm: CrmData | null;
   error: string | null;
   tab: ChatTab;
   selected: string | null;
@@ -44,7 +51,7 @@ interface View {
   /** Whether the saved replies list is open under the reply box. */
   replies: boolean;
 }
-const view: View = { brand: null, data: null, error: null, tab: 'open', selected: null, draft: '', busy: false, notice: null, replies: false };
+const view: View = { brand: null, data: null, crm: null, error: null, tab: 'open', selected: null, draft: '', busy: false, notice: null, replies: false };
 
 const TABS: ReadonlyArray<[ChatTab, string]> = [
   ['open', 'Open'],
@@ -90,7 +97,7 @@ const clientLabel = (brand: string): string => (brand === OTHER ? 'Other numbers
 
 export function whatsappPage(ctx: WhatsAppContext, section: WhatsAppSection, chosen: string | null, go: (section: WhatsAppSection, brand: string | null) => void): HTMLElement {
   // What was loaded for another client must never show under this one.
-  if (chosen !== null && view.brand !== chosen) Object.assign(view, { brand: chosen, data: null, error: null, tab: 'open', selected: null, draft: '', notice: null, replies: false });
+  if (chosen !== null && view.brand !== chosen) Object.assign(view, { brand: chosen, data: null, crm: null, error: null, tab: 'open', selected: null, draft: '', notice: null, replies: false });
   // With no client in the address, the first client that has a number is shown (see load).
   const current = (): string => view.brand ?? OTHER;
   const root = h('div', { class: 'wa-layout' });
@@ -359,23 +366,27 @@ export function whatsappPage(ctx: WhatsAppContext, section: WhatsAppSection, cho
         row('Signature', 'Every post is checked with the app secret and refused if it does not match'),
         row('Repeated posts', 'Meta resends a post that was not answered, so each message is kept once by its id'),
       ),
-      h('div', { class: 'panel-card' }, h('h2', {}, 'API keys and outgoing events'), h('p', { class: 'muted' }, 'Keys for other products to send messages and read conversations, and events sent out when a message arrives, are not built yet.')),
+      view.crm && current() !== OTHER ? eventsCard({ data: view.crm, run: crmRun }) : h('div', { class: 'panel-card' }, h('h2', {}, 'Events to another system'), h('p', { class: 'muted' }, current() === OTHER ? 'Pick a client to set this up.' : 'Loading…')),
+      h('div', { class: 'panel-card' }, h('h2', {}, 'API keys'), h('p', { class: 'muted' }, 'Keys for other products to send messages and read conversations are not built yet. Events above go the other way: we tell them.')),
     ];
   };
 
-  /** The entries not built yet: what each will do and what it needs. */
-  const soonView = (key: keyof typeof SOON): HTMLElement[] => [
-    h('div', { class: 'panel-card' }, h('h2', {}, SOON[key].title), h('span', { class: 'pill state-due' }, 'Not built yet'), h('p', {}, SOON[key].does), h('p', { class: 'muted' }, `What it needs: ${SOON[key].needs}`)),
-  ];
+  /** Contacts, templates, campaigns, sequences and flows: the client's customer book. */
+  const crmView = (): HTMLElement[] => {
+    if (current() === OTHER) return [h('div', { class: 'panel-card' }, h('h2', {}, 'Pick a client'), h('p', { class: 'muted' }, 'Contacts, templates, campaigns, sequences and flows belong to one client. Pick the client at the top.'))];
+    const crm = view.crm;
+    if (crm === null) return [h('p', { class: 'muted' }, 'Loading…')];
+    if (!isCrmSection(section)) return [];
+    return crmSection(section, { data: crm, run: crmRun }, draw);
+  };
 
   const draw = (): void => {
-    if (isSoon(section)) return void main.replaceChildren(...soonView(section));
     const top = topBar();
     if (view.error !== null) return void main.replaceChildren(top, h('p', { class: 'banner banner-warn', role: 'alert' }, view.error));
     const data = view.data;
     if (data === null) return void main.replaceChildren(top, h('p', { class: 'muted' }, 'Loading WhatsApp…'));
     const now = Date.now();
-    const body = section === 'dashboard' ? dashboardView(data, now) : section === 'chat' ? chatView(data, now) : section === 'settings' ? settingsView(data) : developersView(data);
+    const body = isCrmSection(section) ? crmView() : section === 'dashboard' ? dashboardView(data, now) : section === 'chat' ? chatView(data, now) : section === 'settings' ? settingsView(data) : developersView(data);
     main.replaceChildren(top, ...(section === 'chat' || section === 'dashboard' ? banners(data) : []), ...body);
   };
 
@@ -506,6 +517,36 @@ export function whatsappPage(ctx: WhatsAppContext, section: WhatsAppSection, cho
     draw();
   };
 
+  /** Runs a change to the client's customer book, tells the team what happened, and reads it again. */
+  const crmRun = async (action: string, payload: Record<string, unknown>, done: string): Promise<Record<string, unknown> | null> => {
+    if (view.busy) return null;
+    view.busy = true;
+    const answer = await ctx.crm(current(), action, payload);
+    view.busy = false;
+    if (typeof answer === 'string') {
+      window.alert(answer);
+      draw();
+      return null;
+    }
+    view.notice = done;
+    window.setTimeout(() => {
+      view.notice = null;
+      draw();
+    }, 3000);
+    await loadCrm();
+    draw();
+    return answer;
+  };
+
+  const loadCrm = async (): Promise<void> => {
+    if (!(isCrmSection(section) || section === 'developers') || current() === OTHER) return;
+    try {
+      view.crm = await ctx.loadCrm(current());
+    } catch (error) {
+      view.error = error instanceof Error ? error.message : 'WhatsApp could not be loaded.';
+    }
+  };
+
   const reply = async (conversation: WhatsAppConversationView, body: string): Promise<void> => {
     const text = body.trim();
     if (view.busy) return;
@@ -548,10 +589,11 @@ export function whatsappPage(ctx: WhatsAppContext, section: WhatsAppSection, cho
     } catch (error) {
       view.error = error instanceof Error ? error.message : 'WhatsApp could not be loaded.';
     }
+    await loadCrm();
     draw();
   };
 
   draw();
-  if (!isSoon(section)) void load(false);
+  void load(false);
   return root;
 }

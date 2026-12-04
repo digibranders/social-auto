@@ -41,7 +41,11 @@ Contacts, Templates, Flows, Chat, Settings, Developers (`#/whatsapp/<section>`; 
 | Chat | Works: the four tabs, thread, assign, resolve, saved replies |
 | Settings | Works: our number, what is set on the server, saved replies |
 | Developers | Works: callback address and how Meta's posts are checked |
-| Campaigns, Sequences, Contacts, Templates, Flows | Not built. Each page says what it will do and what it needs, and shows nothing that does nothing |
+| Contacts | Works: add, import (paste lines), groups, each person's agreement to receive messages |
+| Templates | Works: write, send to Meta for review, read Meta's answers (needs the client's business account id) |
+| Campaigns | Works: an approved template to a group of people who agreed, in batches of 100, with sent, failed and skipped counts |
+| Sequences | Works: follow-up steps after a delay for people joining a group; sent by the `social-whatsapp` timer every 15 minutes |
+| Flows | Works: keyword auto-replies (and add the sender to a group). Not the button-and-question builder of Meta's WhatsApp Flows |
 
 ## How it behaves
 
@@ -80,7 +84,23 @@ optionally `WHATSAPP_WABA_ID`. See `deploy/env/publisher.env.example`.
 - The `wa.me/<number>?text=` link format for a prefilled message (the QR page documents only Meta's own short links, up to 140 characters of text).
 - Whether a customer who writes first counts as opted in for later marketing messages.
 
+## The customer book and automation (per client, `whatsapp-crm-<client>.json`)
+
+- **Agreement comes first.** A campaign or sequence reaches only contacts marked "agreed"; the others are counted as skipped. People who write in are added as contacts with agreement "not recorded": writing first does not by itself count as agreement to marketing.
+- **Only approved templates are sent**, with the variables filled in ({name} becomes the first name). The sent text is kept in the conversation.
+- **Everything that messages customers follows the publishing switch.** The dashboard refuses to send a campaign or turn on a sequence or flow while `SOCIAL_PUBLISHING_ENABLED` is not `true`; the publisher's own automatic sends (flow replies, sequence steps) need `SOCIAL_PUBLISHING_ENABLED=true` in `publisher.env` as well. `WHATSAPP_AUTOMATION=false` turns these automatic sends off alone.
+- **Sequences run by a timer**: install `deploy/systemd/social-whatsapp.service` and `.timer`, then `systemctl enable --now social-whatsapp.timer`. It calls `/api/whatsapp-collect` with `CRON_SECRET`.
+- A step that fails is not retried (so one bad number never blocks the rest); a person who finished a sequence is not put through it again.
+
+## Added after the first five sections
+
+- **Scheduled campaigns:** a campaign can have a send time; the `social-whatsapp` timer sends it at or soon after that time (a big group over several runs). Each campaign shows sent, delivered, read, failed and skipped; delivered and read come from Meta's delivery updates.
+- **Template extras:** a footer and up to three quick-reply buttons. Meta's review result also arrives by itself (the `message_template_status_update` field of the same webhook; subscribe to it in the Meta app); "Check Meta's answers" still works.
+- **Flows with buttons:** a flow's reply can carry up to three buttons. A tapped button arrives as a message with its words, so another flow with that keyword answers it: that is how a conversation is chained. There is no visual builder.
+- **Links & QR:** a permanent address `https://<site>/publisher/api/whatsapp-link?b=<client>&l=<id>` counts a view and opens WhatsApp with a pre-written message ending in `ref:CODE`; messages that arrive with the code are counted as leads. The page shows the address, not a QR picture: paste it into any QR generator (the address never changes). Views include people whose phone previews the link.
+- **Events to another system (Developers):** each new message is posted as JSON to a public https address, signed with an HMAC (`X-Social-Signature: sha256=...`) using a secret shown once. Private, local and IP addresses are refused.
+- **CSV upload** in Contacts fills the import box.
+
 ## Not built (next slices)
 
-Contacts and groups; templates and the first message; the counting link (a redirect that counts a view and forwards to WhatsApp with a code); broadcasts and contacts; automation and AI replies; Click-to-WhatsApp ad tracking; customers connecting their
-own numbers (Tech Provider review).
+A QR picture drawn by the dashboard; a visual flow builder and Meta's own WhatsApp Flows forms; contact tags and custom fields beyond groups; template headers, images and call-to-action buttons; AI replies; Click-to-WhatsApp ad tracking; API keys for other products to send messages; customers connecting their own numbers (Tech Provider review).

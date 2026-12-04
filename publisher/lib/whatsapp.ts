@@ -399,3 +399,114 @@ export async function describeNumber(config: WhatsAppConfig): Promise<NumberInfo
     status: asString(body['status']),
   };
 }
+
+/** What a template needs to be sent to Meta for review. */
+export interface TemplateSubmission {
+  name: string;
+  language: string;
+  category: 'MARKETING' | 'UTILITY';
+  body: string;
+  examples: string[];
+  footer?: string;
+  buttons?: string[];
+}
+
+/** Sends a template to Meta for review (needs the business account id). Returns Meta's status for it, usually PENDING. */
+export async function submitTemplate(config: WhatsAppConfig, template: TemplateSubmission): Promise<string> {
+  if (!config.wabaId) throw new WhatsAppApiError('submit template', 'the business account id is not set');
+  const component: Record<string, unknown> = { type: 'BODY', text: template.body };
+  if (template.examples.length) component['example'] = { body_text: [template.examples] };
+  const components: Record<string, unknown>[] = [component];
+  if (template.footer) components.push({ type: 'FOOTER', text: template.footer });
+  if (template.buttons?.length) components.push({ type: 'BUTTONS', buttons: template.buttons.map((text) => ({ type: 'QUICK_REPLY', text })) });
+  const answer = await graph('submit template', config, `/${config.wabaId}/message_templates`, {
+    method: 'POST',
+    body: JSON.stringify({ name: template.name, language: template.language, category: template.category, components }),
+  });
+  return asString(answer['status']) ?? 'PENDING';
+}
+
+export interface MetaTemplate {
+  name: string;
+  language: string;
+  status: string;
+  rejectedReason?: string;
+}
+
+/** Reads the status Meta holds for every template on the business account. */
+export async function fetchTemplates(config: WhatsAppConfig): Promise<MetaTemplate[]> {
+  if (!config.wabaId) throw new WhatsAppApiError('read templates', 'the business account id is not set');
+  const params = new URLSearchParams({ fields: 'name,language,status,rejected_reason', limit: '200' });
+  const answer = await graph('read templates', config, `/${config.wabaId}/message_templates?${params}`);
+  return asArray(answer['data']).flatMap((entry): MetaTemplate[] => {
+    if (!isRecord(entry)) return [];
+    const name = asString(entry['name']);
+    const language = asString(entry['language']);
+    const status = asString(entry['status']);
+    const reason = asString(entry['rejected_reason']);
+    return name && language && status ? [{ name, language, status, ...(reason ? { rejectedReason: reason } : {}) }] : [];
+  });
+}
+
+/** Sends an approved template: the only message WhatsApp lets us start with. Returns Meta's message id. */
+export async function sendTemplate(config: WhatsAppConfig, to: string, name: string, language: string, params: readonly string[]): Promise<string> {
+  if (!isSendableNumber(to)) throw new Error('The number must be digits only with the country code, such as 919800000000');
+  const template: Record<string, unknown> = { name, language: { code: language } };
+  if (params.length) template['components'] = [{ type: 'body', parameters: params.map((text) => ({ type: 'text', text })) }];
+  const answer = await graph('send template', config, `/${config.phoneNumberId}/messages`, {
+    method: 'POST',
+    body: JSON.stringify({ messaging_product: 'whatsapp', recipient_type: 'individual', to, type: 'template', template }),
+  });
+  const id = asString(asArray(answer['messages']).map((m) => (isRecord(m) ? m['id'] : null)).find((v) => typeof v === 'string'));
+  if (!id) throw new WhatsAppApiError('send template', 'Meta did not return a message id');
+  return id;
+}
+
+/** A free-form message with up to three quick-reply buttons (inside the customer's 24-hour window). A tap comes back as a message with the button's words. */
+export async function sendButtons(config: WhatsAppConfig, to: string, body: string, buttons: readonly string[]): Promise<string> {
+  if (!isSendableNumber(to)) throw new Error('The number must be digits only with the country code, such as 919800000000');
+  if (buttons.length < 1 || buttons.length > 3) throw new Error('A message has one to three buttons');
+  const answer = await graph('send buttons', config, `/${config.phoneNumberId}/messages`, {
+    method: 'POST',
+    body: JSON.stringify({
+      messaging_product: 'whatsapp',
+      recipient_type: 'individual',
+      to,
+      type: 'interactive',
+      interactive: { type: 'button', body: { text: body.slice(0, 1024) }, action: { buttons: buttons.map((title, i) => ({ type: 'reply', reply: { id: `btn_${i + 1}`, title } })) } },
+    }),
+  });
+  const id = asString(asArray(answer['messages']).map((m) => (isRecord(m) ? m['id'] : null)).find((v) => typeof v === 'string'));
+  if (!id) throw new WhatsAppApiError('send buttons', 'Meta did not return a message id');
+  return id;
+}
+
+export interface TemplateUpdate {
+  /** The business account the template belongs to. */
+  wabaId: string;
+  name: string;
+  language: string;
+  /** Meta's word: APPROVED, REJECTED, PAUSED, DISABLED, PENDING... */
+  status: string;
+  reason?: string;
+}
+
+/** Meta's posts about template reviews (the "message_template_status_update" field of the same webhook). */
+export function parseTemplateUpdates(payload: unknown): TemplateUpdate[] {
+  const updates: TemplateUpdate[] = [];
+  if (!isRecord(payload) || payload['object'] !== 'whatsapp_business_account') return updates;
+  for (const entry of asArray(payload['entry'])) {
+    if (!isRecord(entry)) continue;
+    const wabaId = asString(entry['id']);
+    for (const change of asArray(entry['changes'])) {
+      if (!wabaId || !isRecord(change) || change['field'] !== 'message_template_status_update' || !isRecord(change['value'])) continue;
+      const v = change['value'];
+      const name = asString(v['message_template_name']);
+      const language = asString(v['message_template_language']);
+      const status = asString(v['event']);
+      const reason = asString(v['reason']);
+      if (name && language && status) updates.push({ wabaId, name, language, status: status.toUpperCase(), ...(reason ? { reason } : {}) });
+    }
+  }
+  return updates;
+}

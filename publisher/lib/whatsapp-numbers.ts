@@ -7,7 +7,7 @@
  * server's token (WHATSAPP_ACCESS_TOKEN) when it is the server's own number (WHATSAPP_PHONE_NUMBER_ID), which is how the free test number
  * is given to a client without anyone typing its token anywhere.
  */
-import { decrypt, encrypt } from './crypto.js';
+import { decrypt, encrypt, parseKey } from './crypto.js';
 import type { WhatsAppConfig, WhatsAppFile } from './whatsapp.js';
 
 export const BRAND = /^[a-z0-9][a-z0-9-]{0,40}$/;
@@ -145,4 +145,16 @@ export function scopeMessages(file: WhatsAppFile, numbers: NumbersFile, scope: s
   const owned = new Set(numbers.numbers.map((n) => n.phoneNumberId));
   const wanted = scope === UNASSIGNED ? null : numberOfBrand(numbers, scope)?.phoneNumberId ?? '';
   return { messages: file.messages.filter((m) => (wanted === null ? !owned.has(m.phoneNumberId) : m.phoneNumberId === wanted)) };
+}
+
+/** What a client's number sends with, or null when it has no number, no usable token, or the server cannot read the saved one. */
+export function brandConfig(file: NumbersFile, brand: string, env: NodeJS.ProcessEnv = process.env): WhatsAppConfig | null {
+  const entry = numberOfBrand(file, brand);
+  if (!entry) return null;
+  try {
+    return configFor(entry, entry.token ? parseKey(env['CHANNEL_KEY']) : Buffer.alloc(32), env);
+  } catch (error) {
+    console.error(`whatsapp: could not read the sending details of ${brand}: ${error instanceof Error ? error.message : String(error)}`);
+    return null;
+  }
 }

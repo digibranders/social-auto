@@ -15,6 +15,7 @@
 import { describeError, isAuthorized, json } from '../lib/http.js';
 import { inTurn } from '../lib/in-turn.js';
 import { EditError } from '../lib/overrides.js';
+import { keepSent } from '../lib/whatsapp-keep.js';
 import { allBrands } from '../lib/clients.js';
 import { parseKey } from '../lib/crypto.js';
 import { scheduleData } from '../lib/schedule-source.js';
@@ -290,25 +291,6 @@ export async function POST(request: Request): Promise<Response> {
     return json(502, { error: 'WhatsApp did not accept the message. Try again, and check the access token if it keeps failing.' });
   }
 
-  // The message is out. Keeping it waits its turn behind other saves, is retried against a conflicting save, and a failure to keep it does not undo the send.
-  try {
-    await inTurn(WHATSAPP_TURN, async () => {
-      for (let attempt = 1; ; attempt++) {
-        const current = await loadWhatsApp();
-        try {
-          await saveWhatsApp(
-            addSent(current.file, { id, direction: 'out', contact: to, type: 'text', text, at: new Date(now).toISOString(), phoneNumberId: config.phoneNumberId, status: 'sent' }),
-            current.etag,
-          );
-          return;
-        } catch (error) {
-          if (error instanceof EditError && error.code === 'CONFLICT' && attempt < 4) continue;
-          throw error;
-        }
-      }
-    });
-  } catch (error) {
-    console.error(`whatsapp: sent ${id} but could not keep it: ${describeError(error)}`);
-  }
+  await keepSent({ id, direction: 'out', contact: to, type: 'text', text, at: new Date(now).toISOString(), phoneNumberId: config.phoneNumberId, status: 'sent' });
   return json(200, { ok: true, id });
 }
