@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { WA_SECTIONS } from './route.ts';
-import { agoLabel, belongsTo, callbackAddress, deliveryLabel, isSoon, qualityLabel, sinceLabel, SOON, snippetOf, whoLabel, windowLabel, WA_MENU } from './whatsapp.ts';
+import { agoLabel, belongsTo, callbackAddress, deliveryLabel, qualityLabel, sinceLabel, snippetOf, whoLabel, windowLabel, WA_MENU } from './whatsapp.ts';
 
 const NOW = Date.parse('2026-12-04T12:00:00Z');
 const ago = (ms: number): string => new Date(NOW - ms).toISOString();
@@ -78,17 +78,6 @@ test('each conversation shows in the tabs it belongs to: resolved ones only in R
 test('the second menu lists every WhatsApp section once, in the order of the addresses', () => {
   assert.deepEqual(WA_MENU.map((entry) => entry.section), [...WA_SECTIONS]);
   assert.ok(WA_MENU.every((entry) => entry.label.trim() !== ''));
-});
-
-test('the sections not built yet each say what they will do and what they need, and the built ones do not appear among them', () => {
-  const soon = WA_SECTIONS.filter(isSoon);
-  assert.deepEqual(soon, ['campaigns', 'sequences', 'contacts', 'templates', 'flows']);
-  for (const section of soon) {
-    const entry = SOON[section];
-    assert.ok(entry.title !== '' && entry.does.length > 40 && entry.needs !== '', section);
-  }
-  for (const built of ['dashboard', 'chat', 'settings', 'developers'] as const) assert.equal(isSoon(built), false, built);
-  assert.equal(isSoon('toString' as never), false, 'a name from the object prototype is not a section');
 });
 
 test('the callback address for Meta is this site\'s own, with no doubled slash', () => {

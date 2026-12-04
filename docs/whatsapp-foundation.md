@@ -41,7 +41,11 @@ Contacts, Templates, Flows, Chat, Settings, Developers (`#/whatsapp/<section>`; 
 | Chat | Works: the four tabs, thread, assign, resolve, saved replies |
 | Settings | Works: our number, what is set on the server, saved replies |
 | Developers | Works: callback address and how Meta's posts are checked |
-| Campaigns, Sequences, Contacts, Templates, Flows | Not built. Each page says what it will do and what it needs, and shows nothing that does nothing |
+| Contacts | Works: add, import (paste lines), groups, each person's agreement to receive messages |
+| Templates | Works: write, send to Meta for review, read Meta's answers (needs the client's business account id) |
+| Campaigns | Works: an approved template to a group of people who agreed, in batches of 100, with sent, failed and skipped counts |
+| Sequences | Works: follow-up steps after a delay for people joining a group; sent by the `social-whatsapp` timer every 15 minutes |
+| Flows | Works: keyword auto-replies (and add the sender to a group). Not the button-and-question builder of Meta's WhatsApp Flows |
 
 ## How it behaves
 
@@ -80,7 +84,14 @@ optionally `WHATSAPP_WABA_ID`. See `deploy/env/publisher.env.example`.
 - The `wa.me/<number>?text=` link format for a prefilled message (the QR page documents only Meta's own short links, up to 140 characters of text).
 - Whether a customer who writes first counts as opted in for later marketing messages.
 
+## The customer book and automation (per client, `whatsapp-crm-<client>.json`)
+
+- **Agreement comes first.** A campaign or sequence reaches only contacts marked "agreed"; the others are counted as skipped. People who write in are added as contacts with agreement "not recorded": writing first does not by itself count as agreement to marketing.
+- **Only approved templates are sent**, with the variables filled in ({name} becomes the first name). The sent text is kept in the conversation.
+- **Everything that messages customers follows the publishing switch.** The dashboard refuses to send a campaign or turn on a sequence or flow while `SOCIAL_PUBLISHING_ENABLED` is not `true`; the publisher's own automatic sends (flow replies, sequence steps) need `SOCIAL_PUBLISHING_ENABLED=true` in `publisher.env` as well. `WHATSAPP_AUTOMATION=false` turns these automatic sends off alone.
+- **Sequences run by a timer**: install `deploy/systemd/social-whatsapp.service` and `.timer`, then `systemctl enable --now social-whatsapp.timer`. It calls `/api/whatsapp-collect` with `CRON_SECRET`.
+- A step that fails is not retried (so one bad number never blocks the rest); a person who finished a sequence is not put through it again.
+
 ## Not built (next slices)
 
-Contacts and groups; templates and the first message; the counting link (a redirect that counts a view and forwards to WhatsApp with a code); broadcasts and contacts; automation and AI replies; Click-to-WhatsApp ad tracking; customers connecting their
-own numbers (Tech Provider review).
+Scheduling a campaign for a later time and delivered/read counts per campaign; the Meta status-update webhook for templates (use "Check Meta's answers" for now); buttons and question steps in flows, and Meta's own WhatsApp Flows forms; the counting link (a redirect that counts a view and forwards to WhatsApp with a code); AI replies; Click-to-WhatsApp ad tracking; API keys for other products; customers connecting their own numbers (Tech Provider review).

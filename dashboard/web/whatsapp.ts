@@ -18,38 +18,6 @@ export const WA_MENU: ReadonlyArray<{ section: WhatsAppSection; label: string }>
   { section: 'developers', label: 'Developers' },
 ];
 
-export type SoonSection = 'campaigns' | 'sequences' | 'contacts' | 'templates' | 'flows';
-
-/** The menu entries that are not built yet: what each will do and what it needs, so the page says so plainly instead of showing something that does nothing. */
-export const SOON: Record<SoonSection, { title: string; does: string; needs: string }> = {
-  campaigns: {
-    title: 'Campaigns',
-    does: 'Send one approved template to a group of contacts, now or at a set time, and see how many were sent, delivered, read and failed.',
-    needs: 'Contacts who have opted in, and templates that Meta has approved.',
-  },
-  sequences: {
-    title: 'Sequences',
-    does: 'A welcome message and up to seven follow-ups, each after a delay, that stop when the customer replies.',
-    needs: 'Approved templates and contacts who have opted in.',
-  },
-  contacts: {
-    title: 'Contacts',
-    does: 'Import contacts from a file, put them in groups, tag them, and record who has opted in to hear from you.',
-    needs: 'Nothing from Meta. This is our own list.',
-  },
-  templates: {
-    title: 'Templates',
-    does: 'Write message templates, send them to Meta for approval, and see which are approved or refused and why. Templates already approved in WhatsApp Manager can be brought in.',
-    needs: 'The WhatsApp business account id (WHATSAPP_WABA_ID) on the server. Meta reviews each template, which takes up to about 24 hours.',
-  },
-  flows: {
-    title: 'Flows',
-    does: 'Build an automatic conversation with buttons, questions and answers, started by a keyword or an ad, that hands over to the team inbox when it cannot help.',
-    needs: 'Messages and buttons, which the number already supports. This is the largest piece to build.',
-  },
-};
-
-export const isSoon = (section: WhatsAppSection): section is SoonSection => Object.prototype.hasOwnProperty.call(SOON, section);
 
 /** "now", "5 min", "3 h", "Yesterday", "4 days": how long ago something happened. */
 export function agoLabel(iso: string, now: number): string {

@@ -46,6 +46,7 @@ import { startMakeStatus } from './make-status.ts';
 import { inboxIcon, inboxPage } from './inbox-page.ts';
 import { whatsappIcon, whatsappPage, type WhatsAppCommand } from './whatsapp-page.ts';
 import type { WhatsAppData } from '../shared/whatsapp.ts';
+import type { CrmData } from '../shared/whatsapp-crm.ts';
 import { parseRoute, routeHash, type Route } from './route.ts';
 
 type View = 'day' | 'week' | 'month' | 'list';
@@ -1198,6 +1199,28 @@ async function sendWhatsApp(brand: string, to: string, text: string): Promise<st
   }
 }
 
+/** One client's contacts, templates, campaigns, sequences and flows, read through the dashboard's server. */
+async function loadWhatsAppCrm(brand: string): Promise<CrmData> {
+  const response = await fetch(`/api/whatsapp-crm?brand=${encodeURIComponent(brand)}`, { credentials: 'same-origin', cache: 'no-store' });
+  if (response.status === 401) throw new Error('You were signed out. Reload the page and sign in again.');
+  const body = (await response.json().catch(() => ({}))) as { error?: string };
+  if (!response.ok) throw new Error(body.error ?? 'WhatsApp could not be loaded.');
+  // The dashboard's server has already read the publisher's answer strictly (api/whatsapp-crm.ts).
+  return body as unknown as CrmData;
+}
+
+/** Changes a client's customer book or talks to WhatsApp for it; resolves to the facts the server gave back, or to the reason it could not be done. */
+async function actWhatsAppCrm(brand: string, action: string, payload: Record<string, unknown>): Promise<Record<string, unknown> | string> {
+  try {
+    const response = await fetch('/api/whatsapp-crm', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...payload, brand, action }) });
+    const body = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+    if (response.ok) return body;
+    return response.status === 401 ? 'You were signed out. Reload the page and sign in again.' : typeof body['error'] === 'string' ? body['error'] : 'That could not be done.';
+  } catch {
+    return 'The dashboard could not be reached. Try again.';
+  }
+}
+
 /** Resolves, reopens or assigns a WhatsApp conversation, changes the saved replies or a client's number; resolves to an explanation when it could not be done. */
 async function actWhatsApp(brand: string, command: WhatsAppCommand): Promise<string | null> {
   try {
@@ -1375,7 +1398,7 @@ function screen(): HTMLElement {
   if (route.page === 'help') {
     return helpPage(route.channel, (channel) => go({ page: 'help', channel }), render);
   }
-  if (route.page === 'whatsapp') return whatsappPage({ load: loadWhatsApp, send: sendWhatsApp, act: actWhatsApp }, route.section, route.brand, (section, brand) => go({ page: 'whatsapp', section, brand }));
+  if (route.page === 'whatsapp') return whatsappPage({ load: loadWhatsApp, send: sendWhatsApp, act: actWhatsApp, loadCrm: loadWhatsAppCrm, crm: actWhatsAppCrm }, route.section, route.brand, (section, brand) => go({ page: 'whatsapp', section, brand }));
   if (route.page === 'inbox') {
     if (!data) return h('p', { class: 'empty' }, state.error ? 'Could not load the clients.' : 'Loading…');
     const withComments = summarizeClients(data, Date.now()).filter((c) => c.channels.some((ch) => ch.platform === 'instagram' || ch.platform === 'facebook')).map((c) => ({ brand: c.brand, label: c.label }));

@@ -18,6 +18,7 @@ import { extensionOf, isFileKey, mimeOf, type FileKind } from './autodm-file.js'
 import { EMPTY_WHATSAPP, parseWhatsAppFile, type WhatsAppFile } from './whatsapp.js';
 import { inTurn } from './in-turn.js';
 import { EMPTY_TEAM, parseTeamFile, type TeamFile } from './whatsapp-team.js';
+import { EMPTY_CRM, parseCrmFile, type CrmFile } from './whatsapp-crm.js';
 import { BRAND, EMPTY_NUMBERS, parseNumbersFile, type NumbersFile } from './whatsapp-numbers.js';
 import { EditError, isImageKey, parseOverrides, type OverrideMap } from './overrides.js';
 
@@ -384,4 +385,17 @@ export async function loadWhatsAppNumbers(): Promise<{ file: NumbersFile; etag: 
 
 export function saveWhatsAppNumbers(file: NumbersFile, etag: string | null): Promise<void> {
   return writeJson(WHATSAPP_NUMBERS_PATH, file, etag);
+}
+
+/** One client's WhatsApp customer book and automation: contacts, groups, templates, campaigns, sequences, flows (lib/whatsapp-crm.ts). */
+export async function loadWhatsAppCrm(brand: string): Promise<{ file: CrmFile; etag: string | null }> {
+  if (!BRAND.test(brand)) throw new Error(`whatsapp: "${brand}" is not a valid client name`);
+  if (!storeConfigured()) return { file: EMPTY_CRM, etag: null };
+  const { value, etag } = await readJson(`whatsapp-crm-${brand}.json`);
+  return { file: value === null ? EMPTY_CRM : parseCrmFile(value), etag };
+}
+
+export function saveWhatsAppCrm(brand: string, file: CrmFile, etag: string | null): Promise<void> {
+  if (!BRAND.test(brand)) throw new Error(`whatsapp: "${brand}" is not a valid client name`);
+  return writeJson(`whatsapp-crm-${brand}.json`, file, etag);
 }

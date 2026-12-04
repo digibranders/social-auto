@@ -1,0 +1,258 @@
+/**
+ * One client's WhatsApp customer book and automation. Called only by the dashboard server (EDIT_SECRET).
+ *
+ * GET  /api/whatsapp-crm?brand=x   The client's contacts, groups, templates, campaigns, sequences, flows, and what is set up.
+ * POST /api/whatsapp-crm           {"brand", "action", ...}; the actions are listed in LOCAL_ACTIONS and META_ACTIONS below.
+ *
+ * Local actions only change the document. Meta actions talk to WhatsApp: submitting a template, reading the approvals, sending a
+ * campaign (an approved template to the contacts who agreed, at most one batch at a time) and sending the sequence steps that are due.
+ */
+import { allBrands } from '../lib/clients.js';
+import { describeError, isAuthorized, json } from '../lib/http.js';
+import { inTurn } from '../lib/in-turn.js';
+import { EditError } from '../lib/overrides.js';
+import { scheduleData } from '../lib/schedule-source.js';
+import { parseSchedule } from '../lib/schedule.js';
+import { loadClients, loadWhatsAppCrm, loadWhatsAppNumbers, saveWhatsAppCrm, storeConfigured } from '../lib/store.js';
+import {
+  addContact,
+  addGroup,
+  advanceEnrollment,
+  applyMetaStatuses,
+  campaignById,
+  createCampaign,
+  createFlow,
+  createSequence,
+  createTemplate,
+  CrmError,
+  deleteCampaign,
+  deleteContact,
+  deleteFlow,
+  deleteGroup,
+  deleteSequence,
+  deleteTemplate,
+  dueEnrollments,
+  enrollNew,
+  fillParams,
+  importContacts,
+  nextRecipients,
+  recordCampaign,
+  setContact,
+  setFlowEnabled,
+  setSequenceEnabled,
+  setTemplateStatus,
+  templateById,
+  type CampaignResult,
+  type CrmFile,
+} from '../lib/whatsapp-crm.js';
+import { keepSent } from '../lib/whatsapp-keep.js';
+import { BRAND, brandConfig } from '../lib/whatsapp-numbers.js';
+import { fetchTemplates, sendTemplate, submitTemplate, type WhatsAppConfig } from '../lib/whatsapp.js';
+
+const MAX_BODY_BYTES = 512 * 1024;
+const CRM_TURN = 'whatsapp:crm';
+const plannedBrands = (): string[] => parseSchedule(scheduleData).map((p) => p.brand ?? 'default');
+
+type Change = (crm: CrmFile, body: Record<string, unknown>, now: number) => { crm: CrmFile; extra?: Record<string, unknown> };
+
+const LOCAL_ACTIONS: Record<string, Change> = {
+  addContact: (crm, b, now) => ({ crm: addContact(crm, { phone: b['phone'], name: b['name'], groups: b['groups'], optIn: b['optIn'] }, now) }),
+  importContacts: (crm, b, now) => {
+    const done = importContacts(crm, b['text'], b['group'], b['optIn'], now);
+    return { crm: done.crm, extra: { added: done.added, skipped: done.skipped } };
+  },
+  setContact: (crm, b) => ({ crm: setContact(crm, b['id'], { optIn: b['optIn'], groups: b['groups'], name: b['name'] }) }),
+  deleteContact: (crm, b) => ({ crm: deleteContact(crm, b['id']) }),
+  addGroup: (crm, b) => ({ crm: addGroup(crm, b['name']) }),
+  deleteGroup: (crm, b) => ({ crm: deleteGroup(crm, b['name']) }),
+  createTemplate: (crm, b, now) => {
+    const made = createTemplate(crm, { name: b['name'], language: b['language'], category: b['category'], body: b['body'], examples: b['examples'] }, now);
+    return { crm: made.crm, extra: { id: made.template.id } };
+  },
+  deleteTemplate: (crm, b) => ({ crm: deleteTemplate(crm, b['id']) }),
+  createCampaign: (crm, b, now) => {
+    const made = createCampaign(crm, { name: b['name'], templateId: b['templateId'], group: b['group'], params: b['params'] }, now);
+    return { crm: made.crm, extra: { id: made.campaign.id } };
+  },
+  deleteCampaign: (crm, b) => ({ crm: deleteCampaign(crm, b['id']) }),
+  createSequence: (crm, b) => {
+    const made = createSequence(crm, { name: b['name'], group: b['group'], steps: b['steps'] });
+    return { crm: made.crm, extra: { id: made.sequence.id } };
+  },
+  setSequenceEnabled: (crm, b, now) => ({ crm: b['enabled'] === true ? enrollNew(setSequenceEnabled(crm, b['id'], true), now) : setSequenceEnabled(crm, b['id'], false) }),
+  deleteSequence: (crm, b) => ({ crm: deleteSequence(crm, b['id']) }),
+  createFlow: (crm, b) => {
+    const made = createFlow(crm, { name: b['name'], keywords: b['keywords'], reply: b['reply'], addToGroup: b['addToGroup'] });
+    return { crm: made.crm, extra: { id: made.flow.id } };
+  },
+  setFlowEnabled: (crm, b) => ({ crm: setFlowEnabled(crm, b['id'], b['enabled']) }),
+  deleteFlow: (crm, b) => ({ crm: deleteFlow(crm, b['id']) }),
+};
+
+const META_ACTIONS = ['submitTemplate', 'syncTemplates', 'sendCampaign', 'runSequences'] as const;
+type MetaAction = (typeof META_ACTIONS)[number];
+const isMetaAction = (value: string): value is MetaAction => (META_ACTIONS as readonly string[]).includes(value);
+
+/** Reads, changes and saves the document, waiting for its turn and retrying against a save made at the same moment. */
+export async function changeCrm<T>(brand: string, change: (crm: CrmFile) => { crm: CrmFile; extra: T }): Promise<T> {
+  return inTurn(`${CRM_TURN}:${brand}`, async () => {
+    for (let attempt = 1; ; attempt++) {
+      const { file, etag } = await loadWhatsAppCrm(brand);
+      const changed = change(file);
+      try {
+        await saveWhatsAppCrm(brand, changed.crm, etag);
+        return changed.extra;
+      } catch (error) {
+        if (error instanceof EditError && error.code === 'CONFLICT' && attempt < 4) continue;
+        throw error;
+      }
+    }
+  });
+}
+
+function denied(request: Request): Response | null {
+  if (!isAuthorized(request, process.env['EDIT_SECRET'])) return json(401, { error: 'unauthorized' });
+  if (!storeConfigured()) return json(503, { error: 'storage is not set up' });
+  return null;
+}
+
+async function readBrand(value: unknown): Promise<{ brand: string } | Response> {
+  if (typeof value !== 'string' || !BRAND.test(value) || value === 'unassigned') return json(400, { error: 'Pick a client first.' });
+  const known = allBrands(plannedBrands(), (await loadClients()).file);
+  if (!known.has(value)) return json(400, { error: `unknown client "${value}"` });
+  return { brand: value };
+}
+
+export async function GET(request: Request): Promise<Response> {
+  const refused = denied(request);
+  if (refused) return refused;
+  const brand = await readBrand(new URL(request.url).searchParams.get('brand'));
+  if (brand instanceof Response) return brand;
+  const [{ file }, { file: numbers }] = await Promise.all([loadWhatsAppCrm(brand.brand), loadWhatsAppNumbers()]);
+  const config = brandConfig(numbers, brand.brand);
+  return json(200, { brand: brand.brand, setup: { send: config !== null, waba: Boolean(config?.wabaId) }, crm: file });
+}
+
+/** Sends the next batch of a campaign. The campaign is looked at again after the sends, so a change made meanwhile is not lost. */
+const sending = new Set<string>();
+async function sendCampaign(brand: string, config: WhatsAppConfig, campaignId: unknown, now: number): Promise<Record<string, unknown>> {
+  const { file } = await loadWhatsAppCrm(brand);
+  const campaign = campaignById(file, campaignId);
+  const template = templateById(file, campaign.templateId);
+  if (template.status !== 'approved') throw new CrmError('That template is no longer approved.', 409);
+  if (sending.has(campaign.id)) throw new CrmError('This campaign is already being sent.', 409);
+  const plan = nextRecipients(file, campaign);
+  if (plan.recipients.length === 0) throw new CrmError(plan.skipped > 0 ? `Nobody to send to: ${plan.skipped} contact(s) have not agreed to receive messages.` : 'Nobody to send to: the group has no contacts.', 409);
+  sending.add(campaign.id);
+  const results: CampaignResult[] = [];
+  try {
+    for (const contact of plan.recipients) {
+      try {
+        const params = fillParams(template, campaign.params, contact);
+        const id = await sendTemplate(config, contact.phone, template.name, template.language, params);
+        results.push({ phone: contact.phone, messageId: id });
+        await keepSent({ id, direction: 'out', contact: contact.phone, type: 'template', text: `[template: ${template.name}] ${template.body.replace(/\{\{(\d+)\}\}/g, (_m, n: string) => params[Number(n) - 1] ?? '')}`, at: new Date(now).toISOString(), phoneNumberId: config.phoneNumberId, status: 'sent' });
+      } catch (error) {
+        console.error(`whatsapp: campaign ${campaign.id}: ${contact.phone}: ${describeError(error)}`);
+        results.push({ phone: contact.phone, error: 'Meta did not accept this one' });
+      }
+    }
+  } finally {
+    sending.delete(campaign.id);
+  }
+  await changeCrm(brand, (crm) => ({ crm: recordCampaign(crm, campaign.id, results, plan.skipped, plan.remaining), extra: null }));
+  return { sent: results.filter((r) => r.messageId).length, failed: results.filter((r) => r.error).length, skipped: plan.skipped, remaining: plan.remaining };
+}
+
+/** Sends the sequence steps that are due. Contacts who joined a group since the last run are enrolled first. */
+export async function runSequences(brand: string, config: WhatsAppConfig, now: number): Promise<{ sent: number; failed: number }> {
+  await changeCrm(brand, (crm) => ({ crm: enrollNew(crm, now), extra: null }));
+  const { file } = await loadWhatsAppCrm(brand);
+  let sent = 0;
+  let failed = 0;
+  for (const enrollment of dueEnrollments(file, now)) {
+    const sequence = file.sequences.find((s) => s.id === enrollment.sequenceId);
+    const contact = file.contacts.find((c) => c.id === enrollment.contactId);
+    const step = sequence?.steps[enrollment.step];
+    if (!sequence?.enabled || !contact || !step) continue;
+    if (contact.optIn !== 'yes') continue;
+    try {
+      const template = templateById(file, step.templateId);
+      if (template.status !== 'approved') continue;
+      const params = fillParams(template, step.params, contact);
+      const id = await sendTemplate(config, contact.phone, template.name, template.language, params);
+      await keepSent({ id, direction: 'out', contact: contact.phone, type: 'template', text: `[template: ${template.name}] ${template.body.replace(/\{\{(\d+)\}\}/g, (_m, n: string) => params[Number(n) - 1] ?? '')}`, at: new Date(now).toISOString(), phoneNumberId: config.phoneNumberId, status: 'sent' });
+      sent++;
+    } catch (error) {
+      console.error(`whatsapp: sequence ${sequence.id}: ${contact.phone}: ${describeError(error)}`);
+      failed++;
+    }
+    // Moves on even after a failure, so one bad number does not hold the others back or get retried every minute.
+    await changeCrm(brand, (crm) => ({ crm: advanceEnrollment(crm, enrollment, now), extra: null }));
+  }
+  return { sent, failed };
+}
+
+async function metaAction(brand: string, action: MetaAction, body: Record<string, unknown>, now: number): Promise<Record<string, unknown>> {
+  const { file: numbers } = await loadWhatsAppNumbers();
+  const config = brandConfig(numbers, brand);
+  if (!config) throw new CrmError('This client has no WhatsApp number that can send yet. Add it under Settings.', 503);
+  switch (action) {
+    case 'submitTemplate': {
+      const { file } = await loadWhatsAppCrm(brand);
+      const template = templateById(file, body['id']);
+      if (template.status !== 'draft' && template.status !== 'rejected') throw new CrmError('That template was already submitted.', 409);
+      if (!config.wabaId) throw new CrmError('The business account id is not set for this client. Add it under Settings.', 409);
+      let status: string;
+      try {
+        status = await submitTemplate(config, template);
+      } catch (error) {
+        console.error(`whatsapp: submit template ${template.name}: ${describeError(error)}`);
+        throw new CrmError('Meta refused the template. Check the name, the text and the examples.', 502);
+      }
+      await changeCrm(brand, (crm) => ({ crm: setTemplateStatus(crm, template.id, status === 'APPROVED' ? 'approved' : 'pending'), extra: null }));
+      return { status };
+    }
+    case 'syncTemplates': {
+      if (!config.wabaId) throw new CrmError('The business account id is not set for this client. Add it under Settings.', 409);
+      let statuses;
+      try {
+        statuses = await fetchTemplates(config);
+      } catch (error) {
+        console.error(`whatsapp: read templates: ${describeError(error)}`);
+        throw new CrmError('Meta did not answer for the templates. Check the business account id and the access token.', 502);
+      }
+      return { changed: await changeCrm(brand, (crm) => { const r = applyMetaStatuses(crm, statuses); return { crm: r.crm, extra: r.changed }; }) };
+    }
+    case 'sendCampaign':
+      return sendCampaign(brand, config, body['id'], now);
+    case 'runSequences':
+      return { ...(await runSequences(brand, config, now)) };
+  }
+}
+
+export async function POST(request: Request): Promise<Response> {
+  const refused = denied(request);
+  if (refused) return refused;
+  if (Number(request.headers.get('content-length') ?? 0) > MAX_BODY_BYTES) return json(413, { error: 'request too large' });
+  const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+  if (!body) return json(400, { error: 'The request is not valid.' });
+  const scope = await readBrand(body['brand']);
+  if (scope instanceof Response) return scope;
+  const action = typeof body['action'] === 'string' ? body['action'] : '';
+  const now = Date.now();
+  try {
+    if (isMetaAction(action)) return json(200, { ok: true, ...(await metaAction(scope.brand, action, body, now)) });
+    const local = Object.hasOwn(LOCAL_ACTIONS, action) ? LOCAL_ACTIONS[action] : undefined;
+    if (!local) return json(400, { error: 'That action is not known.' });
+    const extra = await changeCrm(scope.brand, (crm) => {
+      const changed = local(crm, body, now);
+      return { crm: changed.crm, extra: changed.extra ?? {} };
+    });
+    return json(200, { ok: true, ...extra });
+  } catch (error) {
+    if (error instanceof CrmError) return json(error.status, { error: error.message });
+    console.error(`whatsapp-crm: ${action} failed: ${describeError(error)}`);
+    return json(500, { error: 'That could not be done.' });
+  }
+}

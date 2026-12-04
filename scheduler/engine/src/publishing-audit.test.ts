@@ -71,9 +71,10 @@ test('dashboard: the routes that talk to the publisher are exactly the known one
     'dashboard/api/inbox.ts',
     'dashboard/api/manual.ts',
     'dashboard/api/pause.ts',
+    'dashboard/api/whatsapp-crm.ts',
     'dashboard/api/whatsapp.ts',
   ]);
-  for (const file of ['edit.ts', 'manual.ts', 'inbox.ts', 'whatsapp.ts', '_connect/ads-campaigns.ts']) assert.match(text(join(api, file)), /publishingEnabled\(\)/, file);
+  for (const file of ['edit.ts', 'manual.ts', 'inbox.ts', 'whatsapp.ts', 'whatsapp-crm.ts', '_connect/ads-campaigns.ts']) assert.match(text(join(api, file)), /publishingEnabled\(\)/, file);
 });
 
 test('the weekly client run cannot become the approval-queue route by default', () => {

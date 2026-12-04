@@ -399,3 +399,60 @@ export async function describeNumber(config: WhatsAppConfig): Promise<NumberInfo
     status: asString(body['status']),
   };
 }
+
+/** What a template needs to be sent to Meta for review. */
+export interface TemplateSubmission {
+  name: string;
+  language: string;
+  category: 'MARKETING' | 'UTILITY';
+  body: string;
+  examples: string[];
+}
+
+/** Sends a template to Meta for review (needs the business account id). Returns Meta's status for it, usually PENDING. */
+export async function submitTemplate(config: WhatsAppConfig, template: TemplateSubmission): Promise<string> {
+  if (!config.wabaId) throw new WhatsAppApiError('submit template', 'the business account id is not set');
+  const component: Record<string, unknown> = { type: 'BODY', text: template.body };
+  if (template.examples.length) component['example'] = { body_text: [template.examples] };
+  const answer = await graph('submit template', config, `/${config.wabaId}/message_templates`, {
+    method: 'POST',
+    body: JSON.stringify({ name: template.name, language: template.language, category: template.category, components: [component] }),
+  });
+  return asString(answer['status']) ?? 'PENDING';
+}
+
+export interface MetaTemplate {
+  name: string;
+  language: string;
+  status: string;
+  rejectedReason?: string;
+}
+
+/** Reads the status Meta holds for every template on the business account. */
+export async function fetchTemplates(config: WhatsAppConfig): Promise<MetaTemplate[]> {
+  if (!config.wabaId) throw new WhatsAppApiError('read templates', 'the business account id is not set');
+  const params = new URLSearchParams({ fields: 'name,language,status,rejected_reason', limit: '200' });
+  const answer = await graph('read templates', config, `/${config.wabaId}/message_templates?${params}`);
+  return asArray(answer['data']).flatMap((entry): MetaTemplate[] => {
+    if (!isRecord(entry)) return [];
+    const name = asString(entry['name']);
+    const language = asString(entry['language']);
+    const status = asString(entry['status']);
+    const reason = asString(entry['rejected_reason']);
+    return name && language && status ? [{ name, language, status, ...(reason ? { rejectedReason: reason } : {}) }] : [];
+  });
+}
+
+/** Sends an approved template: the only message WhatsApp lets us start with. Returns Meta's message id. */
+export async function sendTemplate(config: WhatsAppConfig, to: string, name: string, language: string, params: readonly string[]): Promise<string> {
+  if (!isSendableNumber(to)) throw new Error('The number must be digits only with the country code, such as 919800000000');
+  const template: Record<string, unknown> = { name, language: { code: language } };
+  if (params.length) template['components'] = [{ type: 'body', parameters: params.map((text) => ({ type: 'text', text })) }];
+  const answer = await graph('send template', config, `/${config.phoneNumberId}/messages`, {
+    method: 'POST',
+    body: JSON.stringify({ messaging_product: 'whatsapp', recipient_type: 'individual', to, type: 'template', template }),
+  });
+  const id = asString(asArray(answer['messages']).map((m) => (isRecord(m) ? m['id'] : null)).find((v) => typeof v === 'string'));
+  if (!id) throw new WhatsAppApiError('send template', 'Meta did not return a message id');
+  return id;
+}
