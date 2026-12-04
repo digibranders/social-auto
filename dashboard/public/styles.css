@@ -856,3 +856,6 @@ select.limit-select { padding-right: 40px; background-position: right 14px cente
 .wa-client select { min-width: 180px; text-transform: capitalize; }
 .wa-field { display: grid; gap: 4px; margin: 10px 0; max-width: 460px; }
 .wa-field input { width: 100%; }
+
+.qr-cell { display: grid; gap: 6px; justify-items: start; }
+.qr-img { background: #fff; border-radius: 6px; padding: 4px; }
