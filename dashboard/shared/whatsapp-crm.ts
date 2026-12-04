@@ -94,6 +94,8 @@ export interface CrmData {
   flows: CrmFlow[];
   links: CrmLink[];
   defaults: { welcome: CrmDefaultReply | null; fallback: CrmDefaultReply | null };
+  /** Template messages sent today and the most this number may send in a day. */
+  usage: { sentToday: number; cap: number };
   /** Where new messages are reported to another system, if set (the secret is never sent here). */
   eventsUrl: string | null;
 }
@@ -153,6 +155,7 @@ export function parseCrm(raw: unknown): CrmData {
       const lead = leads.find((x) => x['ref'] === l['code']);
       return [{ id: str(l['id']), name: str(l['name']), code: str(l['code']), phone: str(l['phone']), text: str(l['text']), views: count(l['views']), messages: count(lead?.['messages']), people: count(lead?.['people']) }];
     }),
+    usage: { sentToday: count(object(body['usage'])['sentToday']), cap: count(object(body['usage'])['cap']) },
     defaults: { welcome: defaultReply(object(crm['defaults'])['welcome']), fallback: defaultReply(object(crm['defaults'])['fallback']) },
     eventsUrl: optional(object(body['events'])['url']),
   };

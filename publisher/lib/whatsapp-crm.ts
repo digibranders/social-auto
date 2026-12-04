@@ -9,7 +9,7 @@
 import { randomUUID } from 'node:crypto';
 import { isSendableNumber } from './whatsapp.js';
 
-export const MAX_CONTACTS = 5000;
+export const MAX_CONTACTS = 10_000;
 export const MAX_GROUPS = 50;
 export const MAX_TEMPLATES = 100;
 export const MAX_CAMPAIGNS = 200;
@@ -151,6 +151,16 @@ export interface Defaults {
   fallbackAt?: Record<string, string>;
 }
 
+/** How many template messages (campaigns and sequences) a client's number may send in one day, counted from midnight UTC. */
+export interface Usage {
+  /** The day, as YYYY-MM-DD in UTC. */
+  day: string;
+  sent: number;
+}
+
+/** A new WhatsApp number may message only a few hundred people a day until Meta raises its limit, so this is the start. Set WHATSAPP_DAILY_CAP to change it. */
+export const DEFAULT_DAILY_CAP = 250;
+
 /** A person gets the no-match reply at most once in this long. */
 export const FALLBACK_COOLDOWN_MS = 24 * 3_600_000;
 
@@ -164,6 +174,7 @@ export interface CrmFile {
   flows: Flow[];
   links: TrackedLink[];
   defaults?: Defaults;
+  usage?: Usage;
   events?: EventsTarget;
 }
 
@@ -253,6 +264,7 @@ export function parseCrmFile(raw: unknown): CrmFile {
       return { id: need(e['id'], w, 'id'), name: need(e['name'], w, 'name'), code: need(e['code'], w, 'code'), phone, text: text(e['text']) ?? '', views: typeof e['views'] === 'number' && e['views'] >= 0 ? e['views'] : 0, createdAt: when(e['createdAt'], w, 'createdAt') };
     }),
     ...parseDefaults(raw['defaults']),
+    ...(isRecord(raw['usage']) && typeof raw['usage']['day'] === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw['usage']['day']) && typeof raw['usage']['sent'] === 'number' && raw['usage']['sent'] >= 0 ? { usage: { day: raw['usage']['day'], sent: Math.floor(raw['usage']['sent']) } } : {}),
     ...(isRecord(raw['events']) && text(raw['events']['url']) && text(raw['events']['secret']) ? { events: { url: text(raw['events']['url']) as string, secret: text(raw['events']['secret']) as string } } : {}),
   };
 }
@@ -511,13 +523,26 @@ export function campaignById(crm: CrmFile, id: unknown): Campaign {
   return found;
 }
 
-/** The contacts a campaign still has to reach: in its group, who agreed, and not already in its results. At most one batch. */
-export function nextRecipients(crm: CrmFile, campaign: Campaign): { recipients: Contact[]; skipped: number; remaining: number } {
+/** The daily limit: WHATSAPP_DAILY_CAP when it is a whole number above zero, otherwise the default. */
+export function dailyCap(env: NodeJS.ProcessEnv = process.env): number {
+  const set = Number(env['WHATSAPP_DAILY_CAP']);
+  return Number.isInteger(set) && set > 0 ? set : DEFAULT_DAILY_CAP;
+}
+
+const dayOf = (now: number): string => new Date(now).toISOString().slice(0, 10);
+export const sentToday = (crm: CrmFile, now: number): number => (crm.usage?.day === dayOf(now) ? crm.usage.sent : 0);
+export const capLeft = (crm: CrmFile, cap: number, now: number): number => Math.max(0, cap - sentToday(crm, now));
+/** Counts messages sent today; a new day starts again from zero. */
+export const addSent = (crm: CrmFile, count: number, now: number): CrmFile => ({ ...crm, usage: { day: dayOf(now), sent: sentToday(crm, now) + count } });
+
+/** The contacts a campaign still has to reach: in its group, who agreed, and not already in its results. At most one batch, or fewer when the daily limit leaves less room. */
+export function nextRecipients(crm: CrmFile, campaign: Campaign, limit: number = CAMPAIGN_BATCH): { recipients: Contact[]; skipped: number; remaining: number } {
   const done = new Set(campaign.results.map((r) => r.phone));
   const inGroup = crm.contacts.filter((c) => campaign.group === null || c.groups.includes(campaign.group));
   const waiting = inGroup.filter((c) => !done.has(c.phone));
   const agreed = waiting.filter((c) => c.optIn === 'yes');
-  return { recipients: agreed.slice(0, CAMPAIGN_BATCH), skipped: waiting.length - agreed.length, remaining: Math.max(0, agreed.length - CAMPAIGN_BATCH) };
+  const take = Math.max(0, Math.min(CAMPAIGN_BATCH, limit));
+  return { recipients: agreed.slice(0, take), skipped: waiting.length - agreed.length, remaining: Math.max(0, agreed.length - take) };
 }
 
 export function recordCampaign(crm: CrmFile, id: string, results: CampaignResult[], skipped: number, remaining: number): CrmFile {

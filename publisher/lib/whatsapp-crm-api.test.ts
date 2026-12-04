@@ -337,3 +337,61 @@ test('default replies: a new person gets the welcome, a known one the no-match r
   await ok({ action: 'clearDefaultReply', kind: 'fallback' });
   assert.equal((await read()).crm['defaults'], undefined);
 });
+
+test('the daily limit stops a campaign for the day, counts what was sent, and lets the rest go out when there is room', async () => {
+  const usage = async (): Promise<{ sentToday: number; cap: number }> => ((await (await GET(new Request('https://x/api/whatsapp-crm?brand=brandbasket', { headers: authed }))).json()) as { usage: { sentToday: number; cap: number } }).usage;
+  const before = (await usage()).sentToday;
+  const template = (await read()).crm['templates']?.[0];
+  await ok({ action: 'addGroup', name: 'capped' });
+  await ok({ action: 'importContacts', text: '919877000001\n919877000002\n919877000003\n919877000004\n919877000005', group: 'capped', optIn: 'yes' });
+  const made = await ok({ action: 'createCampaign', name: 'Capped', templateId: template?.id, group: 'capped', params: ['{name}', 'Monday'] });
+  const previous = process.env['WHATSAPP_DAILY_CAP'];
+  process.env['WHATSAPP_DAILY_CAP'] = String(before + 3);
+  calls = [];
+  const meta = fakeMeta();
+  try {
+    assert.deepEqual(await usage(), { sentToday: before, cap: before + 3 });
+    const first = await ok({ action: 'sendCampaign', id: made['id'] });
+    assert.deepEqual([first['sent'], first['remaining']], [3, 2]);
+    assert.equal((await read()).crm['campaigns']?.find((c) => c.id === made['id']).status, 'sending');
+    const blocked = await post({ action: 'sendCampaign', id: made['id'] });
+    assert.equal(blocked.status, 429);
+    assert.match(((await blocked.json()) as { error: string }).error, /limit/i);
+    assert.equal(calls.length, 3, 'nothing more was sent once the limit was reached');
+    assert.equal((await usage()).sentToday, before + 3);
+    process.env['WHATSAPP_DAILY_CAP'] = String(before + 13);
+    const rest = await ok({ action: 'sendCampaign', id: made['id'] });
+    assert.deepEqual([rest['sent'], rest['remaining']], [2, 0]);
+    assert.equal((await read()).crm['campaigns']?.find((c) => c.id === made['id']).status, 'done');
+  } finally {
+    meta.mock.restore();
+    if (previous === undefined) delete process.env['WHATSAPP_DAILY_CAP'];
+    else process.env['WHATSAPP_DAILY_CAP'] = previous;
+  }
+});
+
+test('the timer leaves a scheduled campaign for tomorrow when the day\'s limit is reached, and does not close it', async () => {
+  const usage = async (): Promise<number> => ((await (await GET(new Request('https://x/api/whatsapp-crm?brand=brandbasket', { headers: authed }))).json()) as { usage: { sentToday: number } }).usage.sentToday;
+  const used = await usage();
+  const template = (await read()).crm['templates']?.[0];
+  await ok({ action: 'addGroup', name: 'waiting' });
+  await ok({ action: 'importContacts', text: '919878000001\n919878000002', group: 'waiting', optIn: 'yes' });
+  const made = await ok({ action: 'createCampaign', name: 'Waiting', templateId: template?.id, group: 'waiting', params: ['{name}', 'Tuesday'], scheduledAt: new Date(Date.now() - 60_000).toISOString() });
+  const previous = process.env['WHATSAPP_DAILY_CAP'];
+  process.env['WHATSAPP_DAILY_CAP'] = String(used);
+  calls = [];
+  const meta = fakeMeta();
+  try {
+    await collect(new Request('https://x/api/whatsapp-collect', { headers: { authorization: 'Bearer cron-secret' } }));
+    assert.equal(calls.filter((c) => c.body?.template).length, 0, 'no room: nothing sent');
+    const waiting = (await read()).crm['campaigns']?.find((c) => c.id === made['id']);
+    assert.notEqual(waiting.status, 'done', 'still waiting, not closed');
+    process.env['WHATSAPP_DAILY_CAP'] = String(used + 10);
+    await collect(new Request('https://x/api/whatsapp-collect', { headers: { authorization: 'Bearer cron-secret' } }));
+    assert.equal(calls.filter((c) => c.body?.template).length, 2, 'with room it goes out');
+  } finally {
+    meta.mock.restore();
+    if (previous === undefined) delete process.env['WHATSAPP_DAILY_CAP'];
+    else process.env['WHATSAPP_DAILY_CAP'] = previous;
+  }
+});
