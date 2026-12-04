@@ -60,6 +60,20 @@ export const routes: Record<string, { method: string; load: () => Promise<Handle
       return (request) => (request.method === 'POST' ? m.POST(request) : m.GET(request));
     },
   },
+  '/api/webhooks/whatsapp': {
+    method: 'ANY',
+    load: async () => {
+      const m = await import('../api/webhooks/whatsapp.js');
+      return (request) => (request.method === 'POST' ? m.POST(request) : m.GET(request));
+    },
+  },
+  '/api/whatsapp': {
+    method: 'ANY',
+    load: async () => {
+      const m = await import('../api/whatsapp.js');
+      return (request) => (request.method === 'POST' ? m.POST(request) : m.GET(request));
+    },
+  },
   '/api/edited-image': { method: 'GET', load: () => import('../api/edited-image.js').then((m) => m.GET) },
   '/api/ads-connect': { method: 'POST', load: () => import('../api/_connect/ads.js').then((m) => m.POST) },
   '/api/ads-manage': { method: 'POST', load: () => import('../api/_connect/ads-manage.js').then((m) => m.POST) },
