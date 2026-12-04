@@ -14,7 +14,9 @@ import { describeError, json } from '../../lib/http.js';
 import { inTurn } from '../../lib/in-turn.js';
 import { EditError } from '../../lib/overrides.js';
 import { loadWhatsApp, saveWhatsApp, storeConfigured } from '../../lib/store.js';
-import { applyEvents, parseWhatsAppWebhook, WHATSAPP_TURN } from '../../lib/whatsapp.js';
+import { applyTemplateUpdates, onIncoming } from '../../lib/whatsapp-automation.js';
+import { loadWhatsAppNumbers } from '../../lib/store.js';
+import { applyEvents, parseTemplateUpdates, parseWhatsAppWebhook, WHATSAPP_TURN, type IncomingMessage } from '../../lib/whatsapp.js';
 
 const MAX_WEBHOOK_BYTES = 256 * 1024;
 const SAVE_TRIES = 4;
@@ -54,6 +56,11 @@ export async function POST(request: Request): Promise<Response> {
   }
 
   const events = parseWhatsAppWebhook(payload, Date.now());
+  const templateUpdates = parseTemplateUpdates(payload);
+  if (templateUpdates.length > 0 && storeConfigured()) {
+    // A template's review result: kept for the client that owns the business account. A failure is logged, not retried by Meta, because the "Check Meta's answers" button reads the same truth.
+    await applyTemplateUpdates(templateUpdates, (await loadWhatsAppNumbers()).file).catch((error: unknown) => console.error(`whatsapp webhook: template update failed: ${describeError(error)}`));
+  }
   if (events.messages.length === 0 && events.statuses.length === 0) return json(200, { ok: true, processed: 0 });
   if (!storeConfigured()) {
     console.error('whatsapp webhook: storage is not set up, so the post was not kept');
@@ -63,13 +70,16 @@ export async function POST(request: Request): Promise<Response> {
   try {
     // Posts that arrive together are kept one after another in this process, so they do not start from the same version. The retry
     // below is for a save that still lost the race, such as one made by another process.
-    return await inTurn(WHATSAPP_TURN, async () => {
+    let fresh: IncomingMessage[] = [];
+    const answer = await inTurn(WHATSAPP_TURN, async () => {
       for (let attempt = 1; ; attempt++) {
         const { file, etag } = await loadWhatsApp();
+        const known = new Set(file.messages.map((m) => m.id));
         const applied = applyEvents(file, events);
         if (applied.added === 0 && applied.updated === 0) return json(200, { ok: true, processed: 0, duplicate: true });
         try {
           await saveWhatsApp(applied.file, etag);
+          fresh = events.messages.filter((m) => !known.has(m.id));
           console.log(`whatsapp webhook: kept ${applied.added} message(s), updated ${applied.updated} status(es)`);
           return json(200, { ok: true, processed: applied.added + applied.updated });
         } catch (error) {
@@ -78,6 +88,9 @@ export async function POST(request: Request): Promise<Response> {
         }
       }
     });
+    // After the answer is decided and outside the queue: automation is best effort and never changes what Meta is told.
+    await onIncoming(fresh, Date.now()).catch((error: unknown) => console.error(`whatsapp webhook: automation failed: ${describeError(error)}`));
+    return answer;
   } catch (error) {
     console.error(`whatsapp webhook: could not keep the post: ${describeError(error)}`);
     return json(500, { error: 'could not keep the post' });

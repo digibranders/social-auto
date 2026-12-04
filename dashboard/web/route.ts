@@ -5,7 +5,7 @@ export type ClientTab = 'channels' | 'posts' | 'cost' | 'analytics' | 'autodm';
 const CLIENT_TABS: readonly ClientTab[] = ['channels', 'posts', 'cost', 'analytics', 'autodm'];
 
 /** The WhatsApp page's own menu, in the order shown. */
-export const WA_SECTIONS = ['dashboard', 'campaigns', 'sequences', 'contacts', 'templates', 'flows', 'chat', 'settings', 'developers'] as const;
+export const WA_SECTIONS = ['dashboard', 'campaigns', 'sequences', 'contacts', 'templates', 'flows', 'links', 'chat', 'settings', 'developers'] as const;
 export type WhatsAppSection = (typeof WA_SECTIONS)[number];
 
 export type Route =

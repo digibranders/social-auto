@@ -1,0 +1,104 @@
+/**
+ * What WhatsApp does without a person: people who write in become contacts, a message with a flow's keyword gets the flow's reply, and
+ * the sequence steps that are due are sent. Nothing here may fail the webhook that calls it: errors are logged and the message is already kept.
+ *
+ * Replies and sequence steps are messages to customers, so they go out only while SOCIAL_PUBLISHING_ENABLED=true on the publisher too (the
+ * same switch the dashboard obeys); WHATSAPP_AUTOMATION=false switches this part off on its own.
+ */
+import { createHmac } from 'node:crypto';
+import { changeCrm, runDueCampaigns, runSequences } from '../api/whatsapp-crm.js';
+import { decrypt, parseKey } from './crypto.js';
+import { describeError } from './http.js';
+import { loadWhatsAppCrm, loadWhatsAppNumbers } from './store.js';
+import { keepSent } from './whatsapp-keep.js';
+import { addContact, applyMetaStatuses, matchFlow, setContact, type EventsTarget } from './whatsapp-crm.js';
+import { brandConfig, brandOfNumber, type NumbersFile } from './whatsapp-numbers.js';
+import { sendButtons, sendText, type IncomingMessage, type TemplateUpdate } from './whatsapp.js';
+
+export const automationEnabled = (env: NodeJS.ProcessEnv = process.env): boolean => env['SOCIAL_PUBLISHING_ENABLED'] === 'true' && env['WHATSAPP_AUTOMATION'] !== 'false';
+
+/** Handles messages that were just kept for the first time. */
+export async function onIncoming(messages: readonly IncomingMessage[], now: number): Promise<void> {
+  const { file: numbers } = await loadWhatsAppNumbers();
+  for (const message of messages) {
+    const brand = brandOfNumber(numbers, message.phoneNumberId);
+    if (brand === null) continue;
+    try {
+      // The sender becomes a contact (agreement to marketing is not assumed: it stays "unknown" until someone records it).
+      // A tapped button arrives as a message with the button's words, so it can start another flow like typed text does.
+      const keyword = message.type === 'text' || message.type === 'interactive' || message.type === 'button' ? message.text : '';
+      const { flow, events } = await changeCrm(brand, (crm) => {
+        let next = addContact(crm, { phone: message.from, name: message.name }, now, 'inbound');
+        const match = keyword ? matchFlow(next, keyword) : null;
+        if (match?.addToGroup) {
+          const contact = next.contacts.find((c) => c.phone === message.from);
+          if (contact) next = setContact(next, contact.id, { groups: [...contact.groups, match.addToGroup] });
+        }
+        return { crm: next, extra: { flow: match, events: next.events ?? null } };
+      });
+      if (events) void sendEvent(events, brand, message, now);
+      if (!flow || !automationEnabled()) continue;
+      const config = brandConfig(numbers, brand);
+      if (!config) continue;
+      const id = flow.buttons?.length ? await sendButtons(config, message.from, flow.reply, flow.buttons) : await sendText(config, message.from, flow.reply);
+      await keepSent({ id, direction: 'out', contact: message.from, type: flow.buttons?.length ? 'interactive' : 'text', text: flow.reply, at: new Date(now).toISOString(), phoneNumberId: config.phoneNumberId, status: 'sent' });
+    } catch (error) {
+      console.error(`whatsapp automation: ${message.id}: ${describeError(error)}`);
+    }
+  }
+}
+
+/** The regular run: sends the due sequence steps of every client that has a number. Returns what was done, by client. */
+export async function runAllSequences(now: number): Promise<Record<string, { sent: number; failed: number }>> {
+  const report: Record<string, { sent: number; failed: number }> = {};
+  if (!automationEnabled()) return report;
+  const { file: numbers } = await loadWhatsAppNumbers();
+  for (const entry of numbers.numbers) {
+    const config = brandConfig(numbers, entry.brand);
+    if (!config) continue;
+    const { file } = await loadWhatsAppCrm(entry.brand);
+    if (!file.sequences.some((s) => s.enabled) && !file.campaigns.some((c) => c.scheduledAt !== undefined && c.status !== 'done')) continue;
+    try {
+      report[entry.brand] = await runSequences(entry.brand, config, now);
+      const campaigns = await runDueCampaigns(entry.brand, config, now);
+      if (campaigns.campaigns > 0) console.log(`whatsapp automation: ${entry.brand}: scheduled campaigns ${JSON.stringify(campaigns)}`);
+    } catch (error) {
+      console.error(`whatsapp automation: sequences of ${entry.brand}: ${describeError(error)}`);
+    }
+  }
+  return report;
+}
+
+
+/** Tells the client's other system about a new message. Best effort and short: it never holds up or fails the webhook. The body is signed so the receiver can trust it. */
+async function sendEvent(target: EventsTarget, brand: string, message: IncomingMessage, now: number): Promise<void> {
+  try {
+    const secret = decrypt(target.secret, parseKey(process.env['CHANNEL_KEY']));
+    const body = JSON.stringify({ event: 'message.received', brand, id: message.id, from: message.from, name: message.name ?? null, type: message.type, text: message.text, at: message.at });
+    const signature = createHmac('sha256', secret).update(body).digest('hex');
+    const response = await fetch(target.url, {
+      method: 'POST',
+      redirect: 'error',
+      headers: { 'Content-Type': 'application/json', 'X-Social-Signature': `sha256=${signature}`, 'X-Social-Timestamp': String(now) },
+      body,
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!response.ok) console.error(`whatsapp events: ${brand}: the receiver answered ${response.status}`);
+  } catch (error) {
+    console.error(`whatsapp events: ${brand}: ${describeError(error)}`);
+  }
+}
+
+/** Applies Meta's template review results to the client whose business account they belong to. */
+export async function applyTemplateUpdates(updates: readonly TemplateUpdate[], numbers: NumbersFile): Promise<void> {
+  for (const entry of numbers.numbers) {
+    const wabaId = entry.wabaId ?? process.env['WHATSAPP_WABA_ID']?.trim();
+    const mine = updates.filter((u) => u.wabaId === wabaId);
+    if (mine.length === 0) continue;
+    const statuses = mine.map((u) => ({ name: u.name, language: u.language, status: u.status, ...(u.reason ? { rejectedReason: u.reason } : {}) }));
+    await changeCrm(entry.brand, (crm) => {
+      const done = applyMetaStatuses(crm, statuses);
+      return { crm: done.crm, extra: null };
+    });
+  }
+}
