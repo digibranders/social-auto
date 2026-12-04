@@ -974,3 +974,6 @@ select.limit-select { padding-right: 40px; background-position: right 14px cente
   .fb-show-palette { display: none; }
   .fb.panel-open .fb-panel { position: fixed; left: 0; right: 0; bottom: 0; top: 30%; width: auto; z-index: 70; border-left: 0; border-top: 1px solid var(--border); }
 }
+
+/* A two-line cell that may shrink: used instead of an inline style, which the page's security policy blocks. */
+.cell-tight { min-width: 0; display: grid; gap: 1px; }

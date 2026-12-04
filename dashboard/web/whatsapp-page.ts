@@ -245,7 +245,7 @@ export function whatsappPage(ctx: WhatsAppContext, section: WhatsAppSection, cho
               avatar(whoLabel(c.contact, c.name)),
               h(
                 'span',
-                { style: 'min-width:0;display:grid;gap:1px' },
+                { class: 'cell-tight' },
                 h('span', { class: 'in-who' }, whoLabel(c.contact, c.name)),
                 h('span', { class: 'in-snip' }, snippetOf(c.lastText, c.lastDirection)),
                 c.assignee ? h('span', { class: 'in-post' }, `With ${c.assignee}`) : null,

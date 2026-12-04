@@ -10,6 +10,12 @@ import {
 } from './flow-canvas-logic.ts';
 import { h } from './ui.ts';
 
+/** One output row's height, set through the element's style property because the page's security policy blocks style="..." attributes. */
+function sized(row: HTMLElement): HTMLElement {
+  row.style.height = `${PORT_ROW}px`;
+  return row;
+}
+
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const DOUBLE_CLICK_MS = 380;
 const DRAG_PX = 3;
@@ -112,7 +118,7 @@ export function createCanvas(options: CanvasOptions): Canvas {
     const ports = portsOf(node);
     const card = h(
       'div',
-      { class: `fc-node fc-${meta.group}${selection.node === node.id ? ' selected' : ''}${bad.has(node.id) ? ' fc-bad' : ''}`, 'data-id': node.id, style: `left:${node.x}px;top:${node.y}px;width:${NODE_WIDTH}px;height:${nodeHeight(node)}px` },
+      { class: `fc-node fc-${meta.group}${selection.node === node.id ? ' selected' : ''}${bad.has(node.id) ? ' fc-bad' : ''}`, 'data-id': node.id },
       isStart ? null : h('span', { class: 'fc-in', title: 'Input' }),
       h(
         'div',
@@ -124,9 +130,14 @@ export function createCanvas(options: CanvasOptions): Canvas {
       h(
         'div',
         { class: 'fc-ports' },
-        ...(ports.length === 0 ? [h('div', { class: 'fc-port' })] : ports.map((p) => h('div', { class: `fc-port${p.tone === 'bad' ? ' bad' : ''}`, style: `height:${PORT_ROW}px` }, ports.length === 1 && p.id === 'next' ? null : h('span', { class: 'fc-label' }, p.label), h('span', { class: 'fc-out', 'data-port': p.id, title: p.label })))),
+        ...(ports.length === 0 ? [h('div', { class: 'fc-port' })] : ports.map((p) => sized(h('div', { class: `fc-port${p.tone === 'bad' ? ' bad' : ''}` }, ports.length === 1 && p.id === 'next' ? null : h('span', { class: 'fc-label' }, p.label), h('span', { class: 'fc-out', 'data-port': p.id, title: p.label }))))),
       ),
     );
+    // The page's security policy blocks style="..." attributes, so the card is placed and sized through its own style properties, which it allows.
+    card.style.left = `${node.x}px`;
+    card.style.top = `${node.y}px`;
+    card.style.width = `${NODE_WIDTH}px`;
+    card.style.height = `${nodeHeight(node)}px`;
     if (selection.node === node.id && !locked) {
       const act = (icon: FlowIcon, label: string, run: () => void): HTMLElement => {
         const b = h('button', { type: 'button', class: 'fc-act', 'aria-label': label, title: label }, flowIcon(icon));

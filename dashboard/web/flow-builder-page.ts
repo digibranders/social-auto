@@ -16,6 +16,13 @@ export interface BuilderHost {
 }
 
 const NARROW = '(max-width: 899px)';
+/** A tile's two-letter mark in its group colour, set through the element's style property because the page's security policy blocks style="..." attributes. */
+function tintedMark(text: string, color: string | undefined): HTMLElement {
+  const mark = h('span', { class: 'fb-tile-mark' }, text);
+  mark.style.color = color ?? '';
+  return mark;
+}
+
 const GROUP_TINT: Record<Group, string> = { send: 'var(--scheduled)', ask: 'var(--due)', utility: 'var(--unknown)' };
 
 interface Answer {
@@ -214,12 +221,14 @@ function openEditor(host: BuilderHost, brand: string, flowId: string, key: strin
     const groups = h('div', { class: 'fb-groups' });
     const tiles: Array<{ el: HTMLElement; text: string; group: HTMLElement }> = [];
     for (const group of GROUPS) {
-      const heading = h('div', { class: 'fb-group-label' }, h('span', { class: 'fb-dot', style: `background:${GROUP_TINT[group.id]}` }), group.label);
+      const dot = h('span', { class: 'fb-dot' });
+      dot.style.background = GROUP_TINT[group.id] ?? '';
+      const heading = h('div', { class: 'fb-group-label' }, dot, group.label);
       const grid = h('div', { class: 'fb-tiles' });
       const section = h('section', {}, heading, grid);
       for (const type of group.types) {
         const meta = NODE_META[type];
-        const tile = h('button', { type: 'button', class: 'fb-tile', 'data-type': type, title: meta.hint }, h('span', { class: 'fb-tile-mark', style: `color:${GROUP_TINT[group.id]}` }, meta.mark), h('span', { class: 'fb-tile-name' }, meta.title));
+        const tile = h('button', { type: 'button', class: 'fb-tile', 'data-type': type, title: meta.hint }, tintedMark(meta.mark, GROUP_TINT[group.id]), h('span', { class: 'fb-tile-name' }, meta.title));
         wireTile(tile, type);
         grid.append(tile);
         tiles.push({ el: tile, text: `${meta.title} ${typeId(type)}`.toLowerCase(), group: section });

@@ -128,7 +128,7 @@ export function inboxPage(ctx: InboxContext): HTMLElement {
       : visible.map((i) => {
         const row = h('button', { type: 'button', class: `in-item${i.read ? '' : ' unread'}${i.id === view.selected ? ' on' : ''}` },
           avatar(i.author),
-          h('span', { style: 'min-width:0;display:grid;gap:1px' }, h('span', { class: 'in-who' }, brandMark(i.platform), i.author || 'Someone'), h('span', { class: 'in-snip' }, i.text), h('span', { class: 'in-post' }, i.post.title || 'A post')),
+          h('span', { class: 'cell-tight' }, h('span', { class: 'in-who' }, brandMark(i.platform), i.author || 'Someone'), h('span', { class: 'in-snip' }, i.text), h('span', { class: 'in-post' }, i.post.title || 'A post')),
           h('span', { class: 'in-side' }, ago(i.at), h('span', { class: `pill ${i.status === 'todo' ? 'state-due' : 'state-published'}` }, i.status === 'todo' ? 'To answer' : 'Done')));
         row.addEventListener('click', () => { view.selected = i.id; view.draft = ''; if (!i.read) { i.read = true; void ctx.act({ id: i.id, action: 'read' }); } draw(); });
         return row;
