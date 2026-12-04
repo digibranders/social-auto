@@ -11,9 +11,15 @@ import { decrypt, parseKey } from './crypto.js';
 import { describeError } from './http.js';
 import { loadWhatsAppCrm, loadWhatsAppNumbers } from './store.js';
 import { keepSent } from './whatsapp-keep.js';
-import { addContact, applyMetaStatuses, matchFlow, setContact, type EventsTarget } from './whatsapp-crm.js';
+import { addContact, applyMetaStatuses, matchFlow, pickDefaultReply, setContact, type EventsTarget } from './whatsapp-crm.js';
 import { brandConfig, brandOfNumber, type NumbersFile } from './whatsapp-numbers.js';
 import { sendButtons, sendText, type IncomingMessage, type TemplateUpdate } from './whatsapp.js';
+
+/** What is sent back: a flow's or a default reply's words and buttons. */
+interface Reply {
+  reply: string;
+  buttons?: string[];
+}
 
 export const automationEnabled = (env: NodeJS.ProcessEnv = process.env): boolean => env['SOCIAL_PUBLISHING_ENABLED'] === 'true' && env['WHATSAPP_AUTOMATION'] !== 'false';
 
@@ -27,21 +33,27 @@ export async function onIncoming(messages: readonly IncomingMessage[], now: numb
       // The sender becomes a contact (agreement to marketing is not assumed: it stays "unknown" until someone records it).
       // A tapped button arrives as a message with the button's words, so it can start another flow like typed text does.
       const keyword = message.type === 'text' || message.type === 'interactive' || message.type === 'button' ? message.text : '';
-      const { flow, events } = await changeCrm(brand, (crm) => {
+      const { reply, events } = await changeCrm(brand, (crm) => {
+        const known = crm.contacts.some((c) => c.phone === message.from);
         let next = addContact(crm, { phone: message.from, name: message.name }, now, 'inbound');
         const match = keyword ? matchFlow(next, keyword) : null;
         if (match?.addToGroup) {
           const contact = next.contacts.find((c) => c.phone === message.from);
           if (contact) next = setContact(next, contact.id, { groups: [...contact.groups, match.addToGroup] });
         }
-        return { crm: next, extra: { flow: match, events: next.events ?? null } };
+        // A matching flow answers; otherwise a new person gets the welcome and a known one the no-match reply (once a day). Nothing is
+        // recorded as sent unless automation is on, so switching it on later does not answer old messages.
+        if (match) return { crm: next, extra: { reply: match as Reply, events: next.events ?? null } };
+        if (!automationEnabled()) return { crm: next, extra: { reply: null, events: next.events ?? null } };
+        const picked = pickDefaultReply(next, { phone: message.from, known, matched: false, typed: message.type === 'text' }, now);
+        return { crm: picked.crm, extra: { reply: picked.reply as Reply | null, events: picked.crm.events ?? null } };
       });
       if (events) void sendEvent(events, brand, message, now);
-      if (!flow || !automationEnabled()) continue;
+      if (!reply || !automationEnabled()) continue;
       const config = brandConfig(numbers, brand);
       if (!config) continue;
-      const id = flow.buttons?.length ? await sendButtons(config, message.from, flow.reply, flow.buttons) : await sendText(config, message.from, flow.reply);
-      await keepSent({ id, direction: 'out', contact: message.from, type: flow.buttons?.length ? 'interactive' : 'text', text: flow.reply, at: new Date(now).toISOString(), phoneNumberId: config.phoneNumberId, status: 'sent' });
+      const id = reply.buttons?.length ? await sendButtons(config, message.from, reply.reply, reply.buttons) : await sendText(config, message.from, reply.reply);
+      await keepSent({ id, direction: 'out', contact: message.from, type: reply.buttons?.length ? 'interactive' : 'text', text: reply.reply, at: new Date(now).toISOString(), phoneNumberId: config.phoneNumberId, status: 'sent' });
     } catch (error) {
       console.error(`whatsapp automation: ${message.id}: ${describeError(error)}`);
     }

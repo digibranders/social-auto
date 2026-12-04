@@ -135,6 +135,25 @@ export interface EventsTarget {
   secret: string;
 }
 
+/** A reply that is not tied to a keyword: the welcome for someone writing for the first time, or the answer when no flow matches. */
+export interface DefaultReply {
+  enabled: boolean;
+  reply: string;
+  buttons?: string[];
+}
+
+export type DefaultKind = 'welcome' | 'fallback';
+
+export interface Defaults {
+  welcome?: DefaultReply;
+  fallback?: DefaultReply;
+  /** When each person last got the no-match reply (phone to ISO time), so one chatty person is not answered over and over. */
+  fallbackAt?: Record<string, string>;
+}
+
+/** A person gets the no-match reply at most once in this long. */
+export const FALLBACK_COOLDOWN_MS = 24 * 3_600_000;
+
 export interface CrmFile {
   contacts: Contact[];
   groups: string[];
@@ -144,6 +163,7 @@ export interface CrmFile {
   enrollments: Enrollment[];
   flows: Flow[];
   links: TrackedLink[];
+  defaults?: Defaults;
   events?: EventsTarget;
 }
 
@@ -232,8 +252,24 @@ export function parseCrmFile(raw: unknown): CrmFile {
       if (!isSendableNumber(phone)) throw new Error(`whatsapp-crm.json: ${w}.phone is not a number`);
       return { id: need(e['id'], w, 'id'), name: need(e['name'], w, 'name'), code: need(e['code'], w, 'code'), phone, text: text(e['text']) ?? '', views: typeof e['views'] === 'number' && e['views'] >= 0 ? e['views'] : 0, createdAt: when(e['createdAt'], w, 'createdAt') };
     }),
+    ...parseDefaults(raw['defaults']),
     ...(isRecord(raw['events']) && text(raw['events']['url']) && text(raw['events']['secret']) ? { events: { url: text(raw['events']['url']) as string, secret: text(raw['events']['secret']) as string } } : {}),
   };
+}
+
+function parseDefaults(raw: unknown): { defaults?: Defaults } {
+  if (!isRecord(raw)) return {};
+  const one = (value: unknown, where: string): DefaultReply | undefined => {
+    if (value === undefined) return undefined;
+    if (!isRecord(value) || !text(value['reply'])) throw new Error(`whatsapp-crm.json: defaults.${where} is not valid`);
+    const buttons = strings(value['buttons']);
+    return { enabled: value['enabled'] === true, reply: text(value['reply']) as string, ...(buttons.length ? { buttons } : {}) };
+  };
+  const welcome = one(raw['welcome'], 'welcome');
+  const fallback = one(raw['fallback'], 'fallback');
+  const seen = isRecord(raw['fallbackAt']) ? Object.fromEntries(Object.entries(raw['fallbackAt']).flatMap(([phone, at]): [string, string][] => (isTime(at) ? [[phone, at]] : []))) : {};
+  if (!welcome && !fallback) return {};
+  return { defaults: { ...(welcome ? { welcome } : {}), ...(fallback ? { fallback } : {}), ...(Object.keys(seen).length ? { fallbackAt: seen } : {}) } };
 }
 
 /* ───────────────────────── contacts and groups ───────────────────────── */
@@ -602,6 +638,69 @@ export function matchFlow(crm: CrmFile, message: string): Flow | null {
   return (
     crm.flows.find((f) => f.enabled && f.keywords.some((k) => new RegExp(`(^|[^\\p{L}\\p{N}])${k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[^\\p{L}\\p{N}])`, 'u').test(words))) ?? null
   );
+}
+
+/* ───────────────────────── default replies ───────────────────────── */
+
+const kindOf = (value: unknown): DefaultKind => {
+  if (value === 'welcome' || value === 'fallback') return value;
+  throw new CrmError('Pick which reply: welcome or no-match.');
+};
+
+/** Saves the words of a default reply. A reply that is new starts off; changing the words of one that is on keeps it on. */
+export function setDefaultReply(crm: CrmFile, input: { kind: unknown; reply: unknown; buttons?: unknown }): CrmFile {
+  const kind = kindOf(input.kind);
+  const reply = text(input.reply);
+  if (!reply) throw new CrmError('Write the reply.');
+  if (reply.length > 1024) throw new CrmError('The reply can be at most 1024 characters.');
+  const buttons = cleanButtons(input.buttons, 20);
+  const current = crm.defaults?.[kind];
+  const saved: DefaultReply = { enabled: current?.enabled === true, reply, ...(buttons.length ? { buttons } : {}) };
+  return { ...crm, defaults: { ...crm.defaults, [kind]: saved } };
+}
+
+export function setDefaultEnabled(crm: CrmFile, kind: unknown, enabled: unknown): CrmFile {
+  const which = kindOf(kind);
+  const current = crm.defaults?.[which];
+  if (!current) throw new CrmError('Write that reply first.', 404);
+  return { ...crm, defaults: { ...crm.defaults, [which]: { ...current, enabled: enabled === true } } };
+}
+
+export function clearDefaultReply(crm: CrmFile, kind: unknown): CrmFile {
+  const which = kindOf(kind);
+  if (!crm.defaults?.[which]) throw new CrmError('That reply is not set.', 404);
+  const { [which]: _gone, ...rest } = crm.defaults;
+  const { defaults: _old, ...others } = crm;
+  return Object.keys(rest).length ? { ...others, defaults: rest } : others;
+}
+
+export interface DefaultSituation {
+  phone: string;
+  /** The sender was already a contact before this message. */
+  known: boolean;
+  /** An enabled flow answers this message. */
+  matched: boolean;
+  /** The message is typed text (a tapped button or a picture is not answered by the no-match reply). */
+  typed: boolean;
+}
+
+/**
+ * Which default reply, if any, answers a message that has just arrived. A flow that matches always wins. Someone new gets the welcome;
+ * a known person who typed something no flow understands gets the no-match reply, but only once a day. The returned document records
+ * that, so it must be saved when a reply is sent.
+ */
+export function pickDefaultReply(crm: CrmFile, situation: DefaultSituation, now: number): { crm: CrmFile; kind: DefaultKind | null; reply: DefaultReply | null } {
+  const none = { crm, kind: null, reply: null };
+  if (situation.matched) return none;
+  const welcome = crm.defaults?.welcome;
+  if (!situation.known) return welcome?.enabled ? { crm, kind: 'welcome', reply: welcome } : none;
+  const fallback = crm.defaults?.fallback;
+  if (!situation.typed || !fallback?.enabled) return none;
+  const last = Date.parse(crm.defaults?.fallbackAt?.[situation.phone] ?? '');
+  if (Number.isFinite(last) && now - last < FALLBACK_COOLDOWN_MS) return none;
+  const recent = Object.entries(crm.defaults?.fallbackAt ?? {}).filter(([, at]) => now - Date.parse(at) < FALLBACK_COOLDOWN_MS);
+  const fallbackAt = { ...Object.fromEntries(recent), [situation.phone]: new Date(now).toISOString() };
+  return { crm: { ...crm, defaults: { ...crm.defaults, fallbackAt } }, kind: 'fallback', reply: fallback };
 }
 
 /** The scheduled campaigns whose time has come and that still have people to reach. */

@@ -83,13 +83,13 @@ test('an action must be signed in, from this site, known, and for a real client;
   assert.deepEqual(JSON.parse(firstCall()?.body ?? '{}'), { brand: 'fynix', action: 'addContact', phone: '919800000001', name: 'Asha' });
 });
 
-test('sending a campaign, or turning on a sequence or a flow, waits for the publishing switch; everything else does not', async () => {
+test('sending a campaign, or turning on a sequence, a flow or a default reply, waits for the publishing switch; everything else does not', async () => {
   delete process.env['SOCIAL_PUBLISHING_ENABLED'];
-  for (const blocked of [{ action: 'sendCampaign', id: 'k1' }, { action: 'runSequences' }, { action: 'setSequenceEnabled', id: 's1', enabled: true }, { action: 'setFlowEnabled', id: 'f1', enabled: true }]) {
+  for (const blocked of [{ action: 'sendCampaign', id: 'k1' }, { action: 'runSequences' }, { action: 'setSequenceEnabled', id: 's1', enabled: true }, { action: 'setFlowEnabled', id: 'f1', enabled: true }, { action: 'setDefaultEnabled', kind: 'welcome', enabled: true }]) {
     assert.equal((await crmPost(post({ brand: 'fynix', ...blocked }))).status, 503, JSON.stringify(blocked));
   }
   assert.deepEqual(asked, []);
-  for (const free of [{ action: 'setSequenceEnabled', id: 's1', enabled: false }, { action: 'setFlowEnabled', id: 'f1', enabled: false }, { action: 'addGroup', name: 'x' }, { action: 'submitTemplate', id: 't1' }, { action: 'syncTemplates' }]) {
+  for (const free of [{ action: 'setSequenceEnabled', id: 's1', enabled: false }, { action: 'setFlowEnabled', id: 'f1', enabled: false }, { action: 'setDefaultEnabled', kind: 'welcome', enabled: false }, { action: 'setDefaultReply', kind: 'welcome', reply: 'Hi', buttons: [] }, { action: 'clearDefaultReply', kind: 'fallback' }, { action: 'addGroup', name: 'x' }, { action: 'submitTemplate', id: 't1' }, { action: 'syncTemplates' }]) {
     assert.equal((await crmPost(post({ brand: 'fynix', ...free }))).status, 200, JSON.stringify(free));
   }
 });

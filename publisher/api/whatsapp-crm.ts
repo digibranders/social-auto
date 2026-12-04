@@ -28,6 +28,7 @@ import {
   createLink,
   deleteLink,
   dueCampaigns,
+  clearDefaultReply,
   createFlow,
   createSequence,
   createTemplate,
@@ -45,6 +46,8 @@ import {
   nextRecipients,
   recordCampaign,
   setContact,
+  setDefaultEnabled,
+  setDefaultReply,
   setFlowEnabled,
   setSequenceEnabled,
   setTemplateStatus,
@@ -95,6 +98,9 @@ const LOCAL_ACTIONS: Record<string, Change> = {
   },
   setFlowEnabled: (crm, b) => ({ crm: setFlowEnabled(crm, b['id'], b['enabled']) }),
   deleteFlow: (crm, b) => ({ crm: deleteFlow(crm, b['id']) }),
+  setDefaultReply: (crm, b) => ({ crm: setDefaultReply(crm, { kind: b['kind'], reply: b['reply'], buttons: b['buttons'] }) }),
+  setDefaultEnabled: (crm, b) => ({ crm: setDefaultEnabled(crm, b['kind'], b['enabled']) }),
+  clearDefaultReply: (crm, b) => ({ crm: clearDefaultReply(crm, b['kind']) }),
   createLink: (crm, b, now) => {
     const made = createLink(crm, { name: b['name'], phone: b['phone'], code: b['code'], text: b['text'] }, now);
     return { crm: made.crm, extra: { id: made.link.id } };

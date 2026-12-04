@@ -38,6 +38,9 @@ const ACTIONS: Record<string, readonly string[]> = {
   createFlow: ['name', 'keywords', 'reply', 'addToGroup', 'buttons'],
   setFlowEnabled: ['id', 'enabled'],
   deleteFlow: ['id'],
+  setDefaultReply: ['kind', 'reply', 'buttons'],
+  setDefaultEnabled: ['kind', 'enabled'],
+  clearDefaultReply: ['kind'],
   createLink: ['name', 'phone', 'code', 'text'],
   deleteLink: ['id'],
   setEvents: ['url'],
@@ -46,7 +49,7 @@ const ACTIONS: Record<string, readonly string[]> = {
 
 /** Actions that start messages to customers (directly, or by turning on something that will). */
 const sends = (action: string, body: Record<string, unknown>): boolean =>
-  action === 'sendCampaign' || action === 'runSequences' || ((action === 'setSequenceEnabled' || action === 'setFlowEnabled') && body['enabled'] === true);
+  action === 'sendCampaign' || action === 'runSequences' || ((action === 'setSequenceEnabled' || action === 'setFlowEnabled' || action === 'setDefaultEnabled') && body['enabled'] === true);
 
 function publisher(): { url: URL; secret: string } | null {
   const target = process.env['EDIT_URL'];
