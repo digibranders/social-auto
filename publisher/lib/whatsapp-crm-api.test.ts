@@ -277,3 +277,22 @@ test('a flow with buttons sends them, a tapped button starts the flow with those
   await ok({ action: 'clearEvents' });
   assert.equal((await (await GET(new Request('https://x/api/whatsapp-crm?brand=brandbasket', { headers: authed }))).json() as any).events, null);
 });
+
+const { GET: qr } = await import('../api/whatsapp-qr.ts');
+
+test('a link\'s QR picture is an SVG or PNG of the link\'s address, and an unknown link has none', async () => {
+  process.env['PUBLIC_ORIGIN'] = 'https://social.example/publisher';
+  const made = await ok({ action: 'createLink', name: 'QR test', phone: '919800000001' });
+  const svg = await qr(new Request(`https://x/api/whatsapp-qr?b=brandbasket&l=${made['id']}`));
+  assert.equal(svg.status, 200);
+  assert.match(svg.headers.get('content-type') ?? '', /image\/svg\+xml/);
+  const text = await svg.text();
+  assert.match(text, /^<\?xml|^<svg/);
+  assert.equal(text.includes('919800000001'), false, 'the number is not in the picture');
+  const png = await qr(new Request(`https://x/api/whatsapp-qr?b=brandbasket&l=${made['id']}&format=png`));
+  assert.equal(png.headers.get('content-type'), 'image/png');
+  assert.deepEqual([...new Uint8Array(await png.arrayBuffer()).slice(0, 4)], [0x89, 0x50, 0x4e, 0x47]);
+  assert.equal((await qr(new Request('https://x/api/whatsapp-qr?b=brandbasket&l=00000000-0000-0000-0000-000000000000'))).status, 404);
+  assert.equal((await qr(new Request('https://x/api/whatsapp-qr?b=../x&l=1'))).status, 404);
+  delete process.env['PUBLIC_ORIGIN'];
+});

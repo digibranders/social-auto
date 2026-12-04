@@ -272,15 +272,18 @@ function linksView(ui: CrmUi): HTMLElement[] {
     button('Create link', 'btn btn-primary', () => void ui.run('createLink', { name: name.value, phone: phone.value, text: words.value, code: code.value || undefined }, 'Link created')),
   );
   const address = (id: string): string => `${window.location.origin}/publisher/api/whatsapp-link?b=${encodeURIComponent(data.brand)}&l=${encodeURIComponent(id)}`;
+  const pictureUrl = (id: string, format: 'svg' | 'png'): string => `/publisher/api/whatsapp-qr?b=${encodeURIComponent(data.brand)}&l=${encodeURIComponent(id)}${format === 'png' ? '&format=png' : ''}`;
+  const picture = (id: string, format: 'svg' | 'png', alt: string): HTMLImageElement => h('img', { src: pictureUrl(id, format), alt, width: '120', height: '120', class: 'qr-img' });
   const rows = data.links.map((l) => [
     h('span', {}, h('b', {}, l.name), h('br'), h('span', { class: 'muted' }, `Code ${l.code} · +${l.phone}`)),
     shown(address(l.id), `Address of ${l.name}`),
     text(`${l.views} views · ${l.messages} messages from ${l.people} people${l.views > 0 ? ` · ${Math.round((l.people / l.views) * 100)}% wrote` : ''}`),
+    h('span', { class: 'qr-cell' }, picture(l.id, 'svg', `QR code for ${l.name}`), h('a', { class: 'btn', href: pictureUrl(l.id, 'png'), download: `whatsapp-qr-${l.code.toLowerCase()}.png` }, 'Download PNG'), h('a', { class: 'btn', href: pictureUrl(l.id, 'svg'), download: `whatsapp-qr-${l.code.toLowerCase()}.svg` }, 'Download SVG')),
     h('span', { class: 'c-row' }, button('Copy', 'btn', () => void navigator.clipboard?.writeText(address(l.id)).then(() => window.alert('Copied.'))), button('Delete', 'btn', () => confirmed(`Delete the link "${l.name}"? Anyone using it will see that it is not active.`, () => void ui.run('deleteLink', { id: l.id }, 'Link deleted')))),
   ]);
   return [
     create,
-    card(`Tracked links (${data.links.length})`, h('p', { class: 'muted' }, 'To make a QR code, paste the address into any QR generator (the address is permanent, so a printed code keeps working). Views also count people who preview the link, so treat them as a little high.'), rows.length === 0 ? empty('No links yet.') : table(['Link', 'Address', 'Results', ''], rows)),
+    card(`Tracked links (${data.links.length})`, h('p', { class: 'muted' }, 'Scan the QR code to test it. It holds the link\'s address, which is permanent, so a printed code keeps working. Views also count people whose phone previews the link, so treat them as a little high.'), rows.length === 0 ? empty('No links yet.') : table(['Link', 'Address', 'Results', 'QR code', ''], rows)),
   ];
 }
 
