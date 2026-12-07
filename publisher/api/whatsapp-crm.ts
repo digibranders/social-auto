@@ -61,7 +61,7 @@ import {
 } from '../lib/whatsapp-crm.js';
 import { createFlowGraph, deleteFlowGraph, FlowProblemsError, publishFlowGraph, reorderFlowGraphs, saveFlowGraph, unpublishFlowGraph, validateFlowGraph } from '../lib/whatsapp-flow-edit.js';
 import { activeSessionCounts } from '../lib/whatsapp-flows-run.js';
-import { keepSent } from '../lib/whatsapp-keep.js';
+import { keepSent, sendAndKeep } from '../lib/whatsapp-keep.js';
 import { BRAND, brandConfig } from '../lib/whatsapp-numbers.js';
 import { fetchTemplates, isTokenError, leadCounts, sendTemplate, submitTemplate, TOKEN_EXPIRED_MESSAGE, type WhatsAppConfig } from '../lib/whatsapp.js';
 import { scopeMessages } from '../lib/whatsapp-numbers.js';
@@ -280,8 +280,8 @@ export async function runSequences(brand: string, config: WhatsAppConfig, now: n
       const template = templateById(file, step.templateId);
       if (template.status !== 'approved') continue;
       const params = fillParams(template, step.params, contact);
-      const id = await sendTemplate(config, contact.phone, template.name, template.language, params);
-      await keepSent({ id, direction: 'out', contact: contact.phone, type: 'template', text: `[template: ${template.name}] ${template.body.replace(/\{\{(\d+)\}\}/g, (_m, n: string) => params[Number(n) - 1] ?? '')}`, at: new Date(now).toISOString(), phoneNumberId: config.phoneNumberId, status: 'sent' });
+      const words = `[template: ${template.name}] ${template.body.replace(/\{\{(\d+)\}\}/g, (_m, n: string) => params[Number(n) - 1] ?? '')}`;
+      await sendAndKeep({ direction: 'out', contact: contact.phone, type: 'template', text: words, at: new Date(now).toISOString(), phoneNumberId: config.phoneNumberId }, () => sendTemplate(config, contact.phone, template.name, template.language, params));
       sent++;
       room--;
     } catch (error) {

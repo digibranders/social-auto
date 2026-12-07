@@ -22,6 +22,8 @@ export interface WhatsAppConversationView {
   lastText: string;
   lastAt: string;
   lastDirection: WhatsAppDirection;
+  /** True when the last message is one of ours that was not delivered, so the person has not been answered. */
+  lastFailed: boolean;
   /** Whether a free-form reply is allowed now: the customer wrote within the last 24 hours. */
   windowOpen: boolean;
   windowLeftMs: number;
@@ -110,7 +112,7 @@ export function parseWhatsApp(raw: unknown): WhatsAppData {
     const last = object(c['last']);
     const dir = direction(last['direction']);
     if (typeof c['contact'] !== 'string' || !dir || !isTime(last['at'])) return [];
-    return [{ contact: c['contact'], name: optional(c['name']), lastText: text(last['text']), lastAt: last['at'], lastDirection: dir, windowOpen: c['windowOpen'] === true, windowLeftMs: count(c['windowLeftMs']), status: c['status'] === 'resolved' ? 'resolved' : 'open', assignee: optional(c['assignee']) }];
+    return [{ contact: c['contact'], name: optional(c['name']), lastText: text(last['text']), lastAt: last['at'], lastDirection: dir, lastFailed: dir === 'out' && delivery(last['status']) === 'failed', windowOpen: c['windowOpen'] === true, windowLeftMs: count(c['windowLeftMs']), status: c['status'] === 'resolved' ? 'resolved' : 'open', assignee: optional(c['assignee']) }];
   });
 
   const quickReplies = list(body['quickReplies']).flatMap((x): WhatsAppQuickReplyView[] => {

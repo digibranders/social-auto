@@ -247,7 +247,7 @@ export function whatsappPage(ctx: WhatsAppContext, section: WhatsAppSection, cho
                 'span',
                 { class: 'cell-tight' },
                 h('span', { class: 'in-who' }, whoLabel(c.contact, c.name)),
-                h('span', { class: 'in-snip' }, snippetOf(c.lastText, c.lastDirection)),
+                h('span', { class: `in-snip${c.lastFailed ? ' failed' : ''}` }, snippetOf(c.lastText, c.lastDirection, c.lastFailed)),
                 c.assignee ? h('span', { class: 'in-post' }, `With ${c.assignee}`) : null,
               ),
               h('span', { class: 'in-side' }, agoLabel(c.lastAt, now), h('span', { class: `pill ${c.status === 'resolved' ? 'state-published' : c.windowOpen ? 'state-published' : 'state-due'}` }, c.status === 'resolved' ? 'Resolved' : windowLabel(c.windowLeftMs))),
@@ -472,7 +472,7 @@ export function whatsappPage(ctx: WhatsAppContext, section: WhatsAppSection, cho
         ...messages.map((m) =>
           h(
             'div',
-            { class: `msg${m.direction === 'out' ? ' mine' : ''}` },
+            { class: `msg${m.direction === 'out' ? ' mine' : ''}${m.status === 'failed' ? ' failed' : ''}` },
             avatar(m.direction === 'out' ? 'You' : who),
             h('div', { class: 'bubble' }, h('div', { class: 'by' }, m.direction === 'out' ? 'You' : who, h('span', {}, sinceLabel(m.at, now))), h('p', {}, m.text), deliveryLabel(m) ? h('small', { class: 'muted' }, deliveryLabel(m)) : null),
           ),
