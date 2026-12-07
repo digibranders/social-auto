@@ -60,6 +60,7 @@ test('the quality rating is put in words, and an unknown one is shown as it came
 test('a conversation\'s line is flattened, and ours starts with "You:"', () => {
   assert.equal(snippetOf('Hello\n  there   friend', 'in'), 'Hello there friend');
   assert.equal(snippetOf(' Thanks! ', 'out'), 'You: Thanks!');
+  assert.equal(snippetOf('Welcome!', 'out', true), 'Not delivered: Welcome!');
 });
 
 test('each conversation shows in the tabs it belongs to: resolved ones only in Resolved, open ones in Open, and in Mine or Unassigned by who has them', () => {

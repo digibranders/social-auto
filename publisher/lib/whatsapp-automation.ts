@@ -10,7 +10,7 @@ import { changeCrm, runDueCampaigns, runSequences } from '../api/whatsapp-crm.js
 import { decrypt, parseKey } from './crypto.js';
 import { describeError } from './http.js';
 import { loadWhatsAppCrm, loadWhatsAppNumbers } from './store.js';
-import { keepSent } from './whatsapp-keep.js';
+import { sendAndKeep } from './whatsapp-keep.js';
 import { addContact, applyMetaStatuses, matchFlow, pickDefaultReply, setContact, type EventsTarget } from './whatsapp-crm.js';
 import { brandConfig, brandOfNumber, type NumbersFile } from './whatsapp-numbers.js';
 import { executeFlowPlan, planFlowRun, runDueFlowTimers, type IncomingPlan } from './whatsapp-flows-run.js';
@@ -63,8 +63,9 @@ export async function onIncoming(messages: readonly IncomingMessage[], now: numb
         continue;
       }
       if (!reply) continue;
-      const id = reply.buttons?.length ? await sendButtons(config, message.from, reply.reply, reply.buttons) : await sendText(config, message.from, reply.reply);
-      await keepSent({ id, direction: 'out', contact: message.from, type: reply.buttons?.length ? 'interactive' : 'text', text: reply.reply, at: new Date(now).toISOString(), phoneNumberId: config.phoneNumberId, status: 'sent' });
+      await sendAndKeep({ direction: 'out', contact: message.from, type: reply.buttons?.length ? 'interactive' : 'text', text: reply.reply, at: new Date(now).toISOString(), phoneNumberId: config.phoneNumberId }, () =>
+        reply.buttons?.length ? sendButtons(config, message.from, reply.reply, reply.buttons) : sendText(config, message.from, reply.reply),
+      );
     } catch (error) {
       console.error(`whatsapp automation: ${message.id}: ${describeError(error)}`);
     }

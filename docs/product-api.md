@@ -93,7 +93,7 @@ A customer's own WhatsApp number, with her contacts, templates, campaigns, seque
 **Reading** (`GET /api/v1/whatsapp?externalId=`):
 - `view=overview` (default) answers `{connected, setup, usage: {sentToday, cap}, contacts, groups, templates, campaigns, sequences, flows, links, defaults, stats, leads, events}`. `connected` is true when a number that can send is saved. `usage` is the template messages sent today (UTC) against the daily limit (`WHATSAPP_DAILY_CAP`, default 250). `stats` is delivered and read counts for each campaign (by id); `leads` counts, for each link code, the messages and people it brought.
 - `view=chats` answers `{setup, number, conversations, quickReplies, leads}`: `conversations` newest first, each with `contact`, `name`, the last message, `windowOpen` and `windowLeftMs` (the 24-hour reply window), `status` (`open` or `resolved`) and `assignee`. `check=1` also asks Meta for the number's name and quality rating.
-- `view=chat&contact=919800000001` answers `{contact, messages}` (the newest messages of that person).
+- `view=chat&contact=919800000001` answers `{contact, messages}` (the newest messages of that person). A message of ours has `status` (`sent`, `delivered`, `read` or `failed`); a `failed` one should be shown as not delivered, with its `error` (the reason in words). An automatic reply that could not be sent is listed this way, with an `id` starting `failed-`.
 - `view=signup` answers `{appId, configId, graphVersion}`: what the Meta popup needs on the product's page (`503 SERVICE_UNAVAILABLE` until it is set up on the server).
 
 **Doing** (`POST /api/v1/whatsapp {externalId, action, ...}`, `X-Social-Actor` required, answers `{ok: true, ...}`):

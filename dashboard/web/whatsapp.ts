@@ -74,10 +74,11 @@ export function qualityLabel(rating: string | null): string {
   }
 }
 
-/** The text under a conversation's name: the last message, with "You:" in front of one we sent. */
-export function snippetOf(text: string, direction: 'in' | 'out'): string {
+/** The text under a conversation's name: the last message, with "You:" in front of one we sent, or saying that it was not delivered. */
+export function snippetOf(text: string, direction: 'in' | 'out', failed = false): string {
   const flat = text.replace(/\s+/g, ' ').trim();
-  return direction === 'out' ? `You: ${flat}` : flat;
+  if (direction === 'in') return flat;
+  return failed ? `Not delivered: ${flat}` : `You: ${flat}`;
 }
 
 export type ChatTab = 'open' | 'mine' | 'unassigned' | 'resolved';
