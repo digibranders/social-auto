@@ -16,7 +16,7 @@ import { addSent, capLeft, dailyCap, setContact, templateById, type CrmFile } fr
 import { countByFlow, putSession, sessionOf } from './whatsapp-flow-sessions.js';
 import { advance, isExpired, matchGraph, startRun, type FlowAction, type FlowSession, type RunResult } from './whatsapp-flows.js';
 import type { FlowGraph } from './whatsapp-flow-model.js';
-import { keepSent } from './whatsapp-keep.js';
+import { sendAndKeep } from './whatsapp-keep.js';
 import { assignChat } from './whatsapp-team.js';
 import { isTokenError, sendButtons, sendTemplate, sendText, windowLeftMs, type IncomingMessage, type WhatsAppConfig } from './whatsapp.js';
 
@@ -92,13 +92,11 @@ async function perform(brand: string, config: WhatsAppConfig, contact: string, a
   for (const action of actions) {
     switch (action.kind) {
       case 'text': {
-        const id = await sendText(config, contact, action.text);
-        await keepSent({ id, direction: 'out', contact, type: 'text', text: action.text, at: new Date(now).toISOString(), phoneNumberId: config.phoneNumberId, status: 'sent' });
+        await sendAndKeep({ direction: 'out', contact, type: 'text', text: action.text, at: new Date(now).toISOString(), phoneNumberId: config.phoneNumberId }, () => sendText(config, contact, action.text));
         break;
       }
       case 'buttons': {
-        const id = await sendButtons(config, contact, action.text, action.buttons);
-        await keepSent({ id, direction: 'out', contact, type: 'interactive', text: action.text, at: new Date(now).toISOString(), phoneNumberId: config.phoneNumberId, status: 'sent' });
+        await sendAndKeep({ direction: 'out', contact, type: 'interactive', text: action.text, at: new Date(now).toISOString(), phoneNumberId: config.phoneNumberId }, () => sendButtons(config, contact, action.text, action.buttons));
         break;
       }
       case 'template': {
@@ -111,10 +109,10 @@ async function perform(brand: string, config: WhatsAppConfig, contact: string, a
         }
         if (template.status !== 'approved') throw new RunStop(`the template "${template.name}" is not approved`);
         if (capLeft(file, dailyCap(), now) - templatesSent < 1) throw new RunStop("today's limit of template messages is reached");
-        const id = await sendTemplate(config, contact, template.name, template.language, action.params);
+        const words = `[template: ${template.name}] ${template.body.replace(/\{\{(\d+)\}\}/g, (_m, n: string) => action.params[Number(n) - 1] ?? '')}`;
+        await sendAndKeep({ direction: 'out', contact, type: 'template', text: words, at: new Date(now).toISOString(), phoneNumberId: config.phoneNumberId }, () => sendTemplate(config, contact, template.name, template.language, action.params));
         templatesSent++;
         await changeCrm(brand, (crm) => ({ crm: addSent(crm, 1, now), extra: null }));
-        await keepSent({ id, direction: 'out', contact, type: 'template', text: `[template: ${template.name}] ${template.body.replace(/\{\{(\d+)\}\}/g, (_m, n: string) => action.params[Number(n) - 1] ?? '')}`, at: new Date(now).toISOString(), phoneNumberId: config.phoneNumberId, status: 'sent' });
         break;
       }
       case 'group':

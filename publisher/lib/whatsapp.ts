@@ -258,6 +258,15 @@ export function addSent(file: WhatsAppFile, message: WhatsAppMessage): WhatsAppF
   return file.messages.some((m) => m.id === message.id) ? file : { messages: keepNewest([...file.messages, message]) };
 }
 
+/**
+ * Adds a message that could not be sent, so the chat does not look answered. A waiting run is retried by the timer, so the same
+ * failure is kept once: nothing is added while the last thing for this person is that same message, already failed.
+ */
+export function addFailed(file: WhatsAppFile, message: WhatsAppMessage): WhatsAppFile {
+  const last = file.messages.findLast((m) => m.contact === message.contact && m.phoneNumberId === message.phoneNumberId);
+  return last?.direction === 'out' && last.status === 'failed' && last.text === message.text ? file : addSent(file, message);
+}
+
 const keepNewest = (messages: WhatsAppMessage[]): WhatsAppMessage[] =>
   [...messages].sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).slice(-MAX_STORED_MESSAGES);
 
@@ -348,14 +357,40 @@ export function whatsappConfig(env: NodeJS.ProcessEnv = process.env): WhatsAppCo
 export const whatsappGraph = (): string => `${process.env['WHATSAPP_GRAPH_URL'] ?? 'https://graph.facebook.com'}/v23.0`;
 
 export class WhatsAppApiError extends Error {
+  /** What Meta said, short enough to show under a message in the chat. */
+  readonly reason: string;
+
   constructor(step: string, detail: string) {
     super(`WhatsApp ${step} failed: ${detail.slice(0, 400)}`);
     this.name = 'WhatsAppApiError';
+    this.reason = reasonOf(detail);
   }
+}
+
+/** Meta's error object as one line (its message and details); a plain sentence of ours is kept as it is. */
+function reasonOf(detail: string): string {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(detail);
+  } catch {
+    return detail.slice(0, 300);
+  }
+  if (!isRecord(parsed)) return 'WhatsApp refused it.';
+  const data = parsed['error_data'];
+  const said = [asString(parsed['message']), isRecord(data) ? asString(data['details']) : null].filter(Boolean).join(': ');
+  return said ? said.slice(0, 300) : 'WhatsApp refused it.';
 }
 
 /** Meta answers a token that has expired, been revoked or is wrong with code 190. */
 export const isTokenError = (error: unknown): boolean => error instanceof WhatsAppApiError && /"code"\s*:\s*190\b/.test(error.message);
+
+/** Why a send did not work, in words for the person reading the chat. A lost connection is not a refusal: Meta may still have taken the message. */
+export function sendFailureReason(error: unknown): string {
+  if (isTokenError(error)) return 'The WhatsApp access token has expired or is no longer valid.';
+  if (error instanceof WhatsAppApiError) return error.reason;
+  if (error instanceof TypeError || (error instanceof Error && error.name === 'TimeoutError')) return 'No answer from WhatsApp, so it may not have been sent.';
+  return error instanceof Error ? error.message.slice(0, 300) : 'It could not be sent.';
+}
 
 export const TOKEN_EXPIRED_MESSAGE =
   'The WhatsApp access token has expired or is no longer valid. Make a new one (Meta Business Settings, System users, Generate token), put it in WHATSAPP_ACCESS_TOKEN on the server and restart the publisher. Nothing was sent.';
