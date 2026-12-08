@@ -1401,7 +1401,7 @@ function screen(): HTMLElement {
   }
   // The flow builder is its own window over the page (see flow-builder-page.ts); nothing is drawn underneath it.
   if (route.page === 'whatsapp' && route.flowId) return h('div', { class: 'panel-body' });
-  if (route.page === 'whatsapp') return whatsappPage({ load: loadWhatsApp, send: sendWhatsApp, act: actWhatsApp, loadCrm: loadWhatsAppCrm, crm: actWhatsAppCrm }, route.section, route.brand, (section, brand) => go({ page: 'whatsapp', section, brand }));
+  if (route.page === 'whatsapp') return whatsappPage({ load: loadWhatsApp, send: sendWhatsApp, act: actWhatsApp, loadCrm: loadWhatsAppCrm, crm: actWhatsAppCrm }, route.section, route.brand, (section, brand) => go({ page: 'whatsapp', section, brand }), route.notice ?? null);
   if (route.page === 'inbox') {
     if (!data) return h('p', { class: 'empty' }, state.error ? 'Could not load the clients.' : 'Loading…');
     const withComments = summarizeClients(data, Date.now()).filter((c) => c.channels.some((ch) => ch.platform === 'instagram' || ch.platform === 'facebook')).map((c) => ({ brand: c.brand, label: c.label }));

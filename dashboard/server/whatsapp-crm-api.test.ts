@@ -135,3 +135,23 @@ test('visual flows: read strictly with their active people, the flow actions are
   assert.equal(refused.status, 409);
   assert.deepEqual(await refused.json(), { error: 'This flow cannot go live yet.', problems: ['Send Text has no message.'] });
 });
+
+test('connectors: the actions are allowed with only their fields, the saved header value is never echoed, and the address and sheet come back only for their actions', async () => {
+  answer = { status: 200, body: { ok: true, id: 'c9', url: 'https://accounts.example/auth', sheet: 'Leads', secret: 'leak', headerValue: 'leak' } };
+  const added = await crmPost(post({ brand: 'fynix', action: 'addHttpAuth', label: 'CRM', headerName: 'Authorization', headerValue: 'Bearer abc', evil: 'x' }));
+  assert.deepEqual(await added.json(), { ok: true, id: 'c9' });
+  assert.deepEqual(JSON.parse(firstCall()?.body ?? '{}'), { brand: 'fynix', action: 'addHttpAuth', label: 'CRM', headerName: 'Authorization', headerValue: 'Bearer abc' });
+  assert.deepEqual(await (await crmPost(post({ brand: 'fynix', action: 'googleSheetsConnectUrl', connectionId: 'c1' }))).json(), { ok: true, id: 'c9', url: 'https://accounts.example/auth' });
+  assert.deepEqual(await (await crmPost(post({ brand: 'fynix', action: 'createSheet', connectionId: 'c1', title: 'Leads', headers: ['Name'] }))).json(), { ok: true, id: 'c9', url: 'https://accounts.example/auth', sheet: 'Leads' });
+  for (const free of [{ action: 'renameConnection', id: 'c1', label: 'New' }, { action: 'removeConnection', id: 'c1' }]) {
+    const out = await (await crmPost(post({ brand: 'fynix', ...free }))).json();
+    assert.deepEqual(out, { ok: true, id: 'c9' }, JSON.stringify(free));
+  }
+});
+
+test('removing a connection that flows use is refused with the flow names', async () => {
+  answer = { status: 409, body: { error: 'This connection is used by flows.', problems: ['Order', 'Lead'] } };
+  const refused = await crmPost(post({ brand: 'fynix', action: 'removeConnection', id: 'c1' }));
+  assert.equal(refused.status, 409);
+  assert.deepEqual(((await refused.json()) as { problems: string[] }).problems, ['Order', 'Lead']);
+});

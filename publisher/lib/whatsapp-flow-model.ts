@@ -35,6 +35,9 @@ export const NODE_TYPES = [
   'delay',
   'updateContact',
   'assignToAgent',
+  'httpRequest',
+  'sheetsAddRow',
+  'sheetsLookup',
   'jumpTo',
   'end',
 ] as const;
@@ -59,9 +62,29 @@ export const NODE_TITLES: Record<NodeType, string> = {
   delay: 'Delay',
   updateContact: 'Update Contact',
   assignToAgent: 'Assign to Agent',
+  httpRequest: 'Web Request',
+  sheetsAddRow: 'Add Row to Sheet',
+  sheetsLookup: 'Find Row in Sheet',
   jumpTo: 'Jump To',
   end: 'End',
 };
+
+export const HTTP_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as const;
+export type HttpMethod = (typeof HTTP_METHODS)[number];
+export const MAX_HTTP_BODY = 4000;
+export const MAX_SAVE_ANSWERS = 5;
+export const MAX_SHEET_VALUES = 20;
+export const MAX_SHEET_RETURNS = 5;
+/** A part of a web answer kept in a variable, found by a path such as data.id. */
+export interface SaveAnswer {
+  variable: string;
+  path: string;
+}
+/** A cell of a found row kept in a variable. */
+export interface SheetReturn {
+  variable: string;
+  column: string;
+}
 
 export type AskKind = 'askText' | 'askNumber' | 'askEmail' | 'askPhone';
 export const ASK_TYPES: readonly AskKind[] = ['askText', 'askNumber', 'askEmail', 'askPhone'];
@@ -79,6 +102,9 @@ export type FlowNodeConfig =
   | { type: 'delay'; minutes: number }
   | { type: 'updateContact'; addToGroup: string; name: string }
   | { type: 'assignToAgent'; assignee: string }
+  | { type: 'httpRequest'; method: HttpMethod; url: string; connectionId: string; body: string; saveAs: SaveAnswer[] }
+  | { type: 'sheetsAddRow'; connectionId: string; spreadsheetId: string; sheet: string; values: string[] }
+  | { type: 'sheetsLookup'; connectionId: string; spreadsheetId: string; sheet: string; column: string; value: string; returns: SheetReturn[] }
   | { type: 'jumpTo'; nodeId: string }
   | { type: 'end' };
 
@@ -158,6 +184,18 @@ export function portsOf(node: Pick<FlowNode, 'type' | 'config'>): Port[] {
         { id: 'true', label: 'true', tone: 'ok', branch: true },
         { id: 'false', label: 'false', tone: 'bad', branch: true },
       ];
+    case 'httpRequest':
+    case 'sheetsAddRow':
+      return [
+        { id: 'success', label: 'success', tone: 'ok', branch: false },
+        { id: 'failed', label: 'failed', tone: 'bad', branch: false },
+      ];
+    case 'sheetsLookup':
+      return [
+        { id: 'found', label: 'found', tone: 'ok', branch: false },
+        { id: 'notFound', label: 'not found', tone: 'bad', branch: false },
+        { id: 'failed', label: 'failed', tone: 'bad', branch: false },
+      ];
     case 'jumpTo':
     case 'end':
       return [];
@@ -225,9 +263,45 @@ export function readConfig(type: NodeType, raw: unknown, where: string): Record<
       return { addToGroup: str(c['addToGroup'], `${where}: the group`, 40).trim(), name: str(c['name'], `${where}: the name`, 80).trim() };
     case 'assignToAgent':
       return { assignee: str(c['assignee'], `${where}: the person`, 40).trim() };
+    case 'httpRequest': {
+      const method = c['method'] === undefined || c['method'] === null ? 'GET' : c['method'];
+      if (typeof method !== 'string' || !(HTTP_METHODS as readonly string[]).includes(method)) throw new FlowShapeError(`${where}: the method is not known`);
+      return {
+        method,
+        url: str(c['url'], `${where}: the web address`, 2000).trim(),
+        connectionId: str(c['connectionId'], `${where}: the saved header`, 80).trim(),
+        body: str(c['body'], `${where}: the body`, MAX_HTTP_BODY),
+        saveAs: pairList(c['saveAs'], MAX_SAVE_ANSWERS, `${where}: the saved answers`, 'path', 100),
+      };
+    }
+    case 'sheetsAddRow': {
+      const values = c['values'] === undefined || c['values'] === null ? [] : c['values'];
+      if (!Array.isArray(values) || values.length > MAX_SHEET_VALUES) throw new FlowShapeError(`${where}: the cell values must be a list of at most ${MAX_SHEET_VALUES}`);
+      return { ...sheetBase(c, where), values: values.map((v, i) => str(v, `${where}: cell value ${i + 1}`, 500)) };
+    }
+    case 'sheetsLookup':
+      return { ...sheetBase(c, where), column: str(c['column'], `${where}: the column`, 3).trim().toUpperCase(), value: str(c['value'], `${where}: the value`, 500), returns: pairList(c['returns'], MAX_SHEET_RETURNS, `${where}: the values to keep`, 'column', 3) };
     case 'jumpTo':
       return { nodeId: str(c['nodeId'], `${where}: the step`, 40).trim() };
   }
+}
+
+const sheetBase = (c: Record<string, unknown>, where: string): { connectionId: string; spreadsheetId: string; sheet: string } => ({
+  connectionId: str(c['connectionId'], `${where}: the Google account`, 80).trim(),
+  spreadsheetId: str(c['spreadsheetId'], `${where}: the sheet`, 120).trim(),
+  sheet: str(c['sheet'], `${where}: the tab`, 100).trim(),
+});
+
+/** A list of {variable, <second>} pairs, each part text of a size. */
+function pairList<K extends 'path' | 'column'>(value: unknown, max: number, where: string, second: K, secondMax: number): Array<{ variable: string } & Record<K, string>> {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value) || value.length > max) throw new FlowShapeError(`${where} must be a list of at most ${max}`);
+  return value.map((entry, i) => {
+    if (!isRecord(entry)) throw new FlowShapeError(`${where}: entry ${i + 1} must be an object`);
+    const variable = str(entry['variable'], `${where}: variable ${i + 1}`, 30).trim();
+    const other = str(entry[second], `${where}: ${second} ${i + 1}`, secondMax).trim();
+    return { variable, [second]: second === 'column' ? other.toUpperCase() : other } as { variable: string } & Record<K, string>;
+  });
 }
 
 const coordinate = (value: unknown, where: string): number => {
@@ -327,3 +401,4 @@ const cfgText = (node: FlowNode, key: string): string => (typeof node.config[key
 export const cfgString = cfgText;
 export const cfgButtons = (node: FlowNode): string[] => (Array.isArray(node.config['buttons']) ? (node.config['buttons'] as unknown[]).filter((b): b is string => typeof b === 'string') : []);
 export const cfgParams = (node: FlowNode): string[] => (Array.isArray(node.config['params']) ? (node.config['params'] as unknown[]).filter((b): b is string => typeof b === 'string') : []);
+export const cfgList = (node: FlowNode, key: string): string[] => (Array.isArray(node.config[key]) ? (node.config[key] as unknown[]).filter((b): b is string => typeof b === 'string') : []);
