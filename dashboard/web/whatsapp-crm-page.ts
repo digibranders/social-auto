@@ -3,17 +3,23 @@
  * plain forms and lists; nothing is sent to a customer without a confirmation, and every change goes through `ui.run`.
  */
 import type { CrmData, CrmTemplate, OptIn } from '../shared/whatsapp-crm.ts';
+import { connectorsView } from './connectors-page.ts';
 import { flowGraphList } from './flow-list.ts';
+import type { ConnectNotice } from './route.ts';
 import { button, h } from './ui.ts';
 
-export type CrmSection = 'contacts' | 'templates' | 'campaigns' | 'sequences' | 'flows' | 'links';
-export const CRM_SECTIONS: readonly CrmSection[] = ['contacts', 'templates', 'campaigns', 'sequences', 'flows', 'links'];
+export type CrmSection = 'contacts' | 'templates' | 'campaigns' | 'sequences' | 'flows' | 'links' | 'connectors';
+export const CRM_SECTIONS: readonly CrmSection[] = ['contacts', 'templates', 'campaigns', 'sequences', 'flows', 'links', 'connectors'];
 export const isCrmSection = (value: string): value is CrmSection => (CRM_SECTIONS as readonly string[]).includes(value);
 
 export interface CrmUi {
   data: CrmData;
   /** Runs an action for the client and shows `done` when it worked; resolves to the facts the publisher gave back, or null when it failed (the reason was shown). */
   run(action: string, payload: Record<string, unknown>, done: string): Promise<Record<string, unknown> | null>;
+  /** The client the data belongs to, what the Google page told the person on the way back, and a way to read the book again (the Connectors section). */
+  brand?: string;
+  notice?: ConnectNotice | null;
+  reload?: () => Promise<void>;
 }
 
 const OPT_LABEL: Record<OptIn, string> = { yes: 'Agreed', no: 'Declined', unknown: 'Not recorded' };
@@ -347,5 +353,7 @@ export function crmSection(section: CrmSection, ui: CrmUi, redraw: () => void): 
       return flowsView(ui);
     case 'links':
       return linksView(ui);
+    case 'connectors':
+      return connectorsView({ data: ui.data, brand: ui.brand ?? ui.data.brand, notice: ui.notice ?? null, reload: ui.reload ?? (async () => redraw()) }, redraw);
   }
 }

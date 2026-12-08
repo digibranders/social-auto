@@ -79,6 +79,9 @@ test('each conversation shows in the tabs it belongs to: resolved ones only in R
 test('the second menu lists every WhatsApp section once, in the order of the addresses', () => {
   assert.deepEqual(WA_MENU.map((entry) => entry.section), [...WA_SECTIONS]);
   assert.ok(WA_MENU.every((entry) => entry.label.trim() !== ''));
+  const order = WA_MENU.map((entry) => entry.section);
+  assert.equal(order.indexOf('connectors'), order.indexOf('developers') + 1, 'Connectors comes right after Developers');
+  assert.equal(order.indexOf('settings'), order.indexOf('connectors') + 1, 'and before Settings');
 });
 
 test('the callback address for Meta is this site\'s own, with no doubled slash', () => {

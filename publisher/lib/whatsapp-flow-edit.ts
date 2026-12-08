@@ -19,7 +19,7 @@ export class FlowProblemsError extends CrmError {
 
 const graphs = (crm: CrmFile): FlowGraph[] => crm.flowGraphs ?? [];
 const withGraphs = (crm: CrmFile, list: FlowGraph[]): CrmFile => ({ ...crm, flowGraphs: list });
-const contextOf = (crm: CrmFile): ValidationContext => ({ templates: crm.templates, groups: crm.groups });
+const contextOf = (crm: CrmFile, connections?: ValidationContext['connections']): ValidationContext => ({ templates: crm.templates, groups: crm.groups, ...(connections ? { connections } : {}) });
 
 export function flowGraphById(crm: CrmFile, id: unknown): FlowGraph {
   const found = typeof id === 'string' ? graphs(crm).find((f) => f.id === id) : undefined;
@@ -58,14 +58,15 @@ export function saveFlowGraph(crm: CrmFile, input: { id: unknown; name: unknown;
   return { crm: replace(crm, flow), flow };
 }
 
-export function validateFlowGraph(crm: CrmFile, id: unknown): { problems: string[]; nodes: string[] } {
+export function validateFlowGraph(crm: CrmFile, id: unknown, connections?: ValidationContext['connections']): { problems: string[]; nodes: string[] } {
   const flow = flowGraphById(crm, id);
-  return { problems: validateFlow(flow, contextOf(crm)), nodes: problemNodeIds(flow, contextOf(crm)) };
+  return { problems: validateFlow(flow, contextOf(crm, connections)), nodes: problemNodeIds(flow, contextOf(crm, connections)) };
 }
 
-export function publishFlowGraph(crm: CrmFile, id: unknown): CrmFile {
+/** `connections` is the client's saved connections (kept apart from the customer book); when given, a step that uses one that is gone or needs reconnecting blocks publishing. */
+export function publishFlowGraph(crm: CrmFile, id: unknown, connections?: ValidationContext['connections']): CrmFile {
   const flow = flowGraphById(crm, id);
-  const problems = validateFlow(flow, contextOf(crm));
+  const problems = validateFlow(flow, contextOf(crm, connections));
   if (problems.length) throw new FlowProblemsError(problems);
   return replace(crm, { ...flow, status: 'active' });
 }

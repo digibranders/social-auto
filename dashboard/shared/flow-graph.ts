@@ -3,7 +3,7 @@
  * sends. This mirrors publisher/lib/whatsapp-flow-model.ts (the publisher is the authority and checks everything again on save).
  */
 
-export const NODE_TYPES = ['start', 'sendText', 'sendButtons', 'sendTemplate', 'askText', 'askNumber', 'askEmail', 'askPhone', 'askButtonOption', 'condition', 'setVariable', 'delay', 'updateContact', 'assignToAgent', 'jumpTo', 'end'] as const;
+export const NODE_TYPES = ['start', 'sendText', 'sendButtons', 'sendTemplate', 'askText', 'askNumber', 'askEmail', 'askPhone', 'askButtonOption', 'condition', 'setVariable', 'delay', 'updateContact', 'assignToAgent', 'jumpTo', 'end', 'httpRequest', 'sheetsAddRow', 'sheetsLookup'] as const;
 export type NodeType = (typeof NODE_TYPES)[number];
 
 export const CONDITION_OPS = ['equals', 'notEquals', 'contains', 'isEmpty', 'greaterThan', 'lessThan'] as const;
@@ -50,6 +50,10 @@ export interface Port {
 }
 
 export const MAX_NODES = 60;
+export const HTTP_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as const;
+export const MAX_SAVE_ANSWERS = 5;
+export const MAX_SHEET_VALUES = 20;
+export const MAX_HTTP_BODY = 4000;
 export const MAX_BUTTONS = 3;
 export const MAX_BUTTON_LENGTH = 20;
 
@@ -75,6 +79,18 @@ export function portsOf(node: Pick<GraphNode, 'type' | 'config'>): Port[] {
       return [
         { id: 'true', label: 'true', tone: 'ok', branch: true },
         { id: 'false', label: 'false', tone: 'bad', branch: true },
+      ];
+    case 'httpRequest':
+    case 'sheetsAddRow':
+      return [
+        { id: 'success', label: 'success', tone: 'ok', branch: false },
+        { id: 'failed', label: 'failed', tone: 'bad', branch: false },
+      ];
+    case 'sheetsLookup':
+      return [
+        { id: 'found', label: 'found', tone: 'ok', branch: false },
+        { id: 'notFound', label: 'not found', tone: 'bad', branch: false },
+        { id: 'failed', label: 'failed', tone: 'bad', branch: false },
       ];
     case 'jumpTo':
     case 'end':

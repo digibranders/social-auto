@@ -63,6 +63,7 @@ import {
 } from '../lib/whatsapp-crm.js';
 import { createFlowGraph, deleteFlowGraph, FlowProblemsError, publishFlowGraph, reorderFlowGraphs, saveFlowGraph, unpublishFlowGraph, validateFlowGraph } from '../lib/whatsapp-flow-edit.js';
 import { activeSessionCounts } from '../lib/whatsapp-flows-run.js';
+import { CONNECTOR_ACTIONS, ConnectionInUseError, connectionsForChecks, connectorAction, connectorsView, isConnectorAction } from './whatsapp-connectors.js';
 import { keepSent, sendAndKeep } from '../lib/whatsapp-keep.js';
 import { BRAND, brandConfig } from '../lib/whatsapp-numbers.js';
 import { describeNumber, fetchTemplates, isTokenError, leadCounts, sendTemplate, submitTemplate, TOKEN_EXPIRED_MESSAGE, type WhatsAppConfig } from '../lib/whatsapp.js';
@@ -72,7 +73,8 @@ const MAX_BODY_BYTES = 512 * 1024;
 const CRM_TURN = 'whatsapp:crm';
 const plannedBrands = (): string[] => parseSchedule(scheduleData).map((p) => p.brand ?? 'default');
 
-type Change = (crm: CrmFile, body: Record<string, unknown>, now: number) => { crm: CrmFile; extra?: Record<string, unknown> };
+type Connections = Awaited<ReturnType<typeof connectionsForChecks>>;
+type Change = (crm: CrmFile, body: Record<string, unknown>, now: number, connections: Connections) => { crm: CrmFile; extra?: Record<string, unknown> };
 
 const LOCAL_ACTIONS: Record<string, Change> = {
   addContact: (crm, b, now) => ({ crm: addContact(crm, { phone: b['phone'], name: b['name'], groups: b['groups'], optIn: b['optIn'] }, now) }),
@@ -111,8 +113,8 @@ const LOCAL_ACTIONS: Record<string, Change> = {
     return { crm: made.crm, extra: { id: made.flow.id } };
   },
   saveFlowGraph: (crm, b) => ({ crm: saveFlowGraph(crm, { id: b['id'], name: b['name'], trigger: b['trigger'], nodes: b['nodes'], edges: b['edges'] }).crm }),
-  validateFlowGraph: (crm, b) => ({ crm, extra: { ...validateFlowGraph(crm, b['id']) } }),
-  publishFlowGraph: (crm, b) => ({ crm: publishFlowGraph(crm, b['id']) }),
+  validateFlowGraph: (crm, b, _now, connections) => ({ crm, extra: { ...validateFlowGraph(crm, b['id'], connections) } }),
+  publishFlowGraph: (crm, b, _now, connections) => ({ crm: publishFlowGraph(crm, b['id'], connections) }),
   unpublishFlowGraph: (crm, b) => ({ crm: unpublishFlowGraph(crm, b['id']) }),
   deleteFlowGraph: (crm, b) => ({ crm: deleteFlowGraph(crm, b['id']) }),
   reorderFlowGraphs: (crm, b) => ({ crm: reorderFlowGraphs(crm, b['ids']) }),
@@ -132,7 +134,7 @@ const LOCAL_ACTIONS: Record<string, Change> = {
 
 const META_ACTIONS = ['submitTemplate', 'syncTemplates', 'sendCampaign', 'runSequences'] as const;
 /** Every action POST /api/whatsapp-crm knows, for the product API to allow by name. */
-export const CRM_ACTION_NAMES: readonly string[] = [...Object.keys(LOCAL_ACTIONS), ...META_ACTIONS, 'setEvents'];
+export const CRM_ACTION_NAMES: readonly string[] = [...Object.keys(LOCAL_ACTIONS), ...META_ACTIONS, ...CONNECTOR_ACTIONS, 'setEvents'];
 type MetaAction = (typeof META_ACTIONS)[number];
 const isMetaAction = (value: string): value is MetaAction => (META_ACTIONS as readonly string[]).includes(value);
 
@@ -186,6 +188,7 @@ export async function GET(request: Request): Promise<Response> {
     setup: { send: config !== null, waba: Boolean(config?.wabaId) },
     crm: open,
     stats,
+    ...(await connectorsView(brand.brand)),
     flowSessions: await activeSessionCounts(brand.brand, Date.now()),
     usage: { sentToday: sentToday(file, Date.now()), cap: dailyCap(process.env, file.metaLimit) },
     leads: leadCounts(scopeMessages(messages, numbers, brand.brand)),
@@ -374,16 +377,19 @@ export async function POST(request: Request): Promise<Response> {
       // The secret is shown once, here: the other system needs it to check our signature.
       return json(200, { ok: true, secret });
     }
+    if (isConnectorAction(action)) return json(200, { ok: true, ...(await connectorAction(scope.brand, action, body, now, new URL(request.url).origin)) });
     if (isMetaAction(action)) return json(200, { ok: true, ...(await metaAction(scope.brand, action, body, now)) });
     const local = Object.hasOwn(LOCAL_ACTIONS, action) ? LOCAL_ACTIONS[action] : undefined;
     if (!local) return json(400, { error: 'That action is not known.' });
+    // The publish check also looks at the saved connections, which live in their own file.
+    const connections = action === 'publishFlowGraph' || action === 'validateFlowGraph' ? await connectionsForChecks(scope.brand) : [];
     const extra = await changeCrm(scope.brand, (crm) => {
-      const changed = local(crm, body, now);
+      const changed = local(crm, body, now, connections);
       return { crm: changed.crm, extra: changed.extra ?? {} };
     });
     return json(200, { ok: true, ...extra });
   } catch (error) {
-    if (error instanceof FlowProblemsError) return json(error.status, { error: error.message, problems: error.problems });
+    if (error instanceof FlowProblemsError || error instanceof ConnectionInUseError) return json(error.status, { error: error.message, problems: error.problems });
     if (error instanceof CrmError) return json(error.status, { error: error.message });
     if (isTokenError(error)) return json(409, { error: TOKEN_EXPIRED_MESSAGE });
     console.error(`whatsapp-crm: ${action} failed: ${describeError(error)}`);

@@ -14,7 +14,8 @@ import { EditError } from './overrides.js';
 import { loadFlowSessions, loadWhatsApp, loadWhatsAppCrm, loadWhatsAppTeam, saveFlowSessions, saveWhatsAppTeam } from './store.js';
 import { addSent, capLeft, dailyCap, setContact, templateById, type CrmFile } from './whatsapp-crm.js';
 import { countByFlow, putSession, sessionOf } from './whatsapp-flow-sessions.js';
-import { advance, isExpired, matchGraph, startRun, type FlowAction, type FlowSession, type RunResult } from './whatsapp-flows.js';
+import { advance, isExpired, matchGraph, resumeAfterIo, startRun, type FlowAction, type FlowSession, type RunResult } from './whatsapp-flows.js';
+import { newRunCounts, runIo } from './whatsapp-connector-run.js';
 import type { FlowGraph } from './whatsapp-flow-model.js';
 import { sendAndKeep } from './whatsapp-keep.js';
 import { assignChat } from './whatsapp-team.js';
@@ -135,10 +136,22 @@ async function perform(brand: string, config: WhatsAppConfig, contact: string, a
   }
 }
 
-/** Does the engine's answer, then keeps the person's place. A token error leaves the place as it was; any other failure ends the run. */
-async function finish(brand: string, config: WhatsAppConfig, contact: string, result: RunResult, now: number, label: string): Promise<void> {
+/**
+ * Does the engine's answer, then keeps the person's place. A token error leaves the place as it was; any other failure ends the run.
+ * A step that reaches outside (a web request, a sheet) is done between the messages around it; whatever happens there only chooses the
+ * step's exit (runIo never throws), so it never stops the run or marks the person as failed.
+ */
+async function finish(brand: string, config: WhatsAppConfig, contact: string, first: RunResult, now: number, label: string, flow: FlowGraph, windowOpen: boolean): Promise<void> {
+  let result = first;
+  const counts = newRunCounts();
   try {
-    await perform(brand, config, contact, result.actions, now);
+    for (;;) {
+      await perform(brand, config, contact, result.actions, now);
+      if (!result.io || !result.session) break;
+      const outcome = await runIo(brand, result.io, counts, now);
+      if (outcome.reason) console.error(`whatsapp flow: ${brand}: ${label}: a ${result.io.kind} step took its failed exit: ${outcome.reason}`);
+      result = resumeAfterIo(result.session, result.io, outcome, { flow, now, windowOpen });
+    }
   } catch (error) {
     if (isTokenError(error)) {
       console.error(`whatsapp flow: ${brand}: ${label}: the access token has expired, so the run is paused where it was`);
@@ -163,12 +176,12 @@ export async function executeFlowPlan(brand: string, config: WhatsAppConfig, pla
       const session = sessionOf(sessions, message.from);
       const flow = session ? activeFlow(crm, session.flowId) : undefined;
       if (!session || !flow) return;
-      await finish(brand, config, message.from, advance(session, { kind: 'text', text: message.text }, { flow, now, windowOpen: true }), now, `answer from ${message.from}`);
+      await finish(brand, config, message.from, advance(session, { kind: 'text', text: message.text }, { flow, now, windowOpen: true }), now, `answer from ${message.from}`, flow, true);
       return;
     }
     const flow = plan.flowId ? activeFlow(crm, plan.flowId) : undefined;
     if (!flow) return;
-    await finish(brand, config, message.from, startRun(flow, { phone: message.from, name }, now), now, `start for ${message.from}`);
+    await finish(brand, config, message.from, startRun(flow, { phone: message.from, name }, now), now, `start for ${message.from}`, flow, true);
   });
 }
 
@@ -188,8 +201,9 @@ export async function runDueFlowTimers(brand: string, config: WhatsAppConfig, no
         await commitSession(brand, session.contact, null, now);
         continue;
       }
-      const result = advance(session, { kind: 'timer' }, { flow, now, windowOpen: windowLeftMs(mine, session.contact, now) > 0 });
-      await finish(brand, config, session.contact, result, now, `timer for ${session.contact}`);
+      const windowOpen = windowLeftMs(mine, session.contact, now) > 0;
+      const result = advance(session, { kind: 'timer' }, { flow, now, windowOpen });
+      await finish(brand, config, session.contact, result, now, `timer for ${session.contact}`, flow, windowOpen);
       resumed++;
     }
     return { resumed };

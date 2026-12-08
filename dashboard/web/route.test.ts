@@ -22,6 +22,10 @@ test('addresses map to screens, with safe fallbacks', () => {
   assert.deepEqual(parseRoute('#/whatsapp/flows/fynix/builder/3f2a-bc'), { page: 'whatsapp', section: 'flows', brand: 'fynix', flowId: '3f2a-bc' });
   assert.deepEqual(parseRoute('#/whatsapp/flows/fynix/builder/bad id'), { page: 'whatsapp', section: 'flows', brand: 'fynix' });
   assert.deepEqual(parseRoute('#/whatsapp/flows/fynix/builder'), { page: 'whatsapp', section: 'flows', brand: 'fynix' });
+  assert.deepEqual(parseRoute('#/whatsapp/connectors/fynix'), { page: 'whatsapp', section: 'connectors', brand: 'fynix' });
+  assert.deepEqual(parseRoute('#/whatsapp/connectors/fynix/connected'), { page: 'whatsapp', section: 'connectors', brand: 'fynix', notice: 'connected' });
+  assert.deepEqual(parseRoute('#/whatsapp/connectors/fynix/nonsense'), { page: 'whatsapp', section: 'connectors', brand: 'fynix' });
+  assert.deepEqual(parseRoute('#/whatsapp/chat/fynix/connected'), { page: 'whatsapp', section: 'chat', brand: 'fynix' }, 'a notice belongs only to the connectors section');
   assert.deepEqual(parseRoute('#/help/linkedin'), { page: 'help', channel: 'linkedin' });
   assert.deepEqual(parseRoute('#/help/nonsense'), { page: 'help', channel: 'facebook' });
   assert.deepEqual(parseRoute('#/client/../etc'), { page: 'clients' });
@@ -41,6 +45,7 @@ test('every screen turns into an address and back', () => {
     { page: 'whatsapp', section: 'dashboard', brand: null },
     { page: 'whatsapp', section: 'chat', brand: 'fynix' },
     { page: 'whatsapp', section: 'developers', brand: null },
+    { page: 'whatsapp', section: 'connectors', brand: 'fynix', notice: 'scope' },
     { page: 'help', channel: 'google' },
   ] as const) assert.deepEqual(parseRoute(routeHash(route)), route);
 });
