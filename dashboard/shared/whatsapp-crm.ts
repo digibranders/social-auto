@@ -11,6 +11,8 @@ export interface CrmContact {
   name: string | null;
   groups: string[];
   optIn: OptIn;
+  /** When this person wrote STOP; only their own START undoes it. */
+  stoppedAt: string | null;
   source: 'manual' | 'import' | 'inbound';
   createdAt: string;
 }
@@ -141,6 +143,7 @@ export function parseCrm(raw: unknown): CrmData {
   const stats = object(body['stats']);
   const leads = list(body['leads']);
   const setup = object(body['setup']);
+  const stopped = object(crm['stopped']);
   const sequenceStates = list(crm['enrollments']);
   const sequences = list(crm['sequences']).flatMap((s): CrmSequence[] => {
     if (!str(s['id']) || !str(s['name']) || !str(s['group'])) return [];
@@ -154,7 +157,7 @@ export function parseCrm(raw: unknown): CrmData {
     setup: { send: setup['send'] === true, waba: setup['waba'] === true },
     contacts: list(crm['contacts']).flatMap((c): CrmContact[] =>
       /^\d{7,15}$/.test(str(c['phone'])) && str(c['id']) && isTime(c['createdAt'])
-        ? [{ id: str(c['id']), phone: str(c['phone']), name: optional(c['name']), groups: strings(c['groups']), optIn: c['optIn'] === 'yes' || c['optIn'] === 'no' ? c['optIn'] : 'unknown', source: c['source'] === 'import' || c['source'] === 'inbound' ? c['source'] : 'manual', createdAt: c['createdAt'] }]
+        ? [{ id: str(c['id']), phone: str(c['phone']), name: optional(c['name']), groups: strings(c['groups']), optIn: c['optIn'] === 'yes' || c['optIn'] === 'no' ? c['optIn'] : 'unknown', stoppedAt: isTime(stopped[str(c['phone'])]) ? (stopped[str(c['phone'])] as string) : null, source: c['source'] === 'import' || c['source'] === 'inbound' ? c['source'] : 'manual', createdAt: c['createdAt'] }]
         : [],
     ),
     groups: strings(crm['groups']),
