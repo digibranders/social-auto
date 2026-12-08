@@ -14,6 +14,13 @@ export interface WhatsAppMessageView {
   status: WhatsAppDelivery | null;
   error: string | null;
   ref: string | null;
+  /** What kind of file the message carries; the file itself is asked for by the message's id. */
+  media: WhatsAppMediaView | null;
+}
+
+export interface WhatsAppMediaView {
+  kind: 'image' | 'audio' | 'video' | 'file';
+  name: string | null;
 }
 
 export interface WhatsAppConversationView {
@@ -99,6 +106,14 @@ const direction = (v: unknown): WhatsAppDirection | null => (v === 'in' || v ===
 const delivery = (v: unknown): WhatsAppDelivery | null => (v === 'sent' || v === 'delivered' || v === 'read' || v === 'failed' ? v : null);
 const isTime = (v: unknown): v is string => typeof v === 'string' && !Number.isNaN(Date.parse(v));
 
+function mediaView(value: unknown): WhatsAppMediaView | null {
+  const media = typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : null;
+  if (!media || typeof media['mime'] !== 'string') return null;
+  const family = media['mime'].split('/')[0];
+  const kind = family === 'image' || family === 'audio' || family === 'video' ? family : 'file';
+  return { kind, name: typeof media['name'] === 'string' && media['name'] !== '' ? media['name'] : null };
+}
+
 /** A part that cannot be read is left out so the rest still shows; only a wrong shape as a whole is refused. */
 export function parseWhatsApp(raw: unknown): WhatsAppData {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw new Error('The WhatsApp answer is not an object');
@@ -109,7 +124,7 @@ export function parseWhatsApp(raw: unknown): WhatsAppData {
     const m = object(x);
     const dir = direction(m['direction']);
     if (!dir || typeof m['id'] !== 'string' || typeof m['contact'] !== 'string' || !isTime(m['at'])) return [];
-    return [{ id: m['id'], direction: dir, contact: m['contact'], contactName: optional(m['contactName']), type: text(m['type']), text: text(m['text']), at: m['at'], status: delivery(m['status']), error: optional(m['error']), ref: optional(m['ref']) }];
+    return [{ id: m['id'], direction: dir, contact: m['contact'], contactName: optional(m['contactName']), type: text(m['type']), text: text(m['text']), at: m['at'], status: delivery(m['status']), error: optional(m['error']), ref: optional(m['ref']), media: mediaView(m['media']) }];
   });
 
   const conversations = list(body['conversations']).flatMap((x): WhatsAppConversationView[] => {

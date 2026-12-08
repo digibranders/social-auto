@@ -125,3 +125,11 @@ export function belongsTo(chat: { status: 'open' | 'resolved'; assignee: string 
 
 /** The address Meta must be given for the webhook, for the page to show. */
 export const callbackAddress = (origin: string): string => `${origin.replace(/\/$/, '')}/publisher/api/webhooks/whatsapp`;
+
+/** The words a person wrote with a file; messages carry "[image] words" so that lists have something to show. */
+export function captionOf(message: { type: string; text: string }): string {
+  const label = `[${message.type}]`;
+  return ['image', 'audio', 'video', 'document', 'sticker'].includes(message.type) && message.text.startsWith(label) ? message.text.slice(label.length).trim() : message.text;
+}
+
+export const mediaAddress = (brand: string, messageId: string): string => `/api/whatsapp-media?brand=${encodeURIComponent(brand)}&id=${encodeURIComponent(messageId)}`;

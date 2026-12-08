@@ -5,13 +5,13 @@
  * Everything is shown for one client at a time, each with its own WhatsApp number; the picker at the top chooses the client, and the choice is
  * kept in the address (#/whatsapp/chat/<client>). Conversations on a number no client owns are under "Other numbers".
  */
-import type { WhatsAppConversationView, WhatsAppData, WhatsAppQuickReplyView } from '../shared/whatsapp.ts';
+import type { WhatsAppConversationView, WhatsAppData, WhatsAppMessageView, WhatsAppQuickReplyView } from '../shared/whatsapp.ts';
 import type { CrmData } from '../shared/whatsapp-crm.ts';
 import { myName } from './inbox-page.ts';
 import { crmSection, eventsCard, isCrmSection } from './whatsapp-crm-page.ts';
 import type { ConnectNotice, WhatsAppSection } from './route.ts';
 import { button, h, statusMark } from './ui.ts';
-import { agoLabel, belongsTo, callbackAddress, deliveryLabel, limitLabel, qualityLabel, sinceLabel, snippetOf, standingLabel, WA_MENU, whoLabel, windowLabel, type ChatTab } from './whatsapp.ts';
+import { agoLabel, belongsTo, callbackAddress, captionOf, mediaAddress, deliveryLabel, limitLabel, qualityLabel, sinceLabel, snippetOf, standingLabel, WA_MENU, whoLabel, windowLabel, type ChatTab } from './whatsapp.ts';
 
 /** A change the team makes to a conversation, or to the saved replies. */
 export type WhatsAppCommand =
@@ -91,6 +91,21 @@ export const whatsappIcon = (): SVGSVGElement => {
   svg.append(path);
   return svg;
 };
+
+/** The photo, player or download of a message that carries a file; nothing for words. */
+function mediaNode(brand: string, message: WhatsAppMessageView, who: string): HTMLElement | null {
+  const media = message.media;
+  if (!media || brand === OTHER) return null;
+  const address = mediaAddress(brand, message.id);
+  if (media.kind === 'file') return h('a', { class: 'wa-media', href: address, download: media.name ?? 'file' }, `Download ${media.name ?? 'file'}`);
+  const element =
+    media.kind === 'image'
+      ? h('img', { class: 'wa-media', src: address, alt: `Photo from ${message.direction === 'out' ? 'you' : who}` })
+      : h(media.kind, { class: 'wa-media', src: address, controls: '', preload: media.kind === 'video' ? 'metadata' : 'none' });
+  const holder = media.kind === 'image' ? h('a', { href: address, target: '_blank', rel: 'noopener' }, element) : element;
+  element.addEventListener('error', () => holder.replaceWith(h('p', { class: 'muted' }, 'This file cannot be shown. WhatsApp keeps files for 7 days.')));
+  return holder;
+}
 
 /** A client's name as shown: its slug with spaces ("brand-basket" reads "brand basket"). */
 const clientLabel = (brand: string): string => (brand === OTHER ? 'Other numbers' : brand.replace(/-/g, ' '));
@@ -487,7 +502,7 @@ export function whatsappPage(ctx: WhatsAppContext, section: WhatsAppSection, cho
             'div',
             { class: `msg${m.direction === 'out' ? ' mine' : ''}${m.status === 'failed' ? ' failed' : ''}` },
             avatar(m.direction === 'out' ? 'You' : who),
-            h('div', { class: 'bubble' }, h('div', { class: 'by' }, m.direction === 'out' ? 'You' : who, h('span', {}, sinceLabel(m.at, now))), h('p', {}, m.text), deliveryLabel(m) ? h('small', { class: 'muted' }, deliveryLabel(m)) : null),
+            h('div', { class: 'bubble' }, h('div', { class: 'by' }, m.direction === 'out' ? 'You' : who, h('span', {}, sinceLabel(m.at, now))), mediaNode(data.brand, m, who), captionOf(m) && !(m.media?.kind === 'file' && captionOf(m) === m.media.name) ? h('p', {}, captionOf(m)) : null, deliveryLabel(m) ? h('small', { class: 'muted' }, deliveryLabel(m)) : null),
           ),
         ),
       ),

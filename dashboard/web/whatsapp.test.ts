@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { WA_SECTIONS } from './route.ts';
-import { WA_MENU, agoLabel, belongsTo, callbackAddress, deliveryLabel, limitLabel, qualityLabel, sinceLabel, snippetOf, standingLabel, whoLabel, windowLabel } from './whatsapp.ts';
+import { WA_MENU, agoLabel, belongsTo, callbackAddress, captionOf, mediaAddress, deliveryLabel, limitLabel, qualityLabel, sinceLabel, snippetOf, standingLabel, whoLabel, windowLabel } from './whatsapp.ts';
 
 const NOW = Date.parse('2026-12-04T12:00:00Z');
 const ago = (ms: number): string => new Date(NOW - ms).toISOString();
@@ -92,4 +92,11 @@ test('the callback address for Meta is this site\'s own, with no doubled slash',
 test("Meta's limit tier and status words are shown in plain words", () => {
   assert.deepEqual(['TIER_250', 'TIER_1K', 'TIER_UNLIMITED', null].map(limitLabel), ['250 people a day', '1,000 people a day', 'No limit', 'Not known']);
   assert.deepEqual(['verified', 'APPROVED', 'AVAILABLE_WITHOUT_REVIEW', 'SOMETHING_NEW', null].map(standingLabel), ['Verified', 'Approved', 'Usable without review', 'something new', 'Not known']);
+});
+
+test('the words under a file are its caption, without the stand-in label', () => {
+  assert.equal(captionOf({ type: 'image', text: '[image] The broken part' }), 'The broken part');
+  assert.equal(captionOf({ type: 'image', text: '[image]' }), '');
+  assert.equal(captionOf({ type: 'text', text: '[image]' }), '[image]');
+  assert.equal(mediaAddress('fynix-digital', 'wamid.a+b='), '/api/whatsapp-media?brand=fynix-digital&id=wamid.a%2Bb%3D');
 });
