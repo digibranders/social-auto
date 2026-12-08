@@ -185,6 +185,11 @@ export async function executeFlowPlan(brand: string, config: WhatsAppConfig, pla
   });
 }
 
+/** Takes a person out of whatever flow they are in, after any step already being carried out for them. */
+export async function endFlowRun(brand: string, contact: string, now: number): Promise<void> {
+  await inTurn(`${FLOW_TURN}:${brand}`, () => commitSession(brand, contact, null, now));
+}
+
 /** The regular run: resumes every person whose Delay is due. A person whose 24 hours closed meanwhile gets no free-form message (the run ends quietly). */
 export async function runDueFlowTimers(brand: string, config: WhatsAppConfig, now: number): Promise<{ resumed: number }> {
   return inTurn(`${FLOW_TURN}:${brand}`, async () => {

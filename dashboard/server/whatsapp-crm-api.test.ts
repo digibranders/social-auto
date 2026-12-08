@@ -60,6 +60,7 @@ test('the customer book is read through the server, strictly: what the screen do
   // The server already read the answer strictly, so this is the shape the screen uses as it is (reading it again would drop everything).
   const data = JSON.parse(text) as CrmData;
   assert.deepEqual(data.contacts.map((c) => c.phone), ['919800000001'], 'the unreadable contact is dropped');
+  assert.equal(data.contacts[0]?.stoppedAt, null);
   assert.deepEqual(data.campaigns.map((c) => [c.sent, c.failed, c.skipped]), [[3, 1, 2]]);
   assert.deepEqual(data.sequences.map((s) => [s.waiting, s.finished]), [[1, 1]], 'a contact past the last step is finished; the other is still in progress');
 });
@@ -154,4 +155,11 @@ test('removing a connection that flows use is refused with the flow names', asyn
   const refused = await crmPost(post({ brand: 'fynix', action: 'removeConnection', id: 'c1' }));
   assert.equal(refused.status, 409);
   assert.deepEqual(((await refused.json()) as { problems: string[] }).problems, ['Order', 'Lead']);
+});
+
+test('a contact who sent STOP carries when they did', async () => {
+  const stopped = { ...published, crm: { ...published.crm, stopped: { '919800000001': '2026-12-08T10:00:00.000Z' } } };
+  globalThis.fetch = async () => Response.json(stopped);
+  const data = (await (await crmGet(get('?brand=oyechats'))).json()) as CrmData;
+  assert.equal(data.contacts[0]?.stoppedAt, '2026-12-08T10:00:00.000Z');
 });
