@@ -20,6 +20,26 @@ export type MessageDirection = 'in' | 'out';
 export type DeliveryStatus = 'sent' | 'delivered' | 'read' | 'failed';
 const STATUSES: readonly DeliveryStatus[] = ['sent', 'delivered', 'read', 'failed'];
 
+/** The file a message carries. Meta keeps it for 7 days under this id (lib/whatsapp-media.ts). */
+export interface MediaRef {
+  id: string;
+  /** The bare type, such as image/jpeg. */
+  mime: string;
+  /** A document's file name. */
+  name?: string;
+}
+
+const MEDIA_TYPES: ReadonlySet<string> = new Set(['image', 'audio', 'video', 'document', 'sticker']);
+
+function readMedia(raw: unknown, nameKey: 'filename' | 'name', mimeKey: 'mime_type' | 'mime'): MediaRef | null {
+  if (!isRecord(raw)) return null;
+  const id = asString(raw['id']);
+  if (!id || !/^\d{1,40}$/.test(id)) return null;
+  const mime = (asString(raw[mimeKey]) ?? '').split(';')[0]!.trim().toLowerCase() || 'application/octet-stream';
+  const name = asString(raw[nameKey]);
+  return { id, mime, ...(name ? { name: name.slice(0, 200) } : {}) };
+}
+
 export interface WhatsAppMessage {
   /** Meta's message id (a "wamid.…" string). */
   id: string;
@@ -37,6 +57,7 @@ export interface WhatsAppMessage {
   error?: string;
   /** The campaign code the customer's message carried, such as `ref:SPRING1` in a prefilled message. */
   ref?: string;
+  media?: MediaRef;
 }
 
 export interface WhatsAppFile {
@@ -83,6 +104,7 @@ export function parseWhatsAppFile(raw: unknown): WhatsAppFile {
     const contactName = asString(entry['contactName']);
     const error = asString(entry['error']);
     const ref = asString(entry['ref']);
+    const media = readMedia(entry['media'], 'name', 'mime');
     return {
       id,
       direction,
@@ -95,6 +117,7 @@ export function parseWhatsAppFile(raw: unknown): WhatsAppFile {
       ...(status ? { status: status as DeliveryStatus } : {}),
       ...(error ? { error } : {}),
       ...(ref ? { ref } : {}),
+      ...(media ? { media } : {}),
     };
   });
   return { messages };
@@ -108,6 +131,7 @@ export interface IncomingMessage {
   text: string;
   at: string;
   phoneNumberId: string;
+  media?: MediaRef;
 }
 
 export interface StatusUpdate {
@@ -169,6 +193,7 @@ export function parseWhatsAppWebhook(payload: unknown, now: number): WebhookEven
         const type = asString(raw['type']);
         if (!id || !from || !type || !CONTACT.test(from)) continue;
         const name = names.get(from) ?? (names.size === 1 ? [...names.values()][0] : undefined);
+        const media = MEDIA_TYPES.has(type) ? readMedia(raw[type], 'filename', 'mime_type') : null;
         events.messages.push({
           id,
           from,
@@ -177,6 +202,7 @@ export function parseWhatsAppWebhook(payload: unknown, now: number): WebhookEven
           at: isoFromSeconds(raw['timestamp'], now),
           phoneNumberId,
           ...(name ? { name } : {}),
+          ...(media ? { media } : {}),
         });
       }
 
@@ -237,6 +263,7 @@ export function applyEvents(file: WhatsAppFile, events: WebhookEvents): Applied 
       phoneNumberId: event.phoneNumberId,
       ...(event.name ? { contactName: event.name } : {}),
       ...(ref ? { ref } : {}),
+      ...(event.media ? { media: event.media } : {}),
     });
     added++;
   }
