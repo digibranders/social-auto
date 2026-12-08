@@ -2,7 +2,7 @@
  * The WhatsApp sections that work on a client's customer book: Contacts, Templates, Campaigns, Sequences and Flows. Each is a few cards of
  * plain forms and lists; nothing is sent to a customer without a confirmation, and every change goes through `ui.run`.
  */
-import type { CrmData, CrmTemplate, OptIn } from '../shared/whatsapp-crm.ts';
+import type { CrmContact, CrmData, CrmTemplate, OptIn } from '../shared/whatsapp-crm.ts';
 import { connectorsView } from './connectors-page.ts';
 import { flowGraphList } from './flow-list.ts';
 import type { ConnectNotice } from './route.ts';
@@ -23,6 +23,7 @@ export interface CrmUi {
 }
 
 const OPT_LABEL: Record<OptIn, string> = { yes: 'Agreed', no: 'Declined', unknown: 'Not recorded' };
+const stoppedOn = (at: string): string => new Date(at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
 const STATUS_LABEL: Record<CrmTemplate['status'], string> = { draft: 'Draft', pending: 'Waiting for Meta', approved: 'Approved', rejected: 'Rejected', paused: 'Paused by Meta' };
 const STATUS_CLASS: Record<CrmTemplate['status'], string> = { draft: 'state-due', pending: 'state-due', approved: 'state-published', rejected: 'state-failed', paused: 'state-failed' };
 
@@ -94,10 +95,14 @@ function contactsView(ui: CrmUi): HTMLElement[] {
     h('div', { class: 'c-row' }, groupName, button('Add group', 'btn', () => void ui.run('addGroup', { name: groupName.value }, 'Group added'))),
   );
 
-  const rows = data.contacts.map((c) => {
+  const agreement = (c: CrmContact): HTMLElement => {
+    if (c.stoppedAt !== null) return h('span', { class: 'chip state-failed', title: 'Only this person can undo it, by sending START.' }, `Sent STOP on ${stoppedOn(c.stoppedAt)}`);
     const agreed = select([['unknown', OPT_LABEL.unknown], ['yes', OPT_LABEL.yes], ['no', OPT_LABEL.no]], c.optIn);
     agreed.addEventListener('change', () => void ui.run('setContact', { id: c.id, optIn: agreed.value }, 'Saved'));
-    return [text(c.name ?? '—'), text(`+${c.phone}`), text(c.groups.join(', ') || '—'), agreed, button('Delete', 'btn', () => confirmed(`Delete ${c.name ?? `+${c.phone}`}?`, () => void ui.run('deleteContact', { id: c.id }, 'Contact deleted')))];
+    return agreed;
+  };
+  const rows = data.contacts.map((c) => {
+    return [text(c.name ?? '—'), text(`+${c.phone}`), text(c.groups.join(', ') || '—'), agreement(c), button('Delete', 'btn', () => confirmed(`Delete ${c.name ?? `+${c.phone}`}?`, () => void ui.run('deleteContact', { id: c.id }, 'Contact deleted')))];
   });
   const list = card(`Contacts (${data.contacts.length})`, rows.length === 0 ? empty('No contacts yet. People who write to the number are added here by themselves.') : table(['Name', 'Number', 'Groups', 'Agreed to messages', ''], rows));
   return [add, imported, groups, list];

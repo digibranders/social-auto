@@ -4,7 +4,8 @@
  *
  * Everything here is pure: it reads and changes the document and sends nothing. Sending is done by the callers (api/whatsapp-crm.ts,
  * lib/whatsapp-automation.ts) through lib/whatsapp.ts. A marketing message may go only to a contact who agreed to receive it, so every
- * contact carries an opt-in state and a campaign skips anyone whose state is not "yes".
+ * contact carries an opt-in state and a campaign skips anyone whose state is not "yes". A person who writes STOP is also listed in
+ * `stopped`, apart from the contacts, so that editing, importing or deleting a contact never undoes it: only their own START does.
  */
 import { randomUUID } from 'node:crypto';
 import { parseFlowGraphs, type FlowGraph } from './whatsapp-flow-model.js';
@@ -183,6 +184,8 @@ export interface CrmFile {
   events?: EventsTarget;
   /** The daily limit Meta gives this number, from the last time we asked. */
   metaLimit?: number;
+  /** People who wrote STOP (phone to ISO time). Their contact is never marked as agreed while they are listed. */
+  stopped?: Record<string, string>;
 }
 
 export const EMPTY_CRM: CrmFile = { contacts: [], groups: [], templates: [], campaigns: [], sequences: [], enrollments: [], flows: [], links: [] };
@@ -273,10 +276,17 @@ export function parseCrmFile(raw: unknown): CrmFile {
     }),
     ...(raw['flowGraphs'] === undefined ? {} : { flowGraphs: parseFlowGraphs(raw['flowGraphs']) }),
     ...parseDefaults(raw['defaults']),
+    ...parseStopped(raw['stopped']),
     ...(isRecord(raw['usage']) && typeof raw['usage']['day'] === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw['usage']['day']) && typeof raw['usage']['sent'] === 'number' && raw['usage']['sent'] >= 0 ? { usage: { day: raw['usage']['day'], sent: Math.floor(raw['usage']['sent']) } } : {}),
     ...(typeof raw['metaLimit'] === 'number' && Number.isInteger(raw['metaLimit']) && raw['metaLimit'] > 0 ? { metaLimit: raw['metaLimit'] } : {}),
     ...(isRecord(raw['events']) && text(raw['events']['url']) && text(raw['events']['secret']) ? { events: { url: text(raw['events']['url']) as string, secret: text(raw['events']['secret']) as string } } : {}),
   };
+}
+
+function parseStopped(raw: unknown): { stopped?: Record<string, string> } {
+  if (!isRecord(raw)) return {};
+  const kept = Object.entries(raw).flatMap(([phone, at]): [string, string][] => (isSendableNumber(phone) && isTime(at) ? [[phone, at]] : []));
+  return kept.length ? { stopped: Object.fromEntries(kept) } : {};
 }
 
 function parseDefaults(raw: unknown): { defaults?: Defaults } {
@@ -324,10 +334,11 @@ export function addContact(crm: CrmFile, input: ContactInput, now: number, sourc
   if (!isSendableNumber(phone)) throw new CrmError('The number must include the country code, such as 919800000001.');
   const name = text(input.name)?.slice(0, 80);
   const groups = strings(input.groups).map(cleanGroup);
-  const optIn: OptIn = input.optIn === 'yes' || input.optIn === 'no' ? input.optIn : 'unknown';
+  const stopped = hasStopped(crm, phone);
+  const optIn: OptIn = stopped ? 'no' : input.optIn === 'yes' || input.optIn === 'no' ? input.optIn : 'unknown';
   const existing = crm.contacts.find((c) => c.phone === phone);
   if (existing) {
-    const merged: Contact = { ...existing, ...(name && !existing.name ? { name } : {}), groups: [...new Set([...existing.groups, ...groups])], optIn: input.optIn === undefined ? existing.optIn : optIn };
+    const merged: Contact = { ...existing, ...(name && !existing.name ? { name } : {}), groups: [...new Set([...existing.groups, ...groups])], optIn: input.optIn === undefined && !stopped ? existing.optIn : optIn };
     return { ...crm, groups: withGroups(crm, groups), contacts: crm.contacts.map((c) => (c.id === existing.id ? merged : c)) };
   }
   if (crm.contacts.length >= MAX_CONTACTS) throw new CrmError(`At most ${MAX_CONTACTS} contacts.`, 409);
@@ -379,11 +390,52 @@ export function setContact(crm: CrmFile, id: unknown, change: { optIn?: unknown;
   const index = contactIndex(crm, id);
   const current = crm.contacts[index] as Contact;
   const groups = change.groups === undefined ? current.groups : strings(change.groups).map(cleanGroup);
-  const optIn: OptIn = change.optIn === 'yes' || change.optIn === 'no' || change.optIn === 'unknown' ? change.optIn : current.optIn;
+  const asked: OptIn = change.optIn === 'yes' || change.optIn === 'no' || change.optIn === 'unknown' ? change.optIn : current.optIn;
+  const stopped = hasStopped(crm, current.phone);
+  if (stopped && change.optIn !== undefined && asked !== 'no') throw new CrmError('This person sent STOP. Only they can undo it, by sending START.', 409);
+  const optIn: OptIn = stopped ? 'no' : asked;
   const name = change.name === undefined ? current.name : (text(change.name)?.slice(0, 80) ?? undefined);
   const { name: _old, ...rest } = current;
   const updated: Contact = { ...rest, ...(name ? { name } : {}), groups: [...new Set(groups)], optIn };
   return { ...crm, groups: withGroups(crm, groups), contacts: crm.contacts.map((c, i) => (i === index ? updated : c)) };
+}
+
+/* ───────────────────────── STOP and START ───────────────────────── */
+
+export type OptWord = 'stop' | 'start';
+
+/** "stop promotions" is the words of Meta's own opt-out button on marketing messages. */
+const STOP_WORDS: ReadonlySet<string> = new Set(['stop', 'unsubscribe', 'stop promotions']);
+
+/**
+ * Whether a message asks to stop or restart marketing. Only the whole message counts, typed or tapped on a template's button; a button the
+ * team drew in its own flow ("interactive") keeps the meaning the team gave it.
+ */
+export function optWordOf(message: string, type: string): OptWord | null {
+  if (type !== 'text' && type !== 'button') return null;
+  const words = message.trim().toLowerCase().replace(/[.!]+$/, '').trim();
+  if (STOP_WORDS.has(words)) return 'stop';
+  return words === 'start' ? 'start' : null;
+}
+
+export const hasStopped = (crm: CrmFile, phone: string): boolean => Object.hasOwn(crm.stopped ?? {}, phone);
+
+/** Opts a person out: listed as stopped, their contact no longer agreed, and the sequences they were in are finished, not paused. */
+export function stopContact(crm: CrmFile, phone: string, now: number): CrmFile {
+  const ids = new Set(crm.contacts.filter((c) => c.phone === phone).map((c) => c.id));
+  const stepsOf = (id: string): number => crm.sequences.find((s) => s.id === id)?.steps.length ?? 0;
+  return {
+    ...crm,
+    stopped: { ...crm.stopped, [phone]: crm.stopped?.[phone] ?? new Date(now).toISOString() },
+    contacts: crm.contacts.map((c) => (ids.has(c.id) ? { ...c, optIn: 'no' } : c)),
+    enrollments: crm.enrollments.map((e) => (ids.has(e.contactId) ? { ...e, step: Math.max(e.step, stepsOf(e.sequenceId)) } : e)),
+  };
+}
+
+/** Brings back a person who had stopped: they asked for the messages again, so their contact is agreed. */
+export function startContact(crm: CrmFile, phone: string): CrmFile {
+  const { [phone]: _gone, ...stopped } = crm.stopped ?? {};
+  return { ...crm, stopped, contacts: crm.contacts.map((c) => (c.phone === phone ? { ...c, optIn: 'yes' } : c)) };
 }
 
 export function deleteContact(crm: CrmFile, id: unknown): CrmFile {
