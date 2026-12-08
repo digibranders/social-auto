@@ -279,9 +279,9 @@ test('a refusal from Meta is reported without the token, and an answer with no m
 test('what Meta says about the number is read with the fields the screen shows', async () => {
   const fetchMock = mock.method(globalThis, 'fetch', async () => Response.json({ display_phone_number: '+1 555-000-0000', verified_name: 'Test Number', quality_rating: 'GREEN', status: 'CONNECTED', id: '1234567890' }));
   try {
-    assert.deepEqual(await describeNumber(config), { displayPhoneNumber: '+1 555-000-0000', verifiedName: 'Test Number', qualityRating: 'GREEN', status: 'CONNECTED' });
+    assert.deepEqual(await describeNumber(config), { displayPhoneNumber: '+1 555-000-0000', verifiedName: 'Test Number', qualityRating: 'GREEN', status: 'CONNECTED', messagingLimit: null, nameStatus: null, codeVerification: null, accountReview: null, businessVerification: null });
     const [url] = fetchMock.mock.calls[0]?.arguments as unknown as [string];
-    assert.match(url, /^https:\/\/graph\.facebook\.com\/v23\.0\/1234567890\?fields=display_phone_number%2Cverified_name%2Cquality_rating%2Cstatus$/);
+    assert.match(url, /^https:\/\/graph\.facebook\.com\/v23\.0\/1234567890\?fields=display_phone_number%2Cverified_name%2Cquality_rating%2Cstatus%2Cmessaging_limit_tier%2Cname_status%2Ccode_verification_status$/);
   } finally {
     fetchMock.mock.restore();
   }

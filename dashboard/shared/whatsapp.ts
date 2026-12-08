@@ -52,6 +52,11 @@ export interface WhatsAppNumberView {
   verifiedName: string | null;
   qualityRating: string | null;
   status: string | null;
+  messagingLimit: string | null;
+  nameStatus: string | null;
+  codeVerification: string | null;
+  accountReview: string | null;
+  businessVerification: string | null;
 }
 
 export interface WhatsAppClientRow {
@@ -142,7 +147,7 @@ export function parseWhatsApp(raw: unknown): WhatsAppData {
     unassigned: count(body['unassigned']),
     clientNumber,
     setup: { send: setup['send'] === true, webhook: setup['webhook'] === true, waba: setup['waba'] === true },
-    number: n === null ? null : { displayPhoneNumber: optional(n['displayPhoneNumber']), verifiedName: optional(n['verifiedName']), qualityRating: optional(n['qualityRating']), status: optional(n['status']) },
+    number: n === null ? null : { displayPhoneNumber: optional(n['displayPhoneNumber']), verifiedName: optional(n['verifiedName']), qualityRating: optional(n['qualityRating']), status: optional(n['status']), messagingLimit: optional(n['messagingLimit']), nameStatus: optional(n['nameStatus']), codeVerification: optional(n['codeVerification']), accountReview: optional(n['accountReview']), businessVerification: optional(n['businessVerification']) },
     numberError: optional(body['numberError']),
     conversations,
     quickReplies,

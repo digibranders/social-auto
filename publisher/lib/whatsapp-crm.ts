@@ -52,6 +52,8 @@ export interface Template {
   buttons?: string[];
   status: TemplateStatus;
   rejectedReason?: string;
+  /** Set on a template brought in from Meta that we cannot send, with why. */
+  unsendable?: string;
   createdAt: string;
 }
 
@@ -179,6 +181,8 @@ export interface CrmFile {
   defaults?: Defaults;
   usage?: Usage;
   events?: EventsTarget;
+  /** The daily limit Meta gives this number, from the last time we asked. */
+  metaLimit?: number;
 }
 
 export const EMPTY_CRM: CrmFile = { contacts: [], groups: [], templates: [], campaigns: [], sequences: [], enrollments: [], flows: [], links: [] };
@@ -237,7 +241,8 @@ export function parseCrmFile(raw: unknown): CrmFile {
       const reason = text(e['rejectedReason']);
       const footer = text(e['footer']);
       const buttons = strings(e['buttons']);
-      return { id: need(e['id'], w, 'id'), name: need(e['name'], w, 'name'), language: need(e['language'], w, 'language'), category, body: need(e['body'], w, 'body'), examples: strings(e['examples']), ...(footer ? { footer } : {}), ...(buttons.length ? { buttons } : {}), status, ...(reason ? { rejectedReason: reason } : {}), createdAt: when(e['createdAt'], w, 'createdAt') };
+      const unsendable = text(e['unsendable']);
+      return { id: need(e['id'], w, 'id'), name: need(e['name'], w, 'name'), language: need(e['language'], w, 'language'), category, body: need(e['body'], w, 'body'), examples: strings(e['examples']), ...(footer ? { footer } : {}), ...(buttons.length ? { buttons } : {}), status, ...(reason ? { rejectedReason: reason } : {}), ...(unsendable ? { unsendable } : {}), createdAt: when(e['createdAt'], w, 'createdAt') };
     }),
     campaigns: listOf(raw, 'campaigns', (e, w): Campaign => {
       const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0);
@@ -269,6 +274,7 @@ export function parseCrmFile(raw: unknown): CrmFile {
     ...(raw['flowGraphs'] === undefined ? {} : { flowGraphs: parseFlowGraphs(raw['flowGraphs']) }),
     ...parseDefaults(raw['defaults']),
     ...(isRecord(raw['usage']) && typeof raw['usage']['day'] === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw['usage']['day']) && typeof raw['usage']['sent'] === 'number' && raw['usage']['sent'] >= 0 ? { usage: { day: raw['usage']['day'], sent: Math.floor(raw['usage']['sent']) } } : {}),
+    ...(typeof raw['metaLimit'] === 'number' && Number.isInteger(raw['metaLimit']) && raw['metaLimit'] > 0 ? { metaLimit: raw['metaLimit'] } : {}),
     ...(isRecord(raw['events']) && text(raw['events']['url']) && text(raw['events']['secret']) ? { events: { url: text(raw['events']['url']) as string, secret: text(raw['events']['secret']) as string } } : {}),
   };
 }
@@ -470,7 +476,12 @@ export interface MetaTemplateStatus {
   language: string;
   status: string;
   rejectedReason?: string;
+  category?: string;
 }
+
+const statusOfMeta = (status: string): TemplateStatus => (status === 'APPROVED' ? 'approved' : status === 'REJECTED' ? 'rejected' : status === 'PAUSED' || status === 'DISABLED' ? 'paused' : 'pending');
+/** Meta can move a template to another category after it was made, which changes what it costs and how it is delivered. */
+const categoryOfMeta = (category: string | undefined): TemplateCategory | null => (category === 'MARKETING' || category === 'UTILITY' ? category : null);
 
 export function applyMetaStatuses(crm: CrmFile, statuses: MetaTemplateStatus[]): { crm: CrmFile; changed: number } {
   let changed = 0;
@@ -478,14 +489,39 @@ export function applyMetaStatuses(crm: CrmFile, statuses: MetaTemplateStatus[]):
     if (t.status === 'draft') return t;
     const seen = statuses.find((s) => s.name === t.name && s.language === t.language);
     if (!seen) return t;
-    const status: TemplateStatus = seen.status === 'APPROVED' ? 'approved' : seen.status === 'REJECTED' ? 'rejected' : seen.status === 'PAUSED' || seen.status === 'DISABLED' ? 'paused' : 'pending';
+    const status = statusOfMeta(seen.status);
     const reason = status === 'rejected' && seen.rejectedReason && seen.rejectedReason !== 'NONE' ? seen.rejectedReason : undefined;
-    if (status === t.status && reason === t.rejectedReason) return t;
+    const category = categoryOfMeta(seen.category) ?? t.category;
+    if (status === t.status && reason === t.rejectedReason && category === t.category) return t;
     changed++;
     const { rejectedReason: _r, ...rest } = t;
-    return { ...rest, status, ...(reason ? { rejectedReason: reason } : {}) };
+    return { ...rest, category, status, ...(reason ? { rejectedReason: reason } : {}) };
   });
   return { crm: { ...crm, templates }, changed };
+}
+
+/** A template as Meta lists it, with its words. */
+export interface MetaTemplateCopy extends MetaTemplateStatus {
+  body?: string;
+  examples?: string[];
+  footer?: string;
+  buttons?: string[];
+  unsendable?: string;
+}
+
+/** Adds the templates that exist on Meta and not here (made in Meta's own screens). Sign-in code templates are left out. */
+export function importMetaTemplates(crm: CrmFile, found: MetaTemplateCopy[], now: number): { crm: CrmFile; added: number } {
+  const have = new Set(crm.templates.map((t) => `${t.name}\n${t.language}`));
+  const fresh = found.flatMap((m): Template[] => {
+    const category = categoryOfMeta(m.category);
+    const key = `${m.name}\n${m.language}`;
+    if (!category || !m.body || have.has(key)) return [];
+    have.add(key);
+    const status = statusOfMeta(m.status);
+    return [{ id: randomUUID(), name: m.name, language: m.language, category, body: m.body, examples: m.examples ?? [], ...(m.footer ? { footer: m.footer } : {}), ...(m.buttons?.length ? { buttons: m.buttons } : {}), status, ...(m.unsendable ? { unsendable: m.unsendable } : {}), createdAt: new Date(now).toISOString() }];
+  });
+  const added = fresh.slice(0, Math.max(0, MAX_TEMPLATES - crm.templates.length));
+  return { crm: added.length ? { ...crm, templates: [...crm.templates, ...added] } : crm, added: added.length };
 }
 
 /** The values for a template's variables: "{name}" becomes the contact's name (or "there"), and missing ones are an error rather than a blank. */
@@ -503,6 +539,7 @@ export function createCampaign(crm: CrmFile, input: { name: unknown; templateId:
   if (!name) throw new CrmError('Give the campaign a name.');
   const template = templateById(crm, input.templateId);
   if (template.status !== 'approved') throw new CrmError('Only a template Meta has approved can be sent. Submit it and wait for the approval.', 409);
+  if (template.unsendable) throw new CrmError(`That template cannot be sent from here. ${template.unsendable}`, 409);
   const group = input.group === undefined || input.group === null || input.group === '' ? null : cleanGroup(input.group);
   if (group !== null && !crm.groups.includes(group)) throw new CrmError('That group does not exist.', 404);
   const params = strings(input.params);
@@ -527,10 +564,16 @@ export function campaignById(crm: CrmFile, id: unknown): Campaign {
   return found;
 }
 
-/** The daily limit: WHATSAPP_DAILY_CAP when it is a whole number above zero, otherwise the default. */
-export function dailyCap(env: NodeJS.ProcessEnv = process.env): number {
+const TIERS: Readonly<Record<string, number>> = { TIER_50: 50, TIER_250: 250, TIER_1K: 1000, TIER_2K: 2000, TIER_10K: 10_000, TIER_100K: 100_000, TIER_UNLIMITED: 1_000_000 };
+/** The number of people a day that Meta's tier allows, or null for a tier we do not know. */
+export const limitOfTier = (tier: string | null): number | null => (tier !== null && Object.hasOwn(TIERS, tier) ? (TIERS[tier] as number) : null);
+
+/** The daily limit: Meta's own for the number when we have read it. WHATSAPP_DAILY_CAP can only hold it lower; without either, the default. */
+export function dailyCap(env: NodeJS.ProcessEnv = process.env, metaLimit?: number): number {
   const set = Number(env['WHATSAPP_DAILY_CAP']);
-  return Number.isInteger(set) && set > 0 ? set : DEFAULT_DAILY_CAP;
+  const ours = Number.isInteger(set) && set > 0 ? set : null;
+  if (metaLimit === undefined) return ours ?? DEFAULT_DAILY_CAP;
+  return ours === null ? metaLimit : Math.min(ours, metaLimit);
 }
 
 const dayOf = (now: number): string => new Date(now).toISOString().slice(0, 10);
@@ -583,6 +626,7 @@ export function createSequence(crm: CrmFile, input: { name: unknown; group: unkn
     if (!Number.isFinite(delay) || delay < 0 || delay > 24 * 30) throw new CrmError(`Step ${i + 1}: the wait is 0 to 720 hours.`);
     const template = templateById(crm, step['templateId']);
     if (template.status !== 'approved') throw new CrmError(`Step ${i + 1}: only an approved template can be sent.`, 409);
+    if (template.unsendable) throw new CrmError(`Step ${i + 1}: that template cannot be sent from here. ${template.unsendable}`, 409);
     const params = strings(step['params']);
     fillParams(template, params, { id: 'probe', phone: '10000000000', groups: [], optIn: 'yes', source: 'manual', createdAt: new Date(0).toISOString() });
     return { delayHours: delay, templateId: template.id, params };

@@ -33,6 +33,8 @@ import {
   clearDefaultReply,
   createFlow,
   dailyCap,
+  importMetaTemplates,
+  limitOfTier,
   createSequence,
   createTemplate,
   CrmError,
@@ -63,7 +65,7 @@ import { createFlowGraph, deleteFlowGraph, FlowProblemsError, publishFlowGraph, 
 import { activeSessionCounts } from '../lib/whatsapp-flows-run.js';
 import { keepSent, sendAndKeep } from '../lib/whatsapp-keep.js';
 import { BRAND, brandConfig } from '../lib/whatsapp-numbers.js';
-import { fetchTemplates, isTokenError, leadCounts, sendTemplate, submitTemplate, TOKEN_EXPIRED_MESSAGE, type WhatsAppConfig } from '../lib/whatsapp.js';
+import { describeNumber, fetchTemplates, isTokenError, leadCounts, sendTemplate, submitTemplate, TOKEN_EXPIRED_MESSAGE, type WhatsAppConfig } from '../lib/whatsapp.js';
 import { scopeMessages } from '../lib/whatsapp-numbers.js';
 
 const MAX_BODY_BYTES = 512 * 1024;
@@ -185,7 +187,7 @@ export async function GET(request: Request): Promise<Response> {
     crm: open,
     stats,
     flowSessions: await activeSessionCounts(brand.brand, Date.now()),
-    usage: { sentToday: sentToday(file, Date.now()), cap: dailyCap() },
+    usage: { sentToday: sentToday(file, Date.now()), cap: dailyCap(process.env, file.metaLimit) },
     leads: leadCounts(scopeMessages(messages, numbers, brand.brand)),
     events: events ? { url: events.url } : null,
   });
@@ -199,7 +201,7 @@ async function sendCampaign(brand: string, config: WhatsAppConfig, campaignId: u
   const template = templateById(file, campaign.templateId);
   if (template.status !== 'approved') throw new CrmError('That template is no longer approved.', 409);
   if (sending.has(campaign.id)) throw new CrmError('This campaign is already being sent.', 409);
-  const cap = dailyCap();
+  const cap = dailyCap(process.env, file.metaLimit);
   const room = capLeft(file, cap, now);
   const plan = nextRecipients(file, campaign, room);
   if (plan.recipients.length === 0 && room === 0 && (plan.remaining > 0 || nextRecipients(file, campaign).recipients.length > 0)) {
@@ -268,7 +270,7 @@ export async function runSequences(brand: string, config: WhatsAppConfig, now: n
   const { file } = await loadWhatsAppCrm(brand);
   let sent = 0;
   let failed = 0;
-  let room = capLeft(file, dailyCap(), now);
+  let room = capLeft(file, dailyCap(process.env, file.metaLimit), now);
   for (const enrollment of dueEnrollments(file, now)) {
     if (room <= 0) break; // the day's limit is reached: what is still due waits until tomorrow
     const sequence = file.sequences.find((s) => s.id === enrollment.sequenceId);
@@ -330,7 +332,16 @@ async function metaAction(brand: string, action: MetaAction, body: Record<string
         console.error(`whatsapp: read templates: ${describeError(error)}`);
         throw new CrmError('Meta did not answer for the templates. Check the business account id and the access token.', 502);
       }
-      return { changed: await changeCrm(brand, (crm) => { const r = applyMetaStatuses(crm, statuses); return { crm: r.crm, extra: r.changed }; }) };
+      // The number's limit comes along. It is extra: without it the templates are still brought up to date.
+      const limit = await describeNumber(config).then((n) => limitOfTier(n.messagingLimit), (error: unknown) => {
+        console.error(`whatsapp: read the number's limit: ${describeError(error)}`);
+        return null;
+      });
+      return changeCrm(brand, (crm) => {
+        const updated = applyMetaStatuses(crm, statuses);
+        const brought = importMetaTemplates(updated.crm, statuses, now);
+        return { crm: limit === null ? brought.crm : { ...brought.crm, metaLimit: limit }, extra: { changed: updated.changed, added: brought.added } };
+      });
     }
     case 'sendCampaign':
       return sendCampaign(brand, config, body['id'], now);
