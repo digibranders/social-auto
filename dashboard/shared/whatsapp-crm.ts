@@ -84,6 +84,17 @@ export interface CrmLink {
   people: number;
 }
 
+export type ConnectionKind = 'googleSheets' | 'httpAuth';
+export interface CrmConnection {
+  id: string;
+  kind: ConnectionKind;
+  label: string;
+  status: 'ok' | 'needsReconnect';
+  /** Plain facts only: the Google account's email, or the name of a saved header. Never a secret. */
+  meta: Record<string, string>;
+  createdAt: string;
+}
+
 export interface CrmData {
   brand: string;
   /** Whether this client's number can send, and whether the business account id (needed for templates) is set. */
@@ -100,6 +111,9 @@ export interface CrmData {
   defaults: { welcome: CrmDefaultReply | null; fallback: CrmDefaultReply | null };
   /** Template messages sent today and the most this number may send in a day. */
   usage: { sentToday: number; cap: number };
+  /** The accounts and saved headers flows may use, and whether this server has Google set up. */
+  connections: CrmConnection[];
+  connectors: { googleSheets: boolean };
   /** Where new messages are reported to another system, if set (the secret is never sent here). */
   eventsUrl: string | null;
 }
@@ -162,6 +176,14 @@ export function parseCrm(raw: unknown): CrmData {
     }),
     usage: { sentToday: count(object(body['usage'])['sentToday']), cap: count(object(body['usage'])['cap']) },
     defaults: { welcome: defaultReply(object(crm['defaults'])['welcome']), fallback: defaultReply(object(crm['defaults'])['fallback']) },
+    connections: list(body['connections']).flatMap((c): CrmConnection[] => {
+      const kind = c['kind'] === 'googleSheets' || c['kind'] === 'httpAuth' ? c['kind'] : null;
+      if (!kind || !str(c['id']) || !str(c['label']) || !isTime(c['createdAt'])) return [];
+      const meta: Record<string, string> = {};
+      for (const [key, value] of Object.entries(object(c['meta']))) if (typeof value === 'string') meta[key] = value.slice(0, 200);
+      return [{ id: str(c['id']), kind, label: str(c['label']), status: c['status'] === 'needsReconnect' ? 'needsReconnect' : 'ok', meta, createdAt: c['createdAt'] }];
+    }),
+    connectors: { googleSheets: object(body['connectors'])['googleSheets'] === true },
     eventsUrl: optional(object(body['events'])['url']),
   };
 }

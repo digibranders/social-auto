@@ -6,18 +6,25 @@
  * A run is a session: the step it waits at, the variables collected so far, and what it waits for (the person's reply, or the clock after a
  * Delay). One person has at most one session. A run takes at most MAX_STEPS steps in one go, so a loop can never run away.
  */
+import { fillBody, fillUrl, MAX_ANSWER } from './whatsapp-flow-io.js';
 import {
   CONDITION_OPS,
+  VARIABLE_NAME,
   cfgButtons,
+  cfgList,
   cfgParams,
   cfgString,
   edgeFrom,
   isAskType,
   nodeById,
+  portsOf,
   startNode,
   type ConditionOp,
   type FlowGraph,
   type FlowNode,
+  type HttpMethod,
+  type SaveAnswer,
+  type SheetReturn,
 } from './whatsapp-flow-model.js';
 
 export { validateFlow, describeNode, problemNodeIds, reachable } from './whatsapp-flow-validate.js';
@@ -54,10 +61,28 @@ export type FlowAction =
 
 export type RunEnd = 'completed' | 'loop' | 'window' | 'invalid' | 'missing';
 
+/**
+ * A step that reaches outside (a web request, a sheet). The engine does no I/O: it stops the run here, filled in with the person's
+ * variables, and the runner does the call and gives the outcome back to resumeAfterIo. `steps` is how many steps the run has taken, so the
+ * safety stop counts them across the calls.
+ */
+export type FlowIo =
+  | { kind: 'http'; nodeId: string; steps: number; method: HttpMethod; /** Null when the address cannot be made (a variable in the host). */ url: string | null; connectionId: string; body?: string; saveAs: SaveAnswer[] }
+  | { kind: 'sheetsAppend'; nodeId: string; steps: number; connectionId: string; spreadsheetId: string; sheet: string; values: string[] }
+  | { kind: 'sheetsLookup'; nodeId: string; steps: number; connectionId: string; spreadsheetId: string; sheet: string; column: string; value: string; returns: SheetReturn[] };
+
+/** What the call came to: the exit to take ("success", "failed", "found", "notFound") and the variables it gives. */
+export interface IoOutcome {
+  port: string;
+  vars: Readonly<Record<string, string>>;
+}
+
 export interface RunResult {
   /** The run's state after this, or null when it is over. */
   session: FlowSession | null;
   actions: FlowAction[];
+  /** Set when the run stopped at a step that reaches outside: do it, then call resumeAfterIo. The actions above are sent first. */
+  io?: FlowIo;
   /** Why it is over, when it is. */
   ended?: RunEnd;
 }
@@ -150,10 +175,12 @@ const waitAt = (walk: Walk, node: FlowNode, waitingFor: 'reply' | 'timer', resum
 });
 const over = (walk: Walk, ended: RunEnd): RunResult => ({ session: null, actions: walk.actions, ended });
 
-/** Follows the steps from `at` until the run has to wait or ends. */
-function walkFrom(walk: Walk, at: string | null): RunResult {
+const pause = (walk: Walk, node: FlowNode, io: FlowIo): RunResult => ({ session: { ...walk.session, nodeId: node.id, updatedAt: iso(walk.ctx.now) }, actions: walk.actions, io });
+
+/** Follows the steps from `at` until the run has to wait or ends. `taken` is the number of steps already taken before (after a call). */
+function walkFrom(walk: Walk, at: string | null, taken = 0): RunResult {
   let current = at;
-  for (let steps = 0; ; steps++) {
+  for (let steps = taken; ; steps++) {
     if (current === null) return over(walk, 'completed');
     if (steps >= MAX_STEPS) return over(walk, 'loop');
     const node = nodeById(walk.flow, current);
@@ -218,6 +245,15 @@ function walkFrom(walk: Walk, at: string | null): RunResult {
         walk.actions.push({ kind: 'assign', assignee: cfgString(node, 'assignee') });
         current = next('next');
         break;
+      case 'httpRequest': {
+        const method = cfgString(node, 'method') as HttpMethod;
+        const body = method !== 'GET' && cfgString(node, 'body').trim() ? fillBody(cfgString(node, 'body'), vars) : undefined;
+        return pause(walk, node, { kind: 'http', nodeId: node.id, steps: steps + 1, method, url: fillUrl(cfgString(node, 'url'), vars), connectionId: cfgString(node, 'connectionId'), ...(body !== undefined ? { body } : {}), saveAs: cfgPairs<SaveAnswer>(node, 'saveAs', 'variable', 'path') });
+      }
+      case 'sheetsAddRow':
+        return pause(walk, node, { kind: 'sheetsAppend', nodeId: node.id, steps: steps + 1, connectionId: cfgString(node, 'connectionId'), spreadsheetId: cfgString(node, 'spreadsheetId'), sheet: cfgString(node, 'sheet'), values: cfgList(node, 'values').map((v) => fillText(v, vars)) });
+      case 'sheetsLookup':
+        return pause(walk, node, { kind: 'sheetsLookup', nodeId: node.id, steps: steps + 1, connectionId: cfgString(node, 'connectionId'), spreadsheetId: cfgString(node, 'spreadsheetId'), sheet: cfgString(node, 'sheet'), column: cfgString(node, 'column'), value: fillText(cfgString(node, 'value'), vars), returns: cfgPairs<SheetReturn>(node, 'returns', 'variable', 'column') });
       case 'jumpTo':
         current = cfgString(node, 'nodeId') || null;
         break;
@@ -225,6 +261,26 @@ function walkFrom(walk: Walk, at: string | null): RunResult {
         return over(walk, 'completed');
     }
   }
+}
+
+const cfgPairs = <T>(node: FlowNode, key: string, a: string, b: string): T[] =>
+  (Array.isArray(node.config[key]) ? (node.config[key] as unknown[]) : []).flatMap((entry) =>
+    typeof entry === 'object' && entry !== null && typeof (entry as Record<string, unknown>)[a] === 'string' && typeof (entry as Record<string, unknown>)[b] === 'string' ? [{ [a]: (entry as Record<string, string>)[a], [b]: (entry as Record<string, string>)[b] } as T] : [],
+  );
+
+/**
+ * Carries on after a step that reaches outside: keeps the variables the call gave (valid names only, each cut to 500 characters), and
+ * follows the exit it came to. An exit the step does not have is taken as its "failed" exit. Nothing connected there ends the run.
+ */
+export function resumeAfterIo(session: FlowSession, io: FlowIo, outcome: IoOutcome, ctx: RunContext): RunResult {
+  const node = nodeById(ctx.flow, io.nodeId);
+  if (!node) return { session: null, actions: [], ended: 'missing' };
+  const known = portsOf(node).map((p) => p.id);
+  const port = known.includes(outcome.port) ? outcome.port : 'failed';
+  const vars: Record<string, string> = { ...session.vars };
+  for (const [name, value] of Object.entries(outcome.vars)) if (VARIABLE_NAME.test(name) && typeof value === 'string') vars[name] = value.slice(0, MAX_ANSWER);
+  const walk: Walk = { flow: ctx.flow, ctx, session: { ...session, vars, nodeId: node.id, waitingFor: 'reply', updatedAt: iso(ctx.now) }, actions: [] };
+  return walkFrom(walk, edgeFrom(ctx.flow, node.id, port)?.to ?? null, io.steps);
 }
 
 const newSession = (flow: FlowGraph, contact: { phone: string; name?: string | undefined }, now: number): FlowSession => ({

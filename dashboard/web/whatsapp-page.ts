@@ -9,7 +9,7 @@ import type { WhatsAppConversationView, WhatsAppData, WhatsAppQuickReplyView } f
 import type { CrmData } from '../shared/whatsapp-crm.ts';
 import { myName } from './inbox-page.ts';
 import { crmSection, eventsCard, isCrmSection } from './whatsapp-crm-page.ts';
-import type { WhatsAppSection } from './route.ts';
+import type { ConnectNotice, WhatsAppSection } from './route.ts';
 import { button, h, statusMark } from './ui.ts';
 import { agoLabel, belongsTo, callbackAddress, deliveryLabel, qualityLabel, sinceLabel, snippetOf, WA_MENU, whoLabel, windowLabel, type ChatTab } from './whatsapp.ts';
 
@@ -95,7 +95,7 @@ export const whatsappIcon = (): SVGSVGElement => {
 /** A client's name as shown: its slug with spaces ("brand-basket" reads "brand basket"). */
 const clientLabel = (brand: string): string => (brand === OTHER ? 'Other numbers' : brand.replace(/-/g, ' '));
 
-export function whatsappPage(ctx: WhatsAppContext, section: WhatsAppSection, chosen: string | null, go: (section: WhatsAppSection, brand: string | null) => void): HTMLElement {
+export function whatsappPage(ctx: WhatsAppContext, section: WhatsAppSection, chosen: string | null, go: (section: WhatsAppSection, brand: string | null) => void, notice: ConnectNotice | null = null): HTMLElement {
   // What was loaded for another client must never show under this one.
   if (chosen !== null && view.brand !== chosen) Object.assign(view, { brand: chosen, data: null, crm: null, error: null, tab: 'open', selected: null, draft: '', notice: null, replies: false });
   // With no client in the address, the first client that has a number is shown (see load).
@@ -377,7 +377,7 @@ export function whatsappPage(ctx: WhatsAppContext, section: WhatsAppSection, cho
     const crm = view.crm;
     if (crm === null) return [h('p', { class: 'muted' }, 'Loading…')];
     if (!isCrmSection(section)) return [];
-    return crmSection(section, { data: crm, run: crmRun }, draw);
+    return crmSection(section, { data: crm, run: crmRun, brand: current(), notice, reload: async () => { await loadCrm(); draw(); } }, draw);
   };
 
   const draw = (): void => {

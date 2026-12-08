@@ -3,9 +3,11 @@
  * Typing changes the flow at once through `change`, without redrawing the form, so the cursor stays where it is. Adding or removing a
  * button redraws the form because the buttons themselves change.
  */
-import type { CrmTemplate } from '../shared/whatsapp-crm.ts';
+import type { CrmConnection, CrmTemplate } from '../shared/whatsapp-crm.ts';
 import { CONDITION_OPS, MAX_BUTTONS, MAX_BUTTON_LENGTH, type GraphNode, type GraphTrigger } from '../shared/flow-graph.ts';
 import { NODE_META, summaryOf, typeId } from './flow-canvas-logic.ts';
+import { connectorForm } from './flow-panel-connectors.ts';
+import { choose, field, list, str, textArea, textInput } from './flow-panel-fields.ts';
 import { button, h } from './ui.ts';
 
 export interface PanelContext {
@@ -17,6 +19,12 @@ export interface PanelContext {
   /** The other steps a Jump To may go to. */
   targets: readonly GraphNode[];
   readOnly: boolean;
+  /** The accounts and saved headers of this client, for the connector steps. */
+  connections: readonly CrmConnection[];
+  /** Makes a new Google sheet with a header row; rejects with a plain sentence. */
+  createSheet(title: string, headers: string[]): Promise<{ id: string; url: string; sheet: string }>;
+  /** Goes to the Connectors page (leaving the builder). */
+  openConnectors(): void;
   config(config: Record<string, unknown>): void;
   /** Takes away a button together with its connection. */
   removeButton(index: number): void;
@@ -26,35 +34,6 @@ export interface PanelContext {
 }
 
 const OP_LABEL: Record<(typeof CONDITION_OPS)[number], string> = { equals: 'equals', notEquals: 'does not equal', contains: 'contains', isEmpty: 'is empty', greaterThan: 'is greater than', lessThan: 'is less than' };
-
-const field = (label: string, control: HTMLElement, hint?: string): HTMLElement => h('label', { class: 'fp-field' }, h('span', { class: 'fp-label' }, label), control, hint ? h('small', { class: 'muted' }, hint) : null);
-
-function textInput(value: string, placeholder: string, max: number, on: (v: string) => void, disabled: boolean): HTMLInputElement {
-  const el = h('input', { type: 'text', autocomplete: 'off', placeholder, maxlength: String(max) });
-  el.value = value;
-  el.disabled = disabled;
-  el.addEventListener('input', () => on(el.value));
-  return el;
-}
-
-function textArea(value: string, placeholder: string, on: (v: string) => void, disabled: boolean, rows = 4): HTMLTextAreaElement {
-  const el = h('textarea', { placeholder, rows: String(rows), maxlength: '1024' });
-  el.value = value;
-  el.disabled = disabled;
-  el.addEventListener('input', () => on(el.value));
-  return el;
-}
-
-function choose(options: ReadonlyArray<[string, string]>, value: string, on: (v: string) => void, disabled: boolean): HTMLSelectElement {
-  const el = h('select', {}, ...options.map(([v, label]) => h('option', { value: v }, label)));
-  if (options.some(([v]) => v === value)) el.value = value;
-  el.disabled = disabled;
-  el.addEventListener('change', () => on(el.value));
-  return el;
-}
-
-const str = (node: GraphNode, key: string): string => (typeof node.config[key] === 'string' ? (node.config[key] as string) : '');
-const list = (node: GraphNode, key: string): string[] => (Array.isArray(node.config[key]) ? (node.config[key] as unknown[]).filter((x): x is string => typeof x === 'string') : []);
 
 /** How many {{1}}, {{2}} a template's text has. */
 export const placeholdersIn = (body: string): number => new Set([...body.matchAll(/\{\{\s*(\d+)\s*\}\}/g)].map((m) => m[1])).size;
@@ -172,6 +151,11 @@ function nodeForm(ctx: PanelContext, redraw: () => void): HTMLElement {
       break;
     case 'end':
       parts.push(h('p', { class: 'muted' }, 'The conversation ends here. Nothing more is sent.'));
+      break;
+    case 'httpRequest':
+    case 'sheetsAddRow':
+    case 'sheetsLookup':
+      parts.push(connectorForm(ctx, redraw));
       break;
     case 'start':
       break;

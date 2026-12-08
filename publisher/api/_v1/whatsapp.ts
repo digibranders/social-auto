@@ -53,6 +53,11 @@ const FIELDS: Record<string, readonly string[]> = {
   deleteLink: ['id'],
   setEvents: ['url'],
   clearEvents: [],
+  addHttpAuth: ['label', 'headerName', 'headerValue'],
+  renameConnection: ['id', 'label'],
+  removeConnection: ['id'],
+  googleSheetsConnectUrl: ['connectionId'],
+  createSheet: ['connectionId', 'title', 'headers'],
   resolve: ['contact'],
   reopen: ['contact'],
   assign: ['contact', 'assignee'],
@@ -107,13 +112,13 @@ export async function GET(request: Request): Promise<Response> {
     if (view === 'overview') {
       const answer = await crmGet(internalGet(`/api/whatsapp-crm?brand=${encodeURIComponent(brand)}`));
       if (!answer.ok) return await refusal(answer);
-      const data = (await answer.json()) as { setup: unknown; crm: Record<string, unknown>; stats: unknown; leads: unknown; usage: unknown; events: unknown };
+      const data = (await answer.json()) as { setup: unknown; crm: Record<string, unknown>; stats: unknown; leads: unknown; usage: unknown; events: unknown; connections?: unknown; connectors?: unknown };
       const { enrollments: _enrollments, usage: _crmUsage, links, ...crm } = data.crm;
       // Each link also says where to open it and where its QR picture is: both are public addresses (the link is meant to be printed or posted), so the product need not know how they are built.
       const origin = (process.env['PUBLIC_ORIGIN'] ?? new URL(request.url).origin).replace(/\/$/, '');
       const part = (id: unknown): string => `b=${encodeURIComponent(brand)}&l=${encodeURIComponent(String(id))}`;
       const withAddresses = (Array.isArray(links) ? links : []).map((l: Record<string, unknown>) => ({ ...l, address: `${origin}/api/whatsapp-link?${part(l['id'])}`, qr: { svg: `${origin}/api/whatsapp-qr?${part(l['id'])}`, png: `${origin}/api/whatsapp-qr?${part(l['id'])}&format=png` } }));
-      return Response.json({ connected: (data.setup as { send?: boolean }).send === true, setup: data.setup, usage: data.usage, ...crm, links: withAddresses, stats: data.stats, leads: data.leads, events: data.events });
+      return Response.json({ connected: (data.setup as { send?: boolean }).send === true, setup: data.setup, usage: data.usage, ...crm, links: withAddresses, stats: data.stats, leads: data.leads, events: data.events, connections: data.connections ?? [], connectors: data.connectors ?? { googleSheets: false } });
     }
     if (view === 'chats' || view === 'chat') {
       const answer = await chatGet(internalGet(`/api/whatsapp?brand=${encodeURIComponent(brand)}${params.get('check') === '1' ? '&check=1' : ''}`));

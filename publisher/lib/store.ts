@@ -20,6 +20,8 @@ import { inTurn } from './in-turn.js';
 import { EMPTY_TEAM, parseTeamFile, type TeamFile } from './whatsapp-team.js';
 import { EMPTY_CRM, parseCrmFile, type CrmFile } from './whatsapp-crm.js';
 import { EMPTY_SESSIONS, parseSessionsFile, type SessionsFile } from './whatsapp-flow-sessions.js';
+import { EMPTY_CONNECTORS, parseConnectorsFile, type ConnectorsFile } from './whatsapp-connectors.js';
+import { EMPTY_USAGE, parseUsageFile, type UsageFile } from './whatsapp-connector-usage.js';
 import { BRAND, EMPTY_NUMBERS, parseNumbersFile, type NumbersFile } from './whatsapp-numbers.js';
 import { EditError, isImageKey, parseOverrides, type OverrideMap } from './overrides.js';
 
@@ -412,4 +414,30 @@ export async function loadFlowSessions(brand: string): Promise<{ file: SessionsF
 export function saveFlowSessions(brand: string, file: SessionsFile, etag: string | null): Promise<void> {
   if (!BRAND.test(brand)) throw new Error(`whatsapp: "${brand}" is not a valid client name`);
   return writeJson(`whatsapp-flow-sessions-${brand}.json`, file, etag);
+}
+
+/** One client's saved connections for the WhatsApp flows (a Google account, a saved header), secrets encrypted (lib/whatsapp-connectors.ts). */
+export async function loadConnectors(brand: string): Promise<{ file: ConnectorsFile; etag: string | null }> {
+  if (!BRAND.test(brand)) throw new Error(`whatsapp: "${brand}" is not a valid client name`);
+  if (!storeConfigured()) return { file: EMPTY_CONNECTORS, etag: null };
+  const { value, etag } = await readJson(`whatsapp-connectors-${brand}.json`);
+  return { file: value === null ? EMPTY_CONNECTORS : parseConnectorsFile(value), etag };
+}
+
+export function saveConnectors(brand: string, file: ConnectorsFile, etag: string | null): Promise<void> {
+  if (!BRAND.test(brand)) throw new Error(`whatsapp: "${brand}" is not a valid client name`);
+  return writeJson(`whatsapp-connectors-${brand}.json`, file, etag);
+}
+
+/** How many web requests and sheet rows one client's flows used lately, for the limits (lib/whatsapp-connector-usage.ts). */
+export async function loadConnectorUsage(brand: string): Promise<{ file: UsageFile; etag: string | null }> {
+  if (!BRAND.test(brand)) throw new Error(`whatsapp: "${brand}" is not a valid client name`);
+  if (!storeConfigured()) return { file: EMPTY_USAGE, etag: null };
+  const { value, etag } = await readJson(`whatsapp-connector-usage-${brand}.json`);
+  return { file: value === null ? EMPTY_USAGE : parseUsageFile(value), etag };
+}
+
+export function saveConnectorUsage(brand: string, file: UsageFile, etag: string | null): Promise<void> {
+  if (!BRAND.test(brand)) throw new Error(`whatsapp: "${brand}" is not a valid client name`);
+  return writeJson(`whatsapp-connector-usage-${brand}.json`, file, etag);
 }

@@ -50,6 +50,11 @@ const ACTIONS: Record<string, readonly string[]> = {
   clearDefaultReply: ['kind'],
   createLink: ['name', 'phone', 'code', 'text'],
   deleteLink: ['id'],
+  addHttpAuth: ['label', 'headerName', 'headerValue'],
+  renameConnection: ['id', 'label'],
+  removeConnection: ['id'],
+  googleSheetsConnectUrl: ['connectionId'],
+  createSheet: ['connectionId', 'title', 'headers'],
   setEvents: ['url'],
   clearEvents: [],
 };
@@ -107,7 +112,7 @@ export async function POST(request: Request): Promise<Response> {
       // Only the plain facts the page shows come back: counts, a status and the id of something just made.
       const keep: Record<string, unknown> = { ok: true };
       // The secret of the events address is handed back once, and only for that action.
-      for (const key of ['id', 'status', 'added', 'skipped', 'sent', 'failed', 'remaining', 'changed', ...(action === 'setEvents' ? ['secret'] : [])]) {
+      for (const key of ['id', 'status', 'added', 'skipped', 'sent', 'failed', 'remaining', 'changed', ...(action === 'setEvents' ? ['secret'] : []), ...(action === 'googleSheetsConnectUrl' || action === 'createSheet' ? ['url'] : []), ...(action === 'createSheet' ? ['sheet'] : [])]) {
         const value = answer?.[key];
         if (typeof value === 'string' || typeof value === 'number') keep[key] = value;
       }

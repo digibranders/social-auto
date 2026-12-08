@@ -977,3 +977,20 @@ select.limit-select { padding-right: 40px; background-position: right 14px cente
 
 /* A two-line cell that may shrink: used instead of an inline style, which the page's security policy blocks. */
 .cell-tight { min-width: 0; display: grid; gap: 1px; }
+
+/* ───────── WhatsApp Connectors (web/connectors-page.ts) ───────── */
+.cx-tabs { display: flex; gap: 6px; border-bottom: 1px solid var(--border); margin: 12px 0; }
+.cx-tab { border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--muted); font: inherit; font-weight: 600; padding: 8px 12px; cursor: pointer; }
+.cx-tab.on { color: var(--text); border-bottom-color: var(--accent); }
+.cx-count { margin-left: 6px; padding: 1px 7px; border-radius: 999px; background: var(--surface); font-size: 0.75rem; }
+.cx-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+.cx-card { gap: 10px; align-content: start; }
+.cx-head { display: flex; align-items: center; gap: 10px; }
+.cx-head h3 { margin: 0; font-size: 1rem; }
+.cx-mark { display: inline-flex; align-items: center; justify-content: center; width: 38px; height: 38px; border-radius: 10px; background: var(--surface); border: 1px solid var(--border); font-weight: 800; font-size: 0.85rem; }
+.cx-foot { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.cx-actions { display: flex; gap: 4px; justify-content: flex-end; flex-wrap: wrap; }
+.cx-dialog { width: min(520px, calc(100vw - 24px)); }
+.cx-sheet-error { margin: 0; color: var(--bad, #c62828); }
+.fp-note { margin: 0; font-size: 0.85rem; color: var(--muted); }
+.fp-pair { display: grid; grid-template-columns: 1fr 1fr auto; gap: 6px; align-items: center; }

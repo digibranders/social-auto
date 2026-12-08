@@ -53,12 +53,15 @@ export const NODE_META: Record<NodeType, NodeMeta> = {
   assignToAgent: { title: 'Assign to Agent', group: 'utility', mark: 'Ag', hint: 'Give the chat to a person on the team.' },
   jumpTo: { title: 'Jump To', group: 'utility', mark: 'Jp', hint: 'Go to another step.' },
   end: { title: 'End', group: 'utility', mark: 'En', hint: 'Finish the conversation.' },
+  httpRequest: { title: 'Web Request', group: 'utility', mark: 'Wr', hint: 'Call a web address and keep parts of the answer.' },
+  sheetsAddRow: { title: 'Add Row to Sheet', group: 'utility', mark: 'Ar', hint: 'Add a line to a Google Sheet.' },
+  sheetsLookup: { title: 'Find Row in Sheet', group: 'utility', mark: 'Fr', hint: 'Look for a row in a Google Sheet and keep what you find.' },
 };
 
 export const GROUPS: ReadonlyArray<{ id: Group; label: string; types: readonly NodeType[] }> = [
   { id: 'send', label: 'Send a message', types: ['sendText', 'sendButtons', 'sendTemplate'] },
   { id: 'ask', label: 'Ask Questions', types: ['askText', 'askNumber', 'askEmail', 'askPhone', 'askButtonOption'] },
-  { id: 'utility', label: 'Utilities', types: ['condition', 'setVariable', 'delay', 'updateContact', 'assignToAgent', 'jumpTo', 'end'] },
+  { id: 'utility', label: 'Utilities', types: ['condition', 'setVariable', 'delay', 'updateContact', 'assignToAgent', 'httpRequest', 'sheetsAddRow', 'sheetsLookup', 'jumpTo', 'end'] },
 ];
 
 /** The type as Waplify-style shouting snake case: askEmail becomes ASK_EMAIL. */
@@ -101,6 +104,12 @@ export function summaryOf(node: GraphNode): string {
       return cfg(node, 'nodeId') ? `Go to ${clip(cfg(node, 'nodeId'), 20)}` : 'No step chosen';
     case 'end':
       return 'The conversation ends';
+    case 'httpRequest':
+      return cfg(node, 'url') ? clip(`${cfg(node, 'method') || 'GET'} ${cfg(node, 'url').replace(/^https:\/\//, '')}`) : 'No web address yet';
+    case 'sheetsAddRow':
+      return cfg(node, 'spreadsheetId') ? clip(`Row to ${cfg(node, 'sheet') || 'the sheet'}`) : 'No sheet chosen';
+    case 'sheetsLookup':
+      return cfg(node, 'spreadsheetId') ? clip(`Look in column ${cfg(node, 'column') || '?'} of ${cfg(node, 'sheet') || 'the sheet'}`) : 'No sheet chosen';
   }
 }
 

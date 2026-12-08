@@ -170,6 +170,18 @@ function openEditor(host: BuilderHost, brand: string, flowId: string, key: strin
       groups: crm.groups,
       targets: targets(node.id),
       readOnly: readOnly(),
+      connections: crm.connections,
+      createSheet: async (title: string, headers: string[]): Promise<{ id: string; url: string; sheet: string }> => {
+        const connectionId = typeof ctx.node.config['connectionId'] === 'string' ? ctx.node.config['connectionId'] : '';
+        if (!connectionId) throw new Error('Choose a Google account first.');
+        const answer = await call(brand, 'createSheet', { connectionId, title, headers });
+        const id = answer.body['id'];
+        if (!answer.ok || typeof id !== 'string') throw new Error(typeof answer.body['error'] === 'string' ? answer.body['error'] : 'The sheet could not be created. Try again.');
+        return { id, url: typeof answer.body['url'] === 'string' ? answer.body['url'] : '', sheet: typeof answer.body['sheet'] === 'string' && answer.body['sheet'] ? answer.body['sheet'] : 'Sheet1' };
+      },
+      openConnectors: (): void => {
+        location.hash = `#/whatsapp/connectors/${brand}`;
+      },
       config: (config: Record<string, unknown>): void => {
         canvas.setGraph(setConfig(canvas.graph(), node.id, config));
         ctx.node = canvas.graph().nodes.find((n) => n.id === node.id) ?? node;
