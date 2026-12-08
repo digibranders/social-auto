@@ -7,6 +7,7 @@ import { connectorsView } from './connectors-page.ts';
 import { flowGraphList } from './flow-list.ts';
 import type { ConnectNotice } from './route.ts';
 import { button, h } from './ui.ts';
+import { campaignCounts } from './whatsapp.ts';
 
 export type CrmSection = 'contacts' | 'templates' | 'campaigns' | 'sequences' | 'flows' | 'links' | 'connectors';
 export const CRM_SECTIONS: readonly CrmSection[] = ['contacts', 'templates', 'campaigns', 'sequences', 'flows', 'links', 'connectors'];
@@ -178,7 +179,7 @@ function campaignsView(ui: CrmUi): HTMLElement[] {
     return [
       h('span', {}, h('b', {}, c.name), h('br'), h('span', { class: 'muted' }, `${tpl?.name ?? 'template removed'} → ${c.group ?? 'everyone who agreed'}`)),
       h('span', { class: `pill ${c.status === 'done' ? 'state-published' : 'state-due'}` }, c.status === 'done' ? 'Sent' : c.status === 'sending' ? 'Partly sent' : c.scheduledAt ? `Scheduled ${new Date(c.scheduledAt).toLocaleString()}` : 'Not sent'),
-      text(`${c.sent} sent · ${c.delivered} delivered · ${c.read} read · ${c.failed} failed · ${c.skipped} skipped`),
+      text(campaignCounts(c)),
       h(
         'span',
         { class: 'c-row' },

@@ -163,3 +163,9 @@ test('a contact who sent STOP carries when they did', async () => {
   const data = (await (await crmGet(get('?brand=oyechats'))).json()) as CrmData;
   assert.equal(data.contacts[0]?.stoppedAt, '2026-12-08T10:00:00.000Z');
 });
+
+test('a campaign carries how many of its messages Meta refused to deliver', async () => {
+  answer = { status: 200, body: { ...published, stats: { k1: { delivered: 1, read: 0, undelivered: 2 } } } };
+  const data = (await (await crmGet(get('?brand=fynix'))).json()) as CrmData;
+  assert.equal(data.campaigns[0]?.undelivered, 2);
+});
