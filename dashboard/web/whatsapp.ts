@@ -125,3 +125,16 @@ export function belongsTo(chat: { status: 'open' | 'resolved'; assignee: string 
 
 /** The address Meta must be given for the webhook, for the page to show. */
 export const callbackAddress = (origin: string): string => `${origin.replace(/\/$/, '')}/publisher/api/webhooks/whatsapp`;
+
+/** A campaign's result in one line. A message Meta later refused to deliver counts as failed, not as sent. */
+export function campaignCounts(c: { sent: number; failed: number; skipped: number; delivered: number; read: number; undelivered: number }): string {
+  return `${Math.max(0, c.sent - c.undelivered)} sent · ${c.delivered} delivered · ${c.read} read · ${c.failed + c.undelivered} failed · ${c.skipped} skipped`;
+}
+
+/** The words a person wrote with a file; messages carry "[image] words" so that lists have something to show. */
+export function captionOf(message: { type: string; text: string }): string {
+  const label = `[${message.type}]`;
+  return ['image', 'audio', 'video', 'document', 'sticker'].includes(message.type) && message.text.startsWith(label) ? message.text.slice(label.length).trim() : message.text;
+}
+
+export const mediaAddress = (brand: string, messageId: string): string => `/api/whatsapp-media?brand=${encodeURIComponent(brand)}&id=${encodeURIComponent(messageId)}`;
