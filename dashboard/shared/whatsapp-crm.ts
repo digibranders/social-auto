@@ -41,6 +41,8 @@ export interface CrmCampaign {
   scheduledAt: string | null;
   status: 'draft' | 'sending' | 'done';
   /** Of the messages sent, how many Meta says arrived and how many were read. */
+  /** Taken by Meta (so counted in `sent`) but later refused for delivery. */
+  undelivered: number;
   delivered: number;
   read: number;
   sent: number;
@@ -168,7 +170,7 @@ export function parseCrm(raw: unknown): CrmData {
     }),
     campaigns: list(crm['campaigns']).flatMap((c): CrmCampaign[] =>
       str(c['id']) && str(c['name']) && isTime(c['createdAt'])
-        ? [{ id: str(c['id']), name: str(c['name']), templateId: str(c['templateId']), group: optional(c['group']), params: strings(c['params']), createdAt: c['createdAt'], scheduledAt: isTime(c['scheduledAt']) ? c['scheduledAt'] : null, status: c['status'] === 'sending' || c['status'] === 'done' ? c['status'] : 'draft', delivered: count(object(stats[str(c['id'])])['delivered']), read: count(object(stats[str(c['id'])])['read']), sent: count(c['sent']), failed: count(c['failed']), skipped: count(c['skipped']) }]
+        ? [{ id: str(c['id']), name: str(c['name']), templateId: str(c['templateId']), group: optional(c['group']), params: strings(c['params']), createdAt: c['createdAt'], scheduledAt: isTime(c['scheduledAt']) ? c['scheduledAt'] : null, status: c['status'] === 'sending' || c['status'] === 'done' ? c['status'] : 'draft', delivered: count(object(stats[str(c['id'])])['delivered']), read: count(object(stats[str(c['id'])])['read']), undelivered: count(object(stats[str(c['id'])])['undelivered']), sent: count(c['sent']), failed: count(c['failed']), skipped: count(c['skipped']) }]
         : [],
     ),
     sequences,

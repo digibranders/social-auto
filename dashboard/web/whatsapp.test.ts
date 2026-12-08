@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { WA_SECTIONS } from './route.ts';
-import { WA_MENU, agoLabel, belongsTo, callbackAddress, deliveryLabel, limitLabel, qualityLabel, sinceLabel, snippetOf, standingLabel, whoLabel, windowLabel } from './whatsapp.ts';
+import { WA_MENU, agoLabel, belongsTo, callbackAddress, campaignCounts, deliveryLabel, limitLabel, qualityLabel, sinceLabel, snippetOf, standingLabel, whoLabel, windowLabel } from './whatsapp.ts';
 
 const NOW = Date.parse('2026-12-04T12:00:00Z');
 const ago = (ms: number): string => new Date(NOW - ms).toISOString();
@@ -92,4 +92,10 @@ test('the callback address for Meta is this site\'s own, with no doubled slash',
 test("Meta's limit tier and status words are shown in plain words", () => {
   assert.deepEqual(['TIER_250', 'TIER_1K', 'TIER_UNLIMITED', null].map(limitLabel), ['250 people a day', '1,000 people a day', 'No limit', 'Not known']);
   assert.deepEqual(['verified', 'APPROVED', 'AVAILABLE_WITHOUT_REVIEW', 'SOMETHING_NEW', null].map(standingLabel), ['Verified', 'Approved', 'Usable without review', 'something new', 'Not known']);
+});
+
+test('a campaign counts what Meta refused to deliver as failed, not as sent', () => {
+  const campaign = { sent: 10, failed: 1, skipped: 2, delivered: 6, read: 4, undelivered: 3 };
+  assert.equal(campaignCounts(campaign), '7 sent · 6 delivered · 4 read · 4 failed · 2 skipped');
+  assert.equal(campaignCounts({ ...campaign, undelivered: 0 }), '10 sent · 6 delivered · 4 read · 1 failed · 2 skipped');
 });

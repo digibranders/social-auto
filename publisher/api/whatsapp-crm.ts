@@ -175,12 +175,12 @@ export async function GET(request: Request): Promise<Response> {
   if (brand instanceof Response) return brand;
   const [{ file }, { file: numbers }, { file: messages }] = await Promise.all([loadWhatsAppCrm(brand.brand), loadWhatsAppNumbers(), loadWhatsApp()]);
   const config = brandConfig(numbers, brand.brand);
-  // How each campaign's messages did, from the delivery updates Meta sent for them.
+  // How each campaign's messages did, from the delivery updates Meta sent for them. Meta can take a message and refuse to deliver it later.
   const state = new Map(scopeMessages(messages, numbers, brand.brand).messages.map((m) => [m.id, m.status]));
-  const stats: Record<string, { delivered: number; read: number }> = {};
+  const stats: Record<string, { delivered: number; read: number; undelivered: number }> = {};
   for (const campaign of file.campaigns) {
     const mine = campaign.results.flatMap((r) => (r.messageId ? [state.get(r.messageId)] : []));
-    stats[campaign.id] = { delivered: mine.filter((x) => x === 'delivered' || x === 'read').length, read: mine.filter((x) => x === 'read').length };
+    stats[campaign.id] = { delivered: mine.filter((x) => x === 'delivered' || x === 'read').length, read: mine.filter((x) => x === 'read').length, undelivered: mine.filter((x) => x === 'failed').length };
   }
   const { events, ...open } = file;
   return json(200, {

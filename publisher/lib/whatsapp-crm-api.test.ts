@@ -212,7 +212,25 @@ test('a scheduled campaign is sent by the timer once its time comes, and its del
   const signed = await webhookPost(new Request('https://x/api/webhooks/whatsapp', { method: 'POST', headers: { 'content-type': 'application/json', 'x-hub-signature-256': `sha256=${createHmac('sha256', secret).update(body).digest('hex')}` }, body }));
   assert.equal(signed.status, 200);
   const view = (await (await GET(new Request('https://x/api/whatsapp-crm?brand=brandbasket', { headers: authed }))).json()) as any;
-  assert.deepEqual(view.stats[made['id']], { delivered: 1, read: 1 });
+  assert.deepEqual(view.stats[made['id']], { delivered: 1, read: 1, undelivered: 0 });
+});
+
+test('a message Meta takes and later refuses to deliver is counted against the campaign', async () => {
+  const template = (await read()).crm['templates']?.[0];
+  await ok({ action: 'addGroup', name: 'refused' });
+  await ok({ action: 'addContact', phone: '919855000001', name: 'Rhea', groups: ['refused'], optIn: 'yes' });
+  const made = await ok({ action: 'createCampaign', name: 'Refused later', templateId: template?.id, group: 'refused', params: ['{name}', 'Friday'] });
+  const meta = fakeMeta();
+  try {
+    await ok({ action: 'sendCampaign', id: made['id'] });
+  } finally {
+    meta.mock.restore();
+  }
+  const sentId = (await loadWhatsApp()).file.messages.find((m) => m.contact === '919855000001')?.id ?? '';
+  const body = JSON.stringify({ object: 'whatsapp_business_account', entry: [{ id: '999000111', changes: [{ field: 'messages', value: { metadata: { phone_number_id: '111222333' }, statuses: [{ id: sentId, status: 'failed', recipient_id: '919855000001', timestamp: String(Math.floor(Date.now() / 1000)), errors: [{ title: 'Not delivered to maintain healthy ecosystem engagement.' }] }] } }] }] });
+  assert.equal((await webhookPost(new Request('https://x/api/webhooks/whatsapp', { method: 'POST', headers: { 'content-type': 'application/json', 'x-hub-signature-256': `sha256=${createHmac('sha256', 'app-secret').update(body).digest('hex')}` }, body }))).status, 200);
+  const view = (await (await GET(new Request('https://x/api/whatsapp-crm?brand=brandbasket', { headers: authed }))).json()) as any;
+  assert.deepEqual(view.stats[made['id']], { delivered: 0, read: 0, undelivered: 1 });
 });
 
 test('Meta\'s template review posts update the client that owns the business account', async () => {
