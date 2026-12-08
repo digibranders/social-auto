@@ -23,7 +23,7 @@ import {
 } from './whatsapp-flow-model.js';
 
 export interface ValidationContext {
-  templates: readonly Pick<Template, 'id' | 'name' | 'status' | 'body'>[];
+  templates: readonly Pick<Template, 'id' | 'name' | 'status' | 'body' | 'unsendable'>[];
   groups: readonly string[];
 }
 
@@ -103,6 +103,7 @@ function checkNode(node: FlowNode, flow: FlowGraph, context: ValidationContext, 
       if (!cfgString(node, 'templateId')) say(`${label} has no template chosen.`);
       else if (!template) say(`${label} uses a template that does not exist any more.`);
       else if (template.status !== 'approved') say(`The template "${template.name}" in ${label} is not approved by Meta yet, so it cannot be sent.`);
+      else if (template.unsendable) say(`The template "${template.name}" in ${label} cannot be sent from here. ${template.unsendable}`);
       else {
         let count = 0;
         try {

@@ -74,6 +74,33 @@ export function qualityLabel(rating: string | null): string {
   }
 }
 
+const LIMITS: Readonly<Record<string, string>> = { TIER_50: '50', TIER_250: '250', TIER_1K: '1,000', TIER_2K: '2,000', TIER_10K: '10,000', TIER_100K: '100,000' };
+
+/** Meta's daily limit tier in words: how many different people the number may start a conversation with in a day. */
+export function limitLabel(tier: string | null): string {
+  if (tier === null) return 'Not known';
+  if (tier === 'TIER_UNLIMITED') return 'No limit';
+  return Object.hasOwn(LIMITS, tier) ? `${LIMITS[tier]} people a day` : tier;
+}
+
+const STANDINGS: Readonly<Record<string, string>> = {
+  APPROVED: 'Approved',
+  VERIFIED: 'Verified',
+  NOT_VERIFIED: 'Not verified',
+  PENDING: 'Waiting for Meta',
+  PENDING_REVIEW: 'Waiting for Meta',
+  REJECTED: 'Refused by Meta',
+  DECLINED: 'Refused by Meta',
+  EXPIRED: 'Expired',
+  AVAILABLE_WITHOUT_REVIEW: 'Usable without review',
+};
+
+/** One of Meta's status words in plain words; one we do not know is shown as it is, without the underscores. */
+export function standingLabel(value: string | null): string {
+  if (value === null) return 'Not known';
+  return STANDINGS[value.toUpperCase()] ?? value.replaceAll('_', ' ').toLowerCase();
+}
+
 /** The text under a conversation's name: the last message, with "You:" in front of one we sent, or saying that it was not delivered. */
 export function snippetOf(text: string, direction: 'in' | 'out', failed = false): string {
   const flat = text.replace(/\s+/g, ' ').trim();

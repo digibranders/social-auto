@@ -97,6 +97,9 @@ function contactsView(ui: CrmUi): HTMLElement[] {
   return [add, imported, groups, list];
 }
 
+/** A template that can go out from here: approved by Meta and needing nothing we cannot fill in. */
+const sendable = (t: CrmTemplate): boolean => t.status === 'approved' && t.unsendable === null;
+
 /** Templates: the messages WhatsApp lets a business start with. Meta must approve each one. */
 function templatesView(ui: CrmUi): HTMLElement[] {
   const { data } = ui;
@@ -120,7 +123,7 @@ function templatesView(ui: CrmUi): HTMLElement[] {
   const rows = data.templates.map((t) => [
     h('span', {}, h('b', {}, t.name), h('br'), h('span', { class: 'muted' }, `${t.language} · ${t.category === 'UTILITY' ? 'Utility' : 'Marketing'}`)),
     h('span', {}, t.body, t.footer ? h('small', { class: 'muted' }, ` — ${t.footer}`) : null, t.buttons.length ? h('small', { class: 'muted' }, ` [${t.buttons.join('] [')}]`) : null),
-    h('span', {}, h('span', { class: `pill ${STATUS_CLASS[t.status]}` }, STATUS_LABEL[t.status]), t.rejectedReason ? h('small', { class: 'muted' }, ` ${t.rejectedReason}`) : null),
+    h('span', {}, h('span', { class: `pill ${STATUS_CLASS[t.status]}` }, STATUS_LABEL[t.status]), t.rejectedReason ? h('small', { class: 'muted' }, ` ${t.rejectedReason}`) : null, t.unsendable ? h('small', { class: 'muted' }, ` Cannot be sent from here. ${t.unsendable}`) : null),
     h(
       'span',
       { class: 'c-row' },
@@ -131,7 +134,7 @@ function templatesView(ui: CrmUi): HTMLElement[] {
   const list = card(
     `Templates (${data.templates.length})`,
     data.setup.waba ? null : h('p', { class: 'banner banner-warn', role: 'status' }, 'This client\'s business account id is not set (Settings), so templates cannot be sent to Meta yet.'),
-    h('div', { class: 'c-row' }, button('Check Meta\'s answers', 'btn', () => void ui.run('syncTemplates', {}, 'Checked with Meta').then((r) => { if (r) window.alert(`${String(r['changed'] ?? 0)} template(s) changed.`); }))),
+    h('div', { class: 'c-row' }, button('Get from Meta', 'btn', () => void ui.run('syncTemplates', {}, 'Checked with Meta').then((r) => { if (r) window.alert(`${String(r['changed'] ?? 0)} template(s) changed, ${String(r['added'] ?? 0)} added.`); }))),
     rows.length === 0 ? empty('No templates yet.') : table(['Name', 'Message', 'Status', ''], rows),
   );
   return [create, list];
@@ -140,7 +143,7 @@ function templatesView(ui: CrmUi): HTMLElement[] {
 /** Campaigns: one approved template sent to a group of people who agreed. */
 function campaignsView(ui: CrmUi): HTMLElement[] {
   const { data } = ui;
-  const approved = data.templates.filter((t) => t.status === 'approved');
+  const approved = data.templates.filter(sendable);
   const name = input('Spring offer');
   const template = select(approved.map((t): [string, string] => [t.id, `${t.name} (${t.language})`]));
   const group = select(groupOptions(data, 'Everyone who agreed'));
@@ -186,7 +189,7 @@ let stepDrafts: StepDraft[] = [{ delay: '0', template: '', params: '' }];
 /** Sequences: follow-up messages that go out by themselves, a set time after someone joins a group. */
 function sequencesView(ui: CrmUi, redraw: () => void): HTMLElement[] {
   const { data } = ui;
-  const approved = data.templates.filter((t) => t.status === 'approved');
+  const approved = data.templates.filter(sendable);
   const name = input('Welcome series');
   const group = select(data.groups.map((g): [string, string] => [g, g]));
   const stepRows = stepDrafts.map((step, index) => {
