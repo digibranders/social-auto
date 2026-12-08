@@ -25,6 +25,8 @@ export interface CrmTemplate {
   buttons: string[];
   status: TemplateStatus;
   rejectedReason: string | null;
+  /** Why it cannot be sent from here (a template made in Meta's screens that needs something we cannot fill), or null. */
+  unsendable: string | null;
 }
 
 export interface CrmCampaign {
@@ -145,7 +147,7 @@ export function parseCrm(raw: unknown): CrmData {
     templates: list(crm['templates']).flatMap((t): CrmTemplate[] => {
       if (!str(t['id']) || !str(t['name']) || !str(t['body'])) return [];
       const status = (['draft', 'pending', 'approved', 'rejected', 'paused'] as const).find((x) => x === t['status']) ?? 'draft';
-      return [{ id: str(t['id']), name: str(t['name']), language: str(t['language']) || 'en', category: t['category'] === 'UTILITY' ? 'UTILITY' : 'MARKETING', body: str(t['body']), footer: optional(t['footer']), buttons: strings(t['buttons']), status, rejectedReason: optional(t['rejectedReason']) }];
+      return [{ id: str(t['id']), name: str(t['name']), language: str(t['language']) || 'en', category: t['category'] === 'UTILITY' ? 'UTILITY' : 'MARKETING', body: str(t['body']), footer: optional(t['footer']), buttons: strings(t['buttons']), status, rejectedReason: optional(t['rejectedReason']), unsendable: optional(t['unsendable']) }];
     }),
     campaigns: list(crm['campaigns']).flatMap((c): CrmCampaign[] =>
       str(c['id']) && str(c['name']) && isTime(c['createdAt'])

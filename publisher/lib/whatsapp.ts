@@ -427,17 +427,35 @@ export interface NumberInfo {
   verifiedName: string | null;
   qualityRating: string | null;
   status: string | null;
+  /** How many different people Meta lets this number start a conversation with in a day, as a tier such as TIER_250. */
+  messagingLimit: string | null;
+  nameStatus: string | null;
+  codeVerification: string | null;
+  accountReview: string | null;
+  businessVerification: string | null;
 }
 
-/** What Meta says about our number: its name, quality rating and whether it is connected. */
+/** What Meta says about our number (name, quality, limit, whether it is connected) and the standing of its business account. */
 export async function describeNumber(config: WhatsAppConfig): Promise<NumberInfo> {
-  const params = new URLSearchParams({ fields: 'display_phone_number,verified_name,quality_rating,status' });
+  const params = new URLSearchParams({ fields: 'display_phone_number,verified_name,quality_rating,status,messaging_limit_tier,name_status,code_verification_status' });
   const body = await graph('read number', config, `/${config.phoneNumberId}?${params}`);
+  // The account's standing is extra: if it cannot be read, the number is still described.
+  const account = config.wabaId
+    ? await graph('read account', config, `/${config.wabaId}?${new URLSearchParams({ fields: 'account_review_status,business_verification_status' })}`).catch((error: unknown): Record<string, unknown> => {
+        console.error(`whatsapp: could not read the business account: ${error instanceof Error ? error.message : String(error)}`);
+        return {};
+      })
+    : {};
   return {
     displayPhoneNumber: asString(body['display_phone_number']),
     verifiedName: asString(body['verified_name']),
     qualityRating: asString(body['quality_rating']),
     status: asString(body['status']),
+    messagingLimit: asString(body['messaging_limit_tier']),
+    nameStatus: asString(body['name_status']),
+    codeVerification: asString(body['code_verification_status']),
+    accountReview: asString(account['account_review_status']),
+    businessVerification: asString(account['business_verification_status']),
   };
 }
 
@@ -472,20 +490,65 @@ export interface MetaTemplate {
   language: string;
   status: string;
   rejectedReason?: string;
+  category?: string;
+  /** The words, when the template has a text body. */
+  body?: string;
+  examples?: string[];
+  footer?: string;
+  /** The quick-reply buttons. */
+  buttons?: string[];
+  /** Why we cannot send it: it needs something we have no way to fill in. */
+  unsendable?: string;
 }
 
-/** Reads the status Meta holds for every template on the business account. */
+const BLANK = /\{\{\s*([^}]*?)\s*\}\}/g;
+
+/** One template as Meta lists it, or null when it has no name, language or status. */
+export function readMetaTemplate(entry: unknown): MetaTemplate | null {
+  if (!isRecord(entry)) return null;
+  const name = asString(entry['name']);
+  const language = asString(entry['language']);
+  const status = asString(entry['status']);
+  if (!name || !language || !status) return null;
+  const reason = asString(entry['rejected_reason']);
+  const category = asString(entry['category']);
+  const found: MetaTemplate = { name, language, status, ...(reason ? { rejectedReason: reason } : {}), ...(category ? { category } : {}) };
+  let unsendable: string | undefined;
+  for (const part of asArray(entry['components'])) {
+    if (!isRecord(part)) continue;
+    const type = asString(part['type']);
+    const text = asString(part['text']);
+    if (type === 'BODY' && text) {
+      found.body = text;
+      const example = isRecord(part['example']) ? asArray(part['example']['body_text'])[0] : undefined;
+      found.examples = asArray(example).flatMap((value) => (typeof value === 'string' ? [value] : []));
+      if ([...text.matchAll(BLANK)].some((m) => !/^\d+$/.test(m[1] ?? ''))) unsendable ??= 'It uses named blanks, which we cannot fill yet.';
+    } else if (type === 'FOOTER' && text) {
+      found.footer = text;
+    } else if (type === 'HEADER') {
+      if (asString(part['format']) !== 'TEXT') unsendable ??= 'It has a picture, video or file at the top.';
+      else if (text && text.includes('{{')) unsendable ??= 'Its heading has a blank to fill in.';
+    } else if (type === 'BUTTONS') {
+      const buttons = asArray(part['buttons']).filter(isRecord);
+      const quick = buttons.flatMap((b) => (b['type'] === 'QUICK_REPLY' && asString(b['text']) ? [asString(b['text']) as string] : []));
+      if (quick.length) found.buttons = quick;
+      const fixed = (b: Record<string, unknown>): boolean => b['type'] === 'QUICK_REPLY' || b['type'] === 'PHONE_NUMBER' || (b['type'] === 'URL' && !String(b['url']).includes('{{'));
+      if (!buttons.every(fixed)) unsendable ??= 'It has a button that needs a value each time.';
+    } else if (type !== 'BODY') {
+      unsendable ??= 'It has cards or an offer, which we cannot send yet.';
+    }
+  }
+  return unsendable ? { ...found, unsendable } : found;
+}
+
+/** Reads every template Meta holds for the business account. */
 export async function fetchTemplates(config: WhatsAppConfig): Promise<MetaTemplate[]> {
   if (!config.wabaId) throw new WhatsAppApiError('read templates', 'the business account id is not set');
-  const params = new URLSearchParams({ fields: 'name,language,status,rejected_reason', limit: '200' });
+  const params = new URLSearchParams({ fields: 'name,language,status,rejected_reason,category,components', limit: '200' });
   const answer = await graph('read templates', config, `/${config.wabaId}/message_templates?${params}`);
   return asArray(answer['data']).flatMap((entry): MetaTemplate[] => {
-    if (!isRecord(entry)) return [];
-    const name = asString(entry['name']);
-    const language = asString(entry['language']);
-    const status = asString(entry['status']);
-    const reason = asString(entry['rejected_reason']);
-    return name && language && status ? [{ name, language, status, ...(reason ? { rejectedReason: reason } : {}) }] : [];
+    const template = readMetaTemplate(entry);
+    return template ? [template] : [];
   });
 }
 

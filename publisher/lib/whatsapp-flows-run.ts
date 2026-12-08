@@ -108,7 +108,7 @@ async function perform(brand: string, config: WhatsAppConfig, contact: string, a
           throw new RunStop('a template of the flow no longer exists');
         }
         if (template.status !== 'approved') throw new RunStop(`the template "${template.name}" is not approved`);
-        if (capLeft(file, dailyCap(), now) - templatesSent < 1) throw new RunStop("today's limit of template messages is reached");
+        if (capLeft(file, dailyCap(process.env, file.metaLimit), now) - templatesSent < 1) throw new RunStop("today's limit of template messages is reached");
         const words = `[template: ${template.name}] ${template.body.replace(/\{\{(\d+)\}\}/g, (_m, n: string) => action.params[Number(n) - 1] ?? '')}`;
         await sendAndKeep({ direction: 'out', contact, type: 'template', text: words, at: new Date(now).toISOString(), phoneNumberId: config.phoneNumberId }, () => sendTemplate(config, contact, template.name, template.language, action.params));
         templatesSent++;
