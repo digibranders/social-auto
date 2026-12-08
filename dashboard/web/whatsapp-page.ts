@@ -11,7 +11,7 @@ import { myName } from './inbox-page.ts';
 import { crmSection, eventsCard, isCrmSection } from './whatsapp-crm-page.ts';
 import type { ConnectNotice, WhatsAppSection } from './route.ts';
 import { button, h, statusMark } from './ui.ts';
-import { agoLabel, belongsTo, callbackAddress, deliveryLabel, qualityLabel, sinceLabel, snippetOf, WA_MENU, whoLabel, windowLabel, type ChatTab } from './whatsapp.ts';
+import { agoLabel, belongsTo, callbackAddress, deliveryLabel, limitLabel, qualityLabel, sinceLabel, snippetOf, standingLabel, WA_MENU, whoLabel, windowLabel, type ChatTab } from './whatsapp.ts';
 
 /** A change the team makes to a conversation, or to the saved replies. */
 export type WhatsAppCommand =
@@ -161,7 +161,7 @@ export function whatsappPage(ctx: WhatsAppContext, section: WhatsAppSection, cho
     if (data.number) {
       const n = data.number;
       const row = (label: string, value: string): HTMLElement => h('div', { class: 'wa-row' }, h('span', { class: 'muted' }, label), h('span', {}, value));
-      return h('div', { class: 'panel-card' }, h('h2', {}, 'This client\'s number'), row('Number', n.displayPhoneNumber ?? 'Not known'), row('Name shown to customers', n.verifiedName ?? 'Not known'), row('Status with Meta', n.status ?? 'Not known'), row('Quality rating', qualityLabel(n.qualityRating)));
+      return h('div', { class: 'panel-card' }, h('h2', {}, 'This client\'s number'), row('Number', n.displayPhoneNumber ?? 'Not known'), row('Name shown to customers', n.verifiedName ?? 'Not known'), row('Status with Meta', n.status ?? 'Not known'), row('Quality rating', qualityLabel(n.qualityRating)), row('Daily limit from Meta', limitLabel(n.messagingLimit)), row('Business verification', standingLabel(n.businessVerification)), row('Account review', standingLabel(n.accountReview)), row('Phone verification', standingLabel(n.codeVerification)), row('Display name', standingLabel(n.nameStatus)));
     }
     return h(
       'div',
@@ -247,7 +247,7 @@ export function whatsappPage(ctx: WhatsAppContext, section: WhatsAppSection, cho
                 'span',
                 { class: 'cell-tight' },
                 h('span', { class: 'in-who' }, whoLabel(c.contact, c.name)),
-                h('span', { class: 'in-snip' }, snippetOf(c.lastText, c.lastDirection)),
+                h('span', { class: `in-snip${c.lastFailed ? ' failed' : ''}` }, snippetOf(c.lastText, c.lastDirection, c.lastFailed)),
                 c.assignee ? h('span', { class: 'in-post' }, `With ${c.assignee}`) : null,
               ),
               h('span', { class: 'in-side' }, agoLabel(c.lastAt, now), h('span', { class: `pill ${c.status === 'resolved' ? 'state-published' : c.windowOpen ? 'state-published' : 'state-due'}` }, c.status === 'resolved' ? 'Resolved' : windowLabel(c.windowLeftMs))),
@@ -380,14 +380,27 @@ export function whatsappPage(ctx: WhatsAppContext, section: WhatsAppSection, cho
     return crmSection(section, { data: crm, run: crmRun, brand: current(), notice, reload: async () => { await loadCrm(); draw(); } }, draw);
   };
 
+  /** Where the open conversation was scrolled to, so a redraw does not move someone who is reading back. */
+  const threadPlace = (): { thread: string | undefined; count: string | undefined; top: number } | null => {
+    const body = main.querySelector<HTMLElement>('.th-body');
+    return body ? { thread: body.dataset['thread'], count: body.dataset['count'], top: body.scrollTop } : null;
+  };
+  /** A conversation opens at its newest message, and goes there again when a message is added. */
+  const placeThread = (was: ReturnType<typeof threadPlace>): void => {
+    const body = main.querySelector<HTMLElement>('.th-body');
+    if (body) body.scrollTop = was && was.thread === body.dataset['thread'] && was.count === body.dataset['count'] ? was.top : body.scrollHeight;
+  };
+
   const draw = (): void => {
     const top = topBar();
+    const place = threadPlace();
     if (view.error !== null) return void main.replaceChildren(top, h('p', { class: 'banner banner-warn', role: 'alert' }, view.error));
     const data = view.data;
     if (data === null) return void main.replaceChildren(top, h('p', { class: 'muted' }, 'Loading WhatsApp…'));
     const now = Date.now();
     const body = isCrmSection(section) ? crmView() : section === 'dashboard' ? dashboardView(data, now) : section === 'chat' ? chatView(data, now) : section === 'settings' ? settingsView(data) : developersView(data);
     main.replaceChildren(top, ...(section === 'chat' || section === 'dashboard' ? banners(data) : []), ...body);
+    placeThread(place);
   };
 
   const threadCard = (data: WhatsAppData, conversation: WhatsAppConversationView, now: number): HTMLElement => {
@@ -468,11 +481,11 @@ export function whatsappPage(ctx: WhatsAppContext, section: WhatsAppSection, cho
       ),
       h(
         'div',
-        { class: 'th-body' },
+        { class: 'th-body', 'data-thread': conversation.contact, 'data-count': String(messages.length) },
         ...messages.map((m) =>
           h(
             'div',
-            { class: `msg${m.direction === 'out' ? ' mine' : ''}` },
+            { class: `msg${m.direction === 'out' ? ' mine' : ''}${m.status === 'failed' ? ' failed' : ''}` },
             avatar(m.direction === 'out' ? 'You' : who),
             h('div', { class: 'bubble' }, h('div', { class: 'by' }, m.direction === 'out' ? 'You' : who, h('span', {}, sinceLabel(m.at, now))), h('p', {}, m.text), deliveryLabel(m) ? h('small', { class: 'muted' }, deliveryLabel(m)) : null),
           ),

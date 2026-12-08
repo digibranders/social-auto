@@ -22,8 +22,8 @@ const answer = {
 test('the publisher\'s answer is read into what the screen shows, and anything else is dropped', () => {
   const data = parseWhatsApp(answer);
   assert.deepEqual(data.setup, { send: true, webhook: false, waba: true });
-  assert.deepEqual(data.number, { displayPhoneNumber: '+1 555-000-0000', verifiedName: 'Test Number', qualityRating: 'GREEN', status: 'CONNECTED' });
-  assert.deepEqual(data.conversations, [{ contact: '919800000001', name: 'Asha', lastText: 'Hi ref:SPRING1', lastAt: message.at, lastDirection: 'in', windowOpen: true, windowLeftMs: 3_600_000, status: 'resolved', assignee: 'Priya' }]);
+  assert.deepEqual(data.number, { displayPhoneNumber: '+1 555-000-0000', verifiedName: 'Test Number', qualityRating: 'GREEN', status: 'CONNECTED', messagingLimit: null, nameStatus: null, codeVerification: null, accountReview: null, businessVerification: null });
+  assert.deepEqual(data.conversations, [{ contact: '919800000001', name: 'Asha', lastText: 'Hi ref:SPRING1', lastAt: message.at, lastDirection: 'in', lastFailed: false, windowOpen: true, windowLeftMs: 3_600_000, status: 'resolved', assignee: 'Priya' }]);
   assert.deepEqual(data.quickReplies, [{ id: 'r1', title: 'Hours', text: 'Open daily' }]);
   assert.equal(data.messages.length, 2);
   assert.equal(data.messages[1]?.status, 'delivered');

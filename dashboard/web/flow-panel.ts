@@ -105,7 +105,7 @@ function nodeForm(ctx: PanelContext, redraw: () => void): HTMLElement {
       const count = current ? placeholdersIn(current.body) : 0;
       const params = list(node, 'params');
       parts.push(
-        field('Template', choose([['', 'Choose a template'], ...ctx.templates.map((t): [string, string] => [t.id, t.status === 'approved' ? t.name : `${t.name} (not approved)`])], str(node, 'templateId'), (v) => { set('templateId', v); redraw(); }, readOnly), 'Only templates Meta has approved can be sent. It works outside the 24 hours and counts against the day’s limit.'),
+        field('Template', choose([['', 'Choose a template'], ...ctx.templates.map((t): [string, string] => [t.id, t.status !== 'approved' ? `${t.name} (not approved)` : t.unsendable ? `${t.name} (cannot be sent from here)` : t.name])], str(node, 'templateId'), (v) => { set('templateId', v); redraw(); }, readOnly), 'Only templates Meta has approved can be sent. It works outside the 24 hours and counts against the day’s limit.'),
         ...(current ? [h('p', { class: 'fp-preview' }, current.body)] : []),
         ...Array.from({ length: count }, (_x, i) => field(`Value for {{${i + 1}}}`, textInput(params[i] ?? '', '{{name}}', 200, (v) => set('params', Array.from({ length: count }, (_y, j) => (j === i ? v : (list(ctx.node, 'params')[j] ?? '')))), readOnly))),
       );

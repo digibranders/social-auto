@@ -234,7 +234,7 @@ test('nothing is sent and no run is started while publishing is off', async () =
   await ok('brandbasket', { action: 'deleteFlowGraph', id });
 });
 
-test('an expired access token pauses the run where it was, without losing the person or marking anything failed', async () => {
+test('an expired access token pauses the run where it was and shows the reply as not delivered', async () => {
   const id = await publishDemo('brandbasket');
   calls = [];
   const meta = fakeMeta();
@@ -246,7 +246,7 @@ test('an expired access token pauses the run where it was, without losing the pe
     const session = (await loadFlowSessions('brandbasket')).file.sessions.find((s) => s.contact === '919800000051');
     assert.equal(session?.nodeId, 'ask', 'still waiting for the answer');
     assert.equal(session?.vars['name'] ?? '', 'Asha Rao', 'nothing of the failed run was kept');
-    assert.equal((await loadWhatsApp()).file.messages.filter((m) => m.direction === 'out' && m.contact === '919800000051').length, 1);
+    assert.deepEqual((await loadWhatsApp()).file.messages.filter((m) => m.direction === 'out' && m.contact === '919800000051').map((m) => m.status), ['sent', 'failed']);
     metaMode = 'ok';
     await onIncoming([message('919800000051', 'Ravi')], Date.now());
     assert.deepEqual(sentTo('919800000051').at(-1), 'Hi Ravi, what do you need?');

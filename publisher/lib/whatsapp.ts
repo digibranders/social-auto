@@ -258,6 +258,15 @@ export function addSent(file: WhatsAppFile, message: WhatsAppMessage): WhatsAppF
   return file.messages.some((m) => m.id === message.id) ? file : { messages: keepNewest([...file.messages, message]) };
 }
 
+/**
+ * Adds a message that could not be sent, so the chat does not look answered. A waiting run is retried by the timer, so the same
+ * failure is kept once: nothing is added while the last thing for this person is that same message, already failed.
+ */
+export function addFailed(file: WhatsAppFile, message: WhatsAppMessage): WhatsAppFile {
+  const last = file.messages.findLast((m) => m.contact === message.contact && m.phoneNumberId === message.phoneNumberId);
+  return last?.direction === 'out' && last.status === 'failed' && last.text === message.text ? file : addSent(file, message);
+}
+
 const keepNewest = (messages: WhatsAppMessage[]): WhatsAppMessage[] =>
   [...messages].sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).slice(-MAX_STORED_MESSAGES);
 
@@ -348,14 +357,40 @@ export function whatsappConfig(env: NodeJS.ProcessEnv = process.env): WhatsAppCo
 export const whatsappGraph = (): string => `${process.env['WHATSAPP_GRAPH_URL'] ?? 'https://graph.facebook.com'}/v23.0`;
 
 export class WhatsAppApiError extends Error {
+  /** What Meta said, short enough to show under a message in the chat. */
+  readonly reason: string;
+
   constructor(step: string, detail: string) {
     super(`WhatsApp ${step} failed: ${detail.slice(0, 400)}`);
     this.name = 'WhatsAppApiError';
+    this.reason = reasonOf(detail);
   }
+}
+
+/** Meta's error object as one line (its message and details); a plain sentence of ours is kept as it is. */
+function reasonOf(detail: string): string {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(detail);
+  } catch {
+    return detail.slice(0, 300);
+  }
+  if (!isRecord(parsed)) return 'WhatsApp refused it.';
+  const data = parsed['error_data'];
+  const said = [asString(parsed['message']), isRecord(data) ? asString(data['details']) : null].filter(Boolean).join(': ');
+  return said ? said.slice(0, 300) : 'WhatsApp refused it.';
 }
 
 /** Meta answers a token that has expired, been revoked or is wrong with code 190. */
 export const isTokenError = (error: unknown): boolean => error instanceof WhatsAppApiError && /"code"\s*:\s*190\b/.test(error.message);
+
+/** Why a send did not work, in words for the person reading the chat. A lost connection is not a refusal: Meta may still have taken the message. */
+export function sendFailureReason(error: unknown): string {
+  if (isTokenError(error)) return 'The WhatsApp access token has expired or is no longer valid.';
+  if (error instanceof WhatsAppApiError) return error.reason;
+  if (error instanceof TypeError || (error instanceof Error && error.name === 'TimeoutError')) return 'No answer from WhatsApp, so it may not have been sent.';
+  return error instanceof Error ? error.message.slice(0, 300) : 'It could not be sent.';
+}
 
 export const TOKEN_EXPIRED_MESSAGE =
   'The WhatsApp access token has expired or is no longer valid. Make a new one (Meta Business Settings, System users, Generate token), put it in WHATSAPP_ACCESS_TOKEN on the server and restart the publisher. Nothing was sent.';
@@ -392,17 +427,35 @@ export interface NumberInfo {
   verifiedName: string | null;
   qualityRating: string | null;
   status: string | null;
+  /** How many different people Meta lets this number start a conversation with in a day, as a tier such as TIER_250. */
+  messagingLimit: string | null;
+  nameStatus: string | null;
+  codeVerification: string | null;
+  accountReview: string | null;
+  businessVerification: string | null;
 }
 
-/** What Meta says about our number: its name, quality rating and whether it is connected. */
+/** What Meta says about our number (name, quality, limit, whether it is connected) and the standing of its business account. */
 export async function describeNumber(config: WhatsAppConfig): Promise<NumberInfo> {
-  const params = new URLSearchParams({ fields: 'display_phone_number,verified_name,quality_rating,status' });
+  const params = new URLSearchParams({ fields: 'display_phone_number,verified_name,quality_rating,status,messaging_limit_tier,name_status,code_verification_status' });
   const body = await graph('read number', config, `/${config.phoneNumberId}?${params}`);
+  // The account's standing is extra: if it cannot be read, the number is still described.
+  const account = config.wabaId
+    ? await graph('read account', config, `/${config.wabaId}?${new URLSearchParams({ fields: 'account_review_status,business_verification_status' })}`).catch((error: unknown): Record<string, unknown> => {
+        console.error(`whatsapp: could not read the business account: ${error instanceof Error ? error.message : String(error)}`);
+        return {};
+      })
+    : {};
   return {
     displayPhoneNumber: asString(body['display_phone_number']),
     verifiedName: asString(body['verified_name']),
     qualityRating: asString(body['quality_rating']),
     status: asString(body['status']),
+    messagingLimit: asString(body['messaging_limit_tier']),
+    nameStatus: asString(body['name_status']),
+    codeVerification: asString(body['code_verification_status']),
+    accountReview: asString(account['account_review_status']),
+    businessVerification: asString(account['business_verification_status']),
   };
 }
 
@@ -437,20 +490,65 @@ export interface MetaTemplate {
   language: string;
   status: string;
   rejectedReason?: string;
+  category?: string;
+  /** The words, when the template has a text body. */
+  body?: string;
+  examples?: string[];
+  footer?: string;
+  /** The quick-reply buttons. */
+  buttons?: string[];
+  /** Why we cannot send it: it needs something we have no way to fill in. */
+  unsendable?: string;
 }
 
-/** Reads the status Meta holds for every template on the business account. */
+const BLANK = /\{\{\s*([^}]*?)\s*\}\}/g;
+
+/** One template as Meta lists it, or null when it has no name, language or status. */
+export function readMetaTemplate(entry: unknown): MetaTemplate | null {
+  if (!isRecord(entry)) return null;
+  const name = asString(entry['name']);
+  const language = asString(entry['language']);
+  const status = asString(entry['status']);
+  if (!name || !language || !status) return null;
+  const reason = asString(entry['rejected_reason']);
+  const category = asString(entry['category']);
+  const found: MetaTemplate = { name, language, status, ...(reason ? { rejectedReason: reason } : {}), ...(category ? { category } : {}) };
+  let unsendable: string | undefined;
+  for (const part of asArray(entry['components'])) {
+    if (!isRecord(part)) continue;
+    const type = asString(part['type']);
+    const text = asString(part['text']);
+    if (type === 'BODY' && text) {
+      found.body = text;
+      const example = isRecord(part['example']) ? asArray(part['example']['body_text'])[0] : undefined;
+      found.examples = asArray(example).flatMap((value) => (typeof value === 'string' ? [value] : []));
+      if ([...text.matchAll(BLANK)].some((m) => !/^\d+$/.test(m[1] ?? ''))) unsendable ??= 'It uses named blanks, which we cannot fill yet.';
+    } else if (type === 'FOOTER' && text) {
+      found.footer = text;
+    } else if (type === 'HEADER') {
+      if (asString(part['format']) !== 'TEXT') unsendable ??= 'It has a picture, video or file at the top.';
+      else if (text && text.includes('{{')) unsendable ??= 'Its heading has a blank to fill in.';
+    } else if (type === 'BUTTONS') {
+      const buttons = asArray(part['buttons']).filter(isRecord);
+      const quick = buttons.flatMap((b) => (b['type'] === 'QUICK_REPLY' && asString(b['text']) ? [asString(b['text']) as string] : []));
+      if (quick.length) found.buttons = quick;
+      const fixed = (b: Record<string, unknown>): boolean => b['type'] === 'QUICK_REPLY' || b['type'] === 'PHONE_NUMBER' || (b['type'] === 'URL' && !String(b['url']).includes('{{'));
+      if (!buttons.every(fixed)) unsendable ??= 'It has a button that needs a value each time.';
+    } else if (type !== 'BODY') {
+      unsendable ??= 'It has cards or an offer, which we cannot send yet.';
+    }
+  }
+  return unsendable ? { ...found, unsendable } : found;
+}
+
+/** Reads every template Meta holds for the business account. */
 export async function fetchTemplates(config: WhatsAppConfig): Promise<MetaTemplate[]> {
   if (!config.wabaId) throw new WhatsAppApiError('read templates', 'the business account id is not set');
-  const params = new URLSearchParams({ fields: 'name,language,status,rejected_reason', limit: '200' });
+  const params = new URLSearchParams({ fields: 'name,language,status,rejected_reason,category,components', limit: '200' });
   const answer = await graph('read templates', config, `/${config.wabaId}/message_templates?${params}`);
   return asArray(answer['data']).flatMap((entry): MetaTemplate[] => {
-    if (!isRecord(entry)) return [];
-    const name = asString(entry['name']);
-    const language = asString(entry['language']);
-    const status = asString(entry['status']);
-    const reason = asString(entry['rejected_reason']);
-    return name && language && status ? [{ name, language, status, ...(reason ? { rejectedReason: reason } : {}) }] : [];
+    const template = readMetaTemplate(entry);
+    return template ? [template] : [];
   });
 }
 
