@@ -275,6 +275,27 @@ export function deleteContacts(crm: CrmFile, ids: unknown): { crm: CrmFile; dele
   return { crm: { ...crm, contacts, enrollments: crm.enrollments.filter((e) => !wanted.has(e.contactId)) }, deleted: crm.contacts.length - contacts.length };
 }
 
+/**
+ * Records that the chosen people agreed to marketing. Someone who sent STOP is left as they are, since only they can undo it;
+ * an id that is not there is passed over. Says how many were marked and how many had sent STOP.
+ */
+export function markContactsAgreed(crm: CrmFile, ids: unknown): { crm: CrmFile; marked: number; stopped: number } {
+  const wanted = new Set(strings(ids));
+  if (wanted.size === 0) throw new CrmError('Choose at least one contact.');
+  let marked = 0;
+  let stopped = 0;
+  const contacts = crm.contacts.map((c) => {
+    if (!wanted.has(c.id)) return c;
+    if (hasStopped(crm, c.phone)) {
+      stopped++;
+      return c;
+    }
+    marked++;
+    return { ...c, optIn: 'yes' as const };
+  });
+  return { crm: { ...crm, contacts }, marked, stopped };
+}
+
 /** Takes the given numbers out of a group; they stay in the contacts. */
 export function removeContactsFromGroup(crm: CrmFile, name: unknown, phones: unknown): { crm: CrmFile; removed: number } {
   const group = cleanGroup(name);
