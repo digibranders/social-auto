@@ -5,6 +5,7 @@ import {
   addCustomField,
   CrmError,
   deleteContacts,
+  markContactsAgreed,
   deleteCustomField,
   EMPTY_CRM,
   parseCrmFile,
@@ -270,4 +271,14 @@ test('the new contact actions are allowed on the product API and send nothing', 
   }
   for (const action of ['addContact', 'setContact']) assert.ok(FIELDS[action]?.includes('source'), action);
   assert.ok(FIELDS['addContact']?.includes('update'));
+});
+
+test('marking people as agreed skips anyone who sent STOP', () => {
+  let crm = addContact(EMPTY_CRM, { phone: '919800000001' }, NOW);
+  crm = addContact(crm, { phone: '919800000002' }, NOW);
+  crm = stopContact(crm, '919800000002', NOW);
+  const out = markContactsAgreed(crm, [...crm.contacts.map((c) => c.id), 'unknown']);
+  assert.deepEqual([out.marked, out.stopped], [1, 1]);
+  assert.deepEqual(out.crm.contacts.map((c) => c.optIn), ['yes', 'no']);
+  refused(() => markContactsAgreed(crm, []));
 });

@@ -15,6 +15,7 @@ export const CONTACTS: DomainActions = {
     unblockContact: ['phone'],
     noteExport: ['count'],
     deleteContacts: ['ids'],
+    markContactsAgreed: ['ids'],
     addGroup: ['name', 'description', 'tags'],
     updateGroup: ['name', 'description', 'tags'],
     addContactsToGroup: ['group', 'phones', 'description', 'tags'],
