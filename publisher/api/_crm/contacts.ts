@@ -6,6 +6,7 @@ import {
   addGroup,
   deleteContact,
   deleteContacts,
+  markContactsAgreed,
   deleteCustomField,
   deleteGroup,
   deleteTag,
@@ -41,6 +42,10 @@ export const CONTACTS_ACTIONS: Record<string, Change> = {
   deleteContacts: (crm, b) => {
     const done = deleteContacts(crm, b['ids']);
     return { crm: done.crm, extra: { deleted: done.deleted } };
+  },
+  markContactsAgreed: (crm, b) => {
+    const { crm: next, ...result } = markContactsAgreed(crm, b['ids']);
+    return { crm: next, extra: result };
   },
   addGroup: (crm, b, now) => ({ crm: addGroup(crm, b['name'], { description: b['description'], tags: b['tags'] }, now) }),
   updateGroup: (crm, b) => ({ crm: updateGroup(crm, b['name'], { description: b['description'], tags: b['tags'] }) }),
