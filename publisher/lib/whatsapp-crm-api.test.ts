@@ -58,7 +58,8 @@ test('the endpoints need the dashboard secret, a real client, and a known action
   assert.equal((await GET(new Request('https://x/api/whatsapp-crm?brand=unassigned', { headers: authed }))).status, 400);
   assert.equal((await post({ action: 'explode' })).status, 400);
   assert.equal((await post({ brand: 'ghost', action: 'addGroup', name: 'x' })).status, 400);
-  assert.deepEqual((await read()).setup, { send: true, waba: true });
+  // No Meta app on this server, so no template with a file can be made.
+  assert.deepEqual((await read()).setup, { send: true, waba: true, templateSamples: false, wabaId: '999000111' });
 });
 
 test('contacts and groups are added, imported and changed', async () => {
@@ -72,7 +73,7 @@ test('contacts and groups are added, imported and changed', async () => {
 });
 
 test('a template is saved as a draft, sent to Meta for review with its examples, and then read back as approved', async () => {
-  const made = await ok({ action: 'createTemplate', name: 'spring_offer', body: 'Hi {{1}}, the offer ends {{2}}', examples: ['Asha', 'Friday'], category: 'MARKETING' });
+  const made = await ok({ action: 'createTemplate', name: 'spring_offer', body: 'Hi {{1}}, the offer ends {{2}}.', examples: ['Asha', 'Friday'], category: 'MARKETING' });
   const id = made['id'] as string;
   calls = [];
   const meta = fakeMeta([{ name: 'spring_offer', language: 'en', status: 'APPROVED' }]);
@@ -80,7 +81,7 @@ test('a template is saved as a draft, sent to Meta for review with its examples,
     assert.equal((await ok({ action: 'submitTemplate', id }))['status'], 'PENDING');
     assert.equal(calls[0]?.url, 'https://graph.facebook.com/v23.0/999000111/message_templates');
     assert.equal(calls[0]?.auth, 'Bearer BB-TOKEN');
-    assert.deepEqual(calls[0]?.body, { name: 'spring_offer', language: 'en', category: 'MARKETING', components: [{ type: 'BODY', text: 'Hi {{1}}, the offer ends {{2}}', example: { body_text: [['Asha', 'Friday']] } }] });
+    assert.deepEqual(calls[0]?.body, { name: 'spring_offer', language: 'en', category: 'MARKETING', components: [{ type: 'BODY', text: 'Hi {{1}}, the offer ends {{2}}.', example: { body_text: [['Asha', 'Friday']] } }] });
     assert.equal((await post({ action: 'submitTemplate', id })).status, 409, 'not twice');
     assert.equal((await read()).crm['templates']?.[0].status, 'pending');
     assert.equal((await ok({ action: 'syncTemplates' }))['changed'], 1);
@@ -276,11 +277,16 @@ test('a flow with buttons sends them, a tapped button starts the flow with those
   assert.match(secret, /^[0-9a-f]{48}$/);
   assert.equal(JSON.stringify(await read()).includes(secret), false, 'the secret is never read back');
   calls = [];
+  const posted: Array<{ url: string; body: any }> = [];
+  const deliver = async (request: { url: string; body?: string }) => {
+    posted.push({ url: request.url, body: JSON.parse(request.body as string) });
+    return { status: 200, contentType: '', text: '', truncated: false };
+  };
   const meta = fakeMeta();
   try {
     const m = (id: string, type: string, text: string) => ({ id, from: '919855000001', name: 'Rhea', type, text, at: new Date().toISOString(), phoneNumberId: '111222333' });
-    await onIncoming([m('in-menu', 'text', 'menu please')], Date.now());
-    await onIncoming([m('in-tap', 'interactive', 'Pricing')], Date.now());
+    await onIncoming([m('in-menu', 'text', 'menu please')], Date.now(), deliver);
+    await onIncoming([m('in-tap', 'interactive', 'Pricing')], Date.now(), deliver);
     await new Promise((resolve) => setTimeout(resolve, 100));
   } finally {
     meta.mock.restore();
@@ -288,8 +294,7 @@ test('a flow with buttons sends them, a tapped button starts the flow with those
   const sends = calls.filter((c) => c.url.includes('/messages'));
   assert.deepEqual(sends[0]?.body.interactive, { type: 'button', body: { text: 'What do you need?' }, action: { buttons: [{ type: 'reply', reply: { id: 'btn_1', title: 'Pricing' } }, { type: 'reply', reply: { id: 'btn_2', title: 'Book a call' } }] } });
   assert.equal(sends[1]?.body.text.body, 'Plans start at 999.');
-  const posted = calls.filter((c) => c.url === 'https://hooks.example.com/wa');
-  assert.equal(posted.length, 2);
+  assert.deepEqual(posted.map((p) => p.url), ['https://hooks.example.com/wa', 'https://hooks.example.com/wa']);
   assert.equal(posted[0]?.body.event, 'message.received');
   assert.equal(posted[0]?.body.from, '919855000001');
   await ok({ action: 'clearEvents' });
@@ -465,5 +470,115 @@ test('the timer does not close a scheduled campaign or advance sequence steps wh
     assert.ok(calls.some((c) => c.body?.to === '919880000001'), 'it goes out on the next run with a working token');
   } finally {
     good.mock.restore();
+  }
+});
+
+test('a campaign fills field tokens and backup texts, records a value it could not fill as failed without sending, and keeps the number of a refusal by Meta', async () => {
+  const template = (await read()).crm['templates']?.[0];
+  await ok({ action: 'addGroup', name: 'tokens' });
+  await ok({ action: 'addContact', phone: '919830000001', name: 'Asha Rao Iyer', groups: ['tokens'], optIn: 'yes' });
+  await ok({ action: 'addContact', phone: '919830000002', groups: ['tokens'], optIn: 'yes' });
+  await ok({ action: 'addContact', phone: '919830000003', name: 'Meera', groups: ['tokens'], optIn: 'yes' });
+  await ok({ action: 'addContact', phone: '919830000004', name: 'Zed', groups: ['tokens'], optIn: 'yes' });
+  const made = await ok({ action: 'createCampaign', name: 'Tokens', templateId: template?.id, group: 'tokens', params: ['$first_name', '$last_name'], fallbacks: { first_name: 'there', last_name: 'there' } });
+  const noBackup = await ok({ action: 'createCampaign', name: 'No backup', templateId: template?.id, group: 'tokens', params: ['$first_name', 'Friday'] });
+  calls = [];
+  const meta = mock.method(globalThis, 'fetch', async (_input: string | URL | Request, init?: RequestInit) => {
+    const body = init?.body ? JSON.parse(String(init.body)) : null;
+    calls.push({ url: String(_input), auth: null, body });
+    if (body?.to === '919830000004') return Response.json({ error: { code: 131026, message: 'Message undeliverable' } }, { status: 400 });
+    return Response.json({ messages: [{ id: `wamid.out-${++outCounter}` }] });
+  });
+  const quiet = mock.method(console, 'error', () => {});
+  try {
+    const sent = await ok({ action: 'sendCampaign', id: made['id'] });
+    assert.deepEqual([sent['sent'], sent['failed']], [3, 1]);
+    const texts = calls.map((c) => [c.body.to, c.body.template.components[0].parameters.map((p: { text: string }) => p.text)]);
+    assert.deepEqual(texts.slice(0, 3), [['919830000001', ['Asha', 'Rao Iyer']], ['919830000002', ['there', 'there']], ['919830000003', ['Meera', 'there']]]);
+    const campaign = (await read()).crm['campaigns']?.find((c) => c.id === made['id']);
+    assert.deepEqual(campaign.results.find((r: { phone: string }) => r.phone === '919830000004'), { phone: '919830000004', error: 'Meta did not accept this one', code: 131026 });
+    assert.deepEqual(campaign.fallbacks, { first_name: 'there', last_name: 'there' });
+    calls = [];
+    const second = await ok({ action: 'sendCampaign', id: noBackup['id'] });
+    assert.deepEqual([second['sent'], second['failed']], [2, 2], 'the one with no name is refused with its own sentence, the others go');
+    assert.equal(calls.some((c) => c.body.to === '919830000002'), false, 'nothing is sent for the one with no value');
+    const results = (await read()).crm['campaigns']?.find((c) => c.id === noBackup['id']).results as Array<{ phone: string; error?: string }>;
+    assert.equal(results.find((r) => r.phone === '919830000002')?.error, 'No value for $first_name and no backup text');
+  } finally {
+    meta.mock.restore();
+    quiet.mock.restore();
+  }
+});
+
+test('a campaign to given numbers adds the new ones as contacts, can include people who have not answered, and addContactsToGroup fills a group', async () => {
+  const template = (await read()).crm['templates']?.[0];
+  await ok({ action: 'addContact', phone: '919840000001', name: 'Known', optIn: 'yes' });
+  await ok({ action: 'addContact', phone: '919840000002', name: 'Maybe', optIn: 'unknown' });
+  await ok({ action: 'addContact', phone: '919840000003', name: 'Refused', optIn: 'no' });
+  const made = await ok({ action: 'createCampaign', name: 'Typed', templateId: template?.id, group: 'tokens', phones: ['919840000001', '919840000002', '919840000003', '919840000004'], optedInOnly: false, params: ['{name}', 'Monday'] });
+  const stored = (await read()).crm;
+  assert.equal(stored['campaigns']?.find((c) => c.id === made['id']).group, null);
+  assert.deepEqual(stored['contacts']?.filter((c) => c.phone === '919840000004').map((c) => [c.optIn, c.name]), [['unknown', undefined]]);
+  calls = [];
+  const meta = fakeMeta();
+  try {
+    const sent = await ok({ action: 'sendCampaign', id: made['id'] });
+    assert.deepEqual([sent['sent'], sent['skipped']], [3, 1]);
+    assert.deepEqual(calls.map((c) => c.body.to), ['919840000001', '919840000002', '919840000004']);
+  } finally {
+    meta.mock.restore();
+  }
+  assert.equal((await post({ action: 'createCampaign', name: 'Bad', templateId: template?.id, phones: ['12'], params: ['a', 'b'] })).status, 400);
+  const grouped = await ok({ action: 'addContactsToGroup', group: ' Typed list ', phones: ['919840000001', '919840000002', '919840000099'] });
+  assert.deepEqual([grouped['added'], grouped['skipped']], [2, 1]);
+  const after = (await read()).crm;
+  assert.ok((after['groups'] as string[]).includes('Typed list'));
+  assert.deepEqual(after['contacts']?.filter((c) => c.groups.includes('Typed list')).map((c) => c.phone), ['919840000001', '919840000002']);
+  assert.equal((await post({ action: 'addContactsToGroup', group: 'x', phones: [] })).status, 400);
+});
+
+test('contacts: a number change moves the chat and the STOP, and a blocked number gets nothing', async () => {
+  const calls: { method: string; url: string }[] = [];
+  const real = globalThis.fetch;
+  let refuse = false;
+  globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+    calls.push({ method: init?.method ?? 'GET', url: String(url) });
+    const body = refuse
+      ? { block_users: { failed_users: [{ input: '919811100009', errors: [{ code: 131047 }] }] }, error: { code: 139100 } }
+      : { block_users: { added_users: [{ wa_id: '919811100009' }] } };
+    return Response.json(body, { status: refuse ? 400 : 200 });
+  }) as typeof fetch;
+  try {
+    const { addContact, stopContact, EMPTY_CRM } = await import('./whatsapp-crm.ts');
+    const { loadWhatsAppCrm, saveWhatsAppCrm, saveWhatsApp } = await import('./store.ts');
+    const { sendText } = await import('./whatsapp.ts');
+    const { etag } = await loadWhatsAppCrm('brandbasket');
+    await saveWhatsAppCrm('brandbasket', stopContact(addContact(EMPTY_CRM, { phone: '919811100001', name: 'Asha' }, Date.now()), '919811100001', Date.now()), etag);
+    const messages = await loadWhatsApp();
+    await saveWhatsApp({ messages: [...messages.file.messages, { id: 'move-1', direction: 'in', contact: '919811100001', type: 'text', text: 'hi', at: new Date().toISOString(), phoneNumberId: '111222333' }] }, messages.etag);
+    const id = (await read()).crm['contacts']![0].id;
+
+    assert.deepEqual(await ok({ action: 'changeContactPhone', id, phone: '919811100009' }), { ok: true, chatMoved: true });
+    const after = (await loadWhatsAppCrm('brandbasket')).file;
+    assert.deepEqual(Object.keys(after.stopped ?? {}).sort(), ['919811100001', '919811100009']);
+    assert.equal((await loadWhatsApp()).file.messages.find((m) => m.id === 'move-1')?.contact, '919811100009');
+
+    refuse = true;
+    const no = await post({ action: 'blockContact', phone: '919811100009' });
+    assert.equal(no.status, 409);
+    assert.match(((await no.json()) as { error: string }).error, /last 24 hours/);
+    assert.equal((await loadWhatsAppCrm('brandbasket')).file.blocked, undefined);
+
+    refuse = false;
+    await ok({ action: 'blockContact', phone: '919811100009', by: 'brandbasket:u1' });
+    assert.equal(calls.at(-1)?.method, 'POST');
+    assert.match(calls.at(-1)!.url, /\/111222333\/block_users$/);
+    const before = calls.length;
+    await assert.rejects(sendText({ phoneNumberId: '111222333', token: 't' }, '919811100009', 'hello'), /blocked/);
+    assert.equal(calls.length, before);
+    await ok({ action: 'unblockContact', phone: '919811100009' });
+    assert.equal(calls.at(-1)?.method, 'DELETE');
+  } finally {
+    globalThis.fetch = real;
   }
 });

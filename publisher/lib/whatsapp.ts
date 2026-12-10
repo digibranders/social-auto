@@ -8,6 +8,10 @@
  * Numbers that belong to a client (stored encrypted, like channels) come with the customer-connect step, not here.
  */
 
+import { clickBase, EXAMPLE_CODE } from './whatsapp-clicks.js';
+import { createComponents, NAMED_VARIABLE, sendComponents, trackedButtons, urlHasVariable, variablesIn, type CardButton, type SendExtras, type TemplateCard, type TemplateCta, type TemplateShape } from './whatsapp-template-shape.js';
+import { refuseBlocked } from './whatsapp-block-guard.js';
+
 export const MAX_STORED_MESSAGES = 1000;
 /** WhatsApp's own limit for the body of a text message. */
 export const MAX_TEXT_LENGTH = 4096;
@@ -55,6 +59,10 @@ export interface WhatsAppMessage {
   /** Messages we sent only. */
   status?: DeliveryStatus;
   error?: string;
+  /** Meta's number for the error above, when it gave one. */
+  errorCode?: number;
+  /** A message of theirs only: the id of our message it answered (a tap on a template's quick-reply button comes back this way). */
+  replyTo?: string;
   /** The campaign code the customer's message carried, such as `ref:SPRING1` in a prefilled message. */
   ref?: string;
   media?: MediaRef;
@@ -103,6 +111,8 @@ export function parseWhatsAppFile(raw: unknown): WhatsAppFile {
     if (status !== undefined && !STATUSES.includes(status as DeliveryStatus)) throw new Error(`${where}: status is not valid`);
     const contactName = asString(entry['contactName']);
     const error = asString(entry['error']);
+    const errorCode = typeof entry['errorCode'] === 'number' && Number.isInteger(entry['errorCode']) ? entry['errorCode'] : null;
+    const replyTo = asString(entry['replyTo']);
     const ref = asString(entry['ref']);
     const media = readMedia(entry['media'], 'name', 'mime');
     return {
@@ -116,6 +126,8 @@ export function parseWhatsAppFile(raw: unknown): WhatsAppFile {
       ...(contactName ? { contactName } : {}),
       ...(status ? { status: status as DeliveryStatus } : {}),
       ...(error ? { error } : {}),
+      ...(errorCode !== null ? { errorCode } : {}),
+      ...(replyTo ? { replyTo } : {}),
       ...(ref ? { ref } : {}),
       ...(media ? { media } : {}),
     };
@@ -132,6 +144,14 @@ export interface IncomingMessage {
   at: string;
   phoneNumberId: string;
   media?: MediaRef;
+  /** A place the person shared. */
+  location?: { latitude: number; longitude: number };
+  /** The id of our message this one answers, when WhatsApp says so. */
+  replyTo?: string;
+  /** It was written after tapping a click-to-WhatsApp ad. */
+  fromAd?: true;
+  /** The id of that ad, as Meta's referral gives it. */
+  adId?: string;
 }
 
 export interface StatusUpdate {
@@ -141,6 +161,7 @@ export interface StatusUpdate {
   recipient: string;
   phoneNumberId: string;
   error?: string;
+  errorCode?: number;
 }
 
 export interface WebhookEvents {
@@ -164,6 +185,19 @@ function textOf(message: Record<string, unknown>, type: string): string {
   const media = message[type];
   const caption = asString(isRecord(media) ? media['caption'] : null);
   return caption ? `[${type}] ${caption}` : `[${type}]`;
+}
+
+function readLocation(raw: unknown): { latitude: number; longitude: number } | null {
+  if (!isRecord(raw)) return null;
+  const { latitude, longitude } = raw;
+  return typeof latitude === 'number' && typeof longitude === 'number' && Math.abs(latitude) <= 90 && Math.abs(longitude) <= 180 ? { latitude, longitude } : null;
+}
+
+/** Meta's note that the person came from a Click-to-WhatsApp ad. */
+function adOf(referral: unknown): { fromAd?: true; adId?: string } {
+  if (!isRecord(referral) || referral['source_type'] !== 'ad') return {};
+  const id = referral['source_id'];
+  return { fromAd: true, ...(typeof id === 'string' && /^\d{1,30}$/.test(id) ? { adId: id } : {}) };
 }
 
 /** Everything useful in one webhook post. Anything that is not a WhatsApp messages post gives nothing. */
@@ -194,6 +228,8 @@ export function parseWhatsAppWebhook(payload: unknown, now: number): WebhookEven
         if (!id || !from || !type || !CONTACT.test(from)) continue;
         const name = names.get(from) ?? (names.size === 1 ? [...names.values()][0] : undefined);
         const media = MEDIA_TYPES.has(type) ? readMedia(raw[type], 'filename', 'mime_type') : null;
+        const replyTo = asString(isRecord(raw['context']) ? raw['context']['id'] : null);
+        const location = type === 'location' ? readLocation(raw['location']) : null;
         events.messages.push({
           id,
           from,
@@ -203,6 +239,9 @@ export function parseWhatsAppWebhook(payload: unknown, now: number): WebhookEven
           phoneNumberId,
           ...(name ? { name } : {}),
           ...(media ? { media } : {}),
+          ...(location ? { location } : {}),
+          ...(replyTo ? { replyTo } : {}),
+          ...adOf(raw['referral']),
         });
       }
 
@@ -214,6 +253,7 @@ export function parseWhatsAppWebhook(payload: unknown, now: number): WebhookEven
         if (!id || !STATUSES.includes(status as DeliveryStatus)) continue;
         const firstError = asArray(raw['errors']).find(isRecord);
         const error = firstError ? (asString(firstError['title']) ?? asString(firstError['message'])) : null;
+        const errorCode = firstError && typeof firstError['code'] === 'number' && Number.isInteger(firstError['code']) ? firstError['code'] : null;
         events.statuses.push({
           id,
           status: status as DeliveryStatus,
@@ -221,6 +261,7 @@ export function parseWhatsAppWebhook(payload: unknown, now: number): WebhookEven
           recipient,
           phoneNumberId,
           ...(error ? { error: error.slice(0, 300) } : {}),
+          ...(errorCode !== null ? { errorCode } : {}),
         });
       }
     }
@@ -264,6 +305,7 @@ export function applyEvents(file: WhatsAppFile, events: WebhookEvents): Applied 
       ...(event.name ? { contactName: event.name } : {}),
       ...(ref ? { ref } : {}),
       ...(event.media ? { media: event.media } : {}),
+      ...(event.replyTo ? { replyTo: event.replyTo } : {}),
     });
     added++;
   }
@@ -272,7 +314,7 @@ export function applyEvents(file: WhatsAppFile, events: WebhookEvents): Applied 
     let next = message;
     for (const update of events.statuses) {
       if (update.id !== message.id || !improves(next.status, update.status)) continue;
-      next = { ...next, status: update.status, ...(update.error ? { error: update.error } : {}) };
+      next = { ...next, status: update.status, ...(update.error ? { error: update.error } : {}), ...(update.errorCode !== undefined ? { errorCode: update.errorCode } : {}) };
       updated++;
     }
     return next;
@@ -294,8 +336,19 @@ export function addFailed(file: WhatsAppFile, message: WhatsAppMessage): WhatsAp
   return last?.direction === 'out' && last.status === 'failed' && last.text === message.text ? file : addSent(file, message);
 }
 
-const keepNewest = (messages: WhatsAppMessage[]): WhatsAppMessage[] =>
-  [...messages].sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).slice(-MAX_STORED_MESSAGES);
+/** The newest messages of each number: one busy client must not push another's history out. */
+function keepNewest(messages: WhatsAppMessage[]): WhatsAppMessage[] {
+  const held = new Map<string, number>();
+  return [...messages]
+    .sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
+    .reverse()
+    .filter((m) => {
+      const count = (held.get(m.phoneNumberId) ?? 0) + 1;
+      held.set(m.phoneNumberId, count);
+      return count <= MAX_STORED_MESSAGES;
+    })
+    .reverse();
+}
 
 export interface Conversation {
   contact: string;
@@ -316,6 +369,12 @@ export function windowLeftMs(file: WhatsAppFile, contact: string, now: number): 
   }
   return Math.max(0, latest + SERVICE_WINDOW_MS - now);
 }
+
+/** The name the business saved for a person wins over the one their WhatsApp profile sends. */
+export const withSavedNames = <T extends { contact: string; name: string | null }>(list: readonly T[], contacts: readonly { phone: string; name?: string | undefined }[]): T[] => {
+  const saved = new Map(contacts.flatMap((c): [string, string][] => (c.name ? [[c.phone, c.name]] : [])));
+  return list.map((c) => ({ ...c, name: saved.get(c.contact) ?? c.name }));
+};
 
 /** One entry for each person we have talked to, the most recently active first. */
 export function conversations(file: WhatsAppFile, now: number): Conversation[] {
@@ -386,11 +445,24 @@ export const whatsappGraph = (): string => `${process.env['WHATSAPP_GRAPH_URL'] 
 export class WhatsAppApiError extends Error {
   /** What Meta said, short enough to show under a message in the chat. */
   readonly reason: string;
+  /** Meta's number for the error (such as 131026), or null when it gave none. */
+  readonly code: number | null;
 
   constructor(step: string, detail: string) {
     super(`WhatsApp ${step} failed: ${detail.slice(0, 400)}`);
     this.name = 'WhatsAppApiError';
     this.reason = reasonOf(detail);
+    this.code = codeOf(detail);
+  }
+}
+
+/** The numeric `code` of Meta's error object, or null. */
+function codeOf(detail: string): number | null {
+  try {
+    const parsed: unknown = JSON.parse(detail);
+    return isRecord(parsed) && typeof parsed['code'] === 'number' && Number.isInteger(parsed['code']) ? parsed['code'] : null;
+  } catch {
+    return null;
   }
 }
 
@@ -424,6 +496,7 @@ export const TOKEN_EXPIRED_MESSAGE =
 
 /** One Graph call. The token travels in a header, never in the address, so it cannot end up in a log line. */
 async function graph(step: string, config: WhatsAppConfig, path: string, init: RequestInit = {}): Promise<Record<string, unknown>> {
+  if (path.endsWith('/messages')) await refuseBlocked(config.phoneNumberId, init.body);
   const response = await fetch(`${whatsappGraph()}${path}`, {
     ...init,
     headers: { ...(init.headers as Record<string, string> | undefined), Authorization: `Bearer ${config.token}`, ...(init.body ? { 'Content-Type': 'application/json' } : {}) },
@@ -432,6 +505,15 @@ async function graph(step: string, config: WhatsAppConfig, path: string, init: R
   const body = (await response.json().catch(() => ({}))) as Record<string, unknown>;
   if (!response.ok || body['error']) throw new WhatsAppApiError(step, JSON.stringify(body['error'] ?? body).split(config.token).join('[token]'));
   return body;
+}
+
+/** Sends any other free-form message (list, file, place), as the fields Meta takes for it. Returns Meta's message id. */
+export async function sendFreeForm(config: WhatsAppConfig, to: string, step: string, message: Record<string, unknown>): Promise<string> {
+  if (!isSendableNumber(to)) throw new Error('The number must be digits only with the country code, such as 919800000000');
+  const answer = await graph(step, config, `/${config.phoneNumberId}/messages`, { method: 'POST', body: JSON.stringify({ messaging_product: 'whatsapp', recipient_type: 'individual', to, ...message }) });
+  const id = asString(asArray(answer['messages']).map((m) => (isRecord(m) ? m['id'] : null)).find((v) => typeof v === 'string'));
+  if (!id) throw new WhatsAppApiError(step, 'Meta did not return a message id');
+  return id;
 }
 
 /** Sends a free-form text. WhatsApp only takes it inside the customer's 24-hour window; the caller checks that first. Returns Meta's message id. */
@@ -446,6 +528,49 @@ export async function sendText(config: WhatsAppConfig, to: string, body: string)
   });
   const id = asString(asArray(answer['messages']).map((m) => (isRecord(m) ? m['id'] : null)).find((v) => typeof v === 'string'));
   if (!id) throw new WhatsAppApiError('send message', 'Meta did not return a message id');
+  return id;
+}
+
+/** The file types a person may send from the inbox, and the kind of message each one is. */
+const SENDABLE_FILES: Readonly<Record<string, 'image' | 'video' | 'audio' | 'document'>> = {
+  'image/jpeg': 'image',
+  'image/png': 'image',
+  'video/mp4': 'video',
+  'video/3gpp': 'video',
+  'audio/ogg': 'audio',
+  'audio/mpeg': 'audio',
+  'audio/mp4': 'audio',
+  'audio/aac': 'audio',
+  'audio/amr': 'audio',
+  'application/pdf': 'document',
+  'text/plain': 'document',
+  'application/msword': 'document',
+  'application/vnd.ms-excel': 'document',
+  'application/vnd.ms-powerpoint': 'document',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'document',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'document',
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation': 'document',
+};
+/** Our own limit, under what the server reads in one request; Meta allows more for some kinds. */
+export const MAX_SEND_FILE_BYTES = 5 * 1024 * 1024;
+/** WhatsApp's limit for a video. */
+export const MAX_SEND_VIDEO_BYTES = 16 * 1024 * 1024;
+export const MAX_CAPTION_LENGTH = 1024;
+
+export const fileKindOf = (mime: string): 'image' | 'video' | 'audio' | 'document' | null => (Object.hasOwn(SENDABLE_FILES, mime) ? (SENDABLE_FILES[mime] ?? null) : null);
+
+/** Gives Meta a file to send and returns its media id. */
+export async function uploadMedia(config: WhatsAppConfig, file: Blob, name: string): Promise<string> {
+  const form = new FormData();
+  form.set('messaging_product', 'whatsapp');
+  form.set('type', file.type);
+  form.set('file', file, name);
+  // Not through graph(): the form brings its own content type.
+  const response = await fetch(`${whatsappGraph()}/${config.phoneNumberId}/media`, { method: 'POST', headers: { Authorization: `Bearer ${config.token}` }, body: form, signal: AbortSignal.timeout(60_000) });
+  const answer = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+  if (!response.ok || answer['error']) throw new WhatsAppApiError('upload file', JSON.stringify(answer['error'] ?? answer).split(config.token).join('[token]'));
+  const id = asString(answer['id']);
+  if (!id) throw new WhatsAppApiError('upload file', 'Meta did not return a media id');
   return id;
 }
 
@@ -487,48 +612,169 @@ export async function describeNumber(config: WhatsAppConfig): Promise<NumberInfo
 }
 
 /** What a template needs to be sent to Meta for review. */
-export interface TemplateSubmission {
+export interface TemplateSubmission extends TemplateShape {
   name: string;
   language: string;
-  category: 'MARKETING' | 'UTILITY';
-  body: string;
+  category: 'MARKETING' | 'UTILITY' | 'AUTHENTICATION';
   examples: string[];
-  footer?: string;
-  buttons?: string[];
+  headerExample?: string;
 }
 
-/** Sends a template to Meta for review (needs the business account id). Returns Meta's status for it, usually PENDING. */
-export async function submitTemplate(config: WhatsAppConfig, template: TemplateSubmission): Promise<string> {
-  if (!config.wabaId) throw new WhatsAppApiError('submit template', 'the business account id is not set');
-  const component: Record<string, unknown> = { type: 'BODY', text: template.body };
-  if (template.examples.length) component['example'] = { body_text: [template.examples] };
-  const components: Record<string, unknown>[] = [component];
-  if (template.footer) components.push({ type: 'FOOTER', text: template.footer });
-  if (template.buttons?.length) components.push({ type: 'BUTTONS', buttons: template.buttons.map((text) => ({ type: 'QUICK_REPLY', text })) });
-  const answer = await graph('submit template', config, `/${config.wabaId}/message_templates`, {
+const businessAccount = (config: WhatsAppConfig, step: string): string => {
+  if (!config.wabaId) throw new WhatsAppApiError(step, 'the business account id is not set');
+  return config.wabaId;
+};
+
+/** The template as Meta is to hold it: a button that counts clicks carries our address, ending in the {{1}} each send fills with its code. */
+export function forMeta<T extends TemplateShape>(shape: T): T {
+  if (!trackedButtons(shape).length) return shape;
+  const base = clickBase();
+  if (!base) throw new Error('Counting clicks is not set up on this server (PUBLIC_ORIGIN).');
+  return { ...shape, ctas: shape.ctas?.map((cta): TemplateCta => (cta.type === 'url' && cta.track ? { type: 'url', text: cta.text, url: `${base}{{1}}`, example: EXAMPLE_CODE } : cta)) };
+}
+
+/** Sends a template to Meta for review (needs the business account id). Returns Meta's status for it, usually PENDING, and its id there. */
+export async function submitTemplate(config: WhatsAppConfig, template: TemplateSubmission): Promise<{ status: string; metaId: string | null }> {
+  const answer = await graph('submit template', config, `/${businessAccount(config, 'submit template')}/message_templates`, {
     method: 'POST',
-    body: JSON.stringify({ name: template.name, language: template.language, category: template.category, components }),
+    body: JSON.stringify({
+      name: template.name,
+      language: template.language,
+      category: template.category,
+      ...(template.parameterFormat === 'named' ? { parameter_format: 'NAMED' } : {}),
+      ...(template.ttlSeconds ? { message_send_ttl_seconds: template.ttlSeconds } : {}),
+      components: createComponents(forMeta(template), template.examples, template.headerExample),
+    }),
   });
-  return asString(answer['status']) ?? 'PENDING';
+  return { status: asString(answer['status']) ?? 'PENDING', metaId: asString(answer['id']) };
 }
 
-export interface MetaTemplate {
+/**
+ * Changes a template Meta already holds, which sends it for review again. Meta takes no new name or language, and no new category for an
+ * approved one (`keepCategory`).
+ */
+export async function editTemplate(config: WhatsAppConfig, metaId: string, template: TemplateSubmission, keepCategory: boolean): Promise<void> {
+  await graph('edit template', config, `/${encodeURIComponent(metaId)}`, {
+    method: 'POST',
+    body: JSON.stringify({
+      ...(keepCategory ? {} : { category: template.category }),
+      ...(template.parameterFormat === 'named' ? { parameter_format: 'NAMED' } : {}),
+      ...(template.ttlSeconds ? { message_send_ttl_seconds: template.ttlSeconds } : {}),
+      components: createComponents(forMeta(template), template.examples, template.headerExample),
+    }),
+  });
+}
+
+/** Deletes one language of a template at Meta. Without the id Meta would delete every language of the name. */
+export async function deleteMetaTemplate(config: WhatsAppConfig, name: string, metaId: string): Promise<void> {
+  const params = new URLSearchParams({ name, hsm_id: metaId });
+  await graph('delete template', config, `/${businessAccount(config, 'delete template')}/message_templates?${params}`, { method: 'DELETE' });
+}
+
+/**
+ * Uploads the sample file of a media heading with Meta's resumable upload and returns its handle. The session belongs to the Meta app,
+ * and the bytes go with "OAuth" in place of "Bearer".
+ */
+export async function uploadSample(config: WhatsAppConfig, appId: string, file: Blob, name: string): Promise<string> {
+  const params = new URLSearchParams({ file_length: String(file.size), file_type: file.type, file_name: name });
+  const session = asString((await graph('start sample upload', config, `/${appId}/uploads?${params}`, { method: 'POST' }))['id']);
+  if (!session?.startsWith('upload:')) throw new WhatsAppApiError('start sample upload', 'Meta did not open an upload');
+  const response = await fetch(`${whatsappGraph()}/${session}`, {
+    method: 'POST',
+    headers: { Authorization: `OAuth ${config.token}`, file_offset: '0' },
+    body: file,
+    signal: AbortSignal.timeout(60_000),
+  });
+  const answer = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+  if (!response.ok || answer['error']) throw new WhatsAppApiError('upload sample', JSON.stringify(answer['error'] ?? answer).split(config.token).join('[token]'));
+  const handle = asString(answer['h']);
+  if (!handle) throw new WhatsAppApiError('upload sample', 'Meta did not return a handle');
+  return handle;
+}
+
+export interface MetaTemplate extends Partial<TemplateShape> {
   name: string;
   language: string;
   status: string;
   rejectedReason?: string;
   category?: string;
-  /** The words, when the template has a text body. */
-  body?: string;
   examples?: string[];
-  footer?: string;
-  /** The quick-reply buttons. */
-  buttons?: string[];
+  headerExample?: string;
   /** Why we cannot send it: it needs something we have no way to fill in. */
   unsendable?: string;
+  metaId?: string;
+}
+
+/** The sample values Meta kept for one text part, in the order of its variables. */
+function samplesOf(part: Record<string, unknown>, kind: 'header' | 'body', text: string, named: boolean): string[] {
+  const example = isRecord(part['example']) ? part['example'] : {};
+  if (!named) {
+    const list = kind === 'body' ? asArray(example['body_text'])[0] : example['header_text'];
+    return asArray(list).flatMap((value) => (typeof value === 'string' ? [value] : []));
+  }
+  const pairs = asArray(example[`${kind}_text_named_params`]).filter(isRecord);
+  return variablesIn(text, 'named').map((name) => asString(pairs.find((p) => p['param_name'] === name)?.['example']) ?? '');
+}
+
+/** One of Meta's buttons as one of ours; null for a kind we cannot send. */
+function readCta(button: Record<string, unknown>): TemplateCta | null {
+  const text = asString(button['text']);
+  const first = Array.isArray(button['example']) ? asString(button['example'][0]) : asString(button['example']);
+  if (button['type'] === 'COPY_CODE') return { type: 'copy', example: first ?? '' };
+  if (button['type'] === 'PHONE_NUMBER') {
+    const phone = asString(button['phone_number']);
+    return text && phone ? { type: 'phone', text, phone } : null;
+  }
+  const url = button['type'] === 'URL' ? asString(button['url']) : null;
+  if (!text || !url) return null;
+  if (!urlHasVariable(url)) return { type: 'url', text, url };
+  const prefix = url.slice(0, url.indexOf('{{'));
+  const example = first?.startsWith(prefix) ? first.slice(prefix.length) : first;
+  return { type: 'url', text, url, ...(example ? { example } : {}) };
 }
 
 const BLANK = /\{\{\s*([^}]*?)\s*\}\}/g;
+
+const mediaOf = (format: string | null): 'image' | 'video' | 'document' | null => (format === 'IMAGE' ? 'image' : format === 'VIDEO' ? 'video' : format === 'DOCUMENT' ? 'document' : null);
+
+/** One card of Meta's carousel as one of ours; null when it holds something we cannot send. */
+function readCard(raw: unknown): { card: TemplateCard; format: 'image' | 'video' } | null {
+  const parts = asArray(isRecord(raw) ? raw['components'] : null).filter(isRecord);
+  const format = mediaOf(asString(parts.find((p) => p['type'] === 'HEADER')?.['format']));
+  if (format !== 'image' && format !== 'video') return null;
+  const body = asString(parts.find((p) => p['type'] === 'BODY')?.['text']);
+  if (body?.includes('{{')) return null;
+  const given = asArray(parts.find((p) => p['type'] === 'BUTTONS')?.['buttons']).filter(isRecord);
+  const buttons = given.flatMap((b): CardButton[] => {
+    if (b['type'] === 'QUICK_REPLY') {
+      const words = asString(b['text']);
+      return words ? [{ type: 'quick_reply', text: words }] : [];
+    }
+    const cta = readCta(b);
+    if (cta?.type === 'url' && !urlHasVariable(cta.url)) return [{ type: 'url', text: cta.text, url: cta.url }];
+    return cta?.type === 'phone' ? [{ type: 'phone', text: cta.text, phone: cta.phone }] : [];
+  });
+  return buttons.length === given.length ? { card: { ...(body ? { body } : {}), buttons }, format } : null;
+}
+
+/** The words WhatsApp writes for a login code template. */
+export const authBody = (security: boolean): string => `{{1}} is your verification code.${security ? ' For your security, do not share this code.' : ''}`;
+export const authFooter = (minutes: number): string => `This code expires in ${minutes} minutes.`;
+
+/** Meta's copy-code login template as ours, or null when its button is of another kind. Meta lists that button as a web address. */
+function readAuth(parts: readonly Record<string, unknown>[]): Partial<MetaTemplate> | null {
+  const buttons = asArray(parts.find((p) => p['type'] === 'BUTTONS')?.['buttons']).filter(isRecord);
+  const button = buttons[0];
+  const copies = buttons.length === 1 && button !== undefined && (button['otp_type'] === 'COPY_CODE' || (asString(button['url']) ?? '').includes('otp_type=COPY_CODE'));
+  if (!copies) return null;
+  const bodyPart = parts.find((p) => p['type'] === 'BODY');
+  const security = bodyPart?.['add_security_recommendation'] === true || (asString(bodyPart?.['text']) ?? '').includes('security');
+  const footerPart = parts.find((p) => p['type'] === 'FOOTER');
+  const stated = footerPart?.['code_expiration_minutes'] ?? /(\d+) minutes?/.exec(asString(footerPart?.['text']) ?? '')?.[1];
+  const minutes = Number(stated);
+  const expires = Number.isInteger(minutes) && minutes > 0;
+  return { body: authBody(security), examples: ['123456'], auth: { security, ...(expires ? { expiresMinutes: minutes } : {}) }, ...(expires ? { footer: authFooter(minutes) } : {}) };
+}
 
 /** One template as Meta lists it, or null when it has no name, language or status. */
 export function readMetaTemplate(entry: unknown): MetaTemplate | null {
@@ -539,57 +785,100 @@ export function readMetaTemplate(entry: unknown): MetaTemplate | null {
   if (!name || !language || !status) return null;
   const reason = asString(entry['rejected_reason']);
   const category = asString(entry['category']);
-  const found: MetaTemplate = { name, language, status, ...(reason ? { rejectedReason: reason } : {}), ...(category ? { category } : {}) };
-  let unsendable: string | undefined;
-  for (const part of asArray(entry['components'])) {
-    if (!isRecord(part)) continue;
+  const metaId = asString(entry['id']);
+  const found: MetaTemplate = { name, language, status, ...(reason ? { rejectedReason: reason } : {}), ...(category ? { category } : {}), ...(metaId ? { metaId } : {}) };
+  const parts = asArray(entry['components']).filter(isRecord);
+  const blanks = parts.flatMap((part) => [...(asString(part['text']) ?? '').matchAll(BLANK)].map((m) => m[1] ?? ''));
+  const named = entry['parameter_format'] === 'NAMED' || blanks.some((b) => !/^\d+$/.test(b));
+  if (named) found.parameterFormat = 'named';
+  if (typeof entry['message_send_ttl_seconds'] === 'number') found.ttlSeconds = entry['message_send_ttl_seconds'];
+  let unsendable: string | undefined = named && blanks.some((b) => !NAMED_VARIABLE.test(b)) ? 'Its blanks are written in a way we cannot fill.' : undefined;
+  if (category === 'AUTHENTICATION') {
+    const login = readAuth(parts);
+    if (login) return { ...found, ...login };
+  }
+  for (const part of parts) {
     const type = asString(part['type']);
     const text = asString(part['text']);
     if (type === 'BODY' && text) {
       found.body = text;
-      const example = isRecord(part['example']) ? asArray(part['example']['body_text'])[0] : undefined;
-      found.examples = asArray(example).flatMap((value) => (typeof value === 'string' ? [value] : []));
-      if ([...text.matchAll(BLANK)].some((m) => !/^\d+$/.test(m[1] ?? ''))) unsendable ??= 'It uses named blanks, which we cannot fill yet.';
+      found.examples = samplesOf(part, 'body', text, named);
     } else if (type === 'FOOTER' && text) {
       found.footer = text;
     } else if (type === 'HEADER') {
-      if (asString(part['format']) !== 'TEXT') unsendable ??= 'It has a picture, video or file at the top.';
-      else if (text && text.includes('{{')) unsendable ??= 'Its heading has a blank to fill in.';
+      const media = mediaOf(asString(part['format']));
+      if (media) found.headerFormat = media;
+      else if (asString(part['format']) !== 'TEXT' || !text) unsendable ??= 'It has a heading we cannot send.';
+      else {
+        found.header = text;
+        const sample = samplesOf(part, 'header', text, named)[0];
+        if (sample) found.headerExample = sample;
+      }
     } else if (type === 'BUTTONS') {
       const buttons = asArray(part['buttons']).filter(isRecord);
       const quick = buttons.flatMap((b) => (b['type'] === 'QUICK_REPLY' && asString(b['text']) ? [asString(b['text']) as string] : []));
+      const others = buttons.filter((b) => b['type'] !== 'QUICK_REPLY');
+      const ctas = others.flatMap((b) => readCta(b) ?? []);
       if (quick.length) found.buttons = quick;
-      const fixed = (b: Record<string, unknown>): boolean => b['type'] === 'QUICK_REPLY' || b['type'] === 'PHONE_NUMBER' || (b['type'] === 'URL' && !String(b['url']).includes('{{'));
-      if (!buttons.every(fixed)) unsendable ??= 'It has a button that needs a value each time.';
+      if (ctas.length) found.ctas = ctas;
+      const ctasFirst = quick.length > 0 && others.length > 0 && buttons[0]?.['type'] !== 'QUICK_REPLY';
+      if (ctasFirst) found.ctasFirst = true;
+      // The values of a send name each button by its place, so the two kinds must each be in one run.
+      const kinds = buttons.map((b) => b['type'] === 'QUICK_REPLY');
+      const mixed = kinds.filter((kind, i) => i > 0 && kind !== kinds[i - 1]).length > 1;
+      if (ctas.length < others.length || mixed) unsendable ??= 'It has a button we cannot send yet.';
+      // A copy of one of our click-counting templates: the shop's own address is saved only with the original.
+      const base = clickBase();
+      if (base && ctas.some((cta) => cta.type === 'url' && cta.url.startsWith(base))) unsendable ??= 'It counts clicks, but its real address is not saved here. Delete it and make a new one.';
+    } else if (type === 'LIMITED_TIME_OFFER') {
+      const offer = isRecord(part['limited_time_offer']) ? part['limited_time_offer'] : {};
+      const words = asString(offer['text']);
+      if (words) found.offer = { text: words, expires: offer['has_expiration'] === true };
+      else unsendable ??= 'It has an offer we cannot send.';
+    } else if (type === 'CAROUSEL') {
+      const given = asArray(part['cards']);
+      const cards = given.flatMap((raw) => readCard(raw) ?? []);
+      const format = cards[0]?.format;
+      if (!format || cards.length !== given.length || cards.some((c) => c.format !== format)) unsendable ??= 'It has cards we cannot send.';
+      else {
+        found.cards = cards.map((c) => c.card);
+        found.cardFormat = format;
+      }
     } else if (type !== 'BODY') {
-      unsendable ??= 'It has cards or an offer, which we cannot send yet.';
+      unsendable ??= 'It has a part we cannot send yet.';
     }
   }
   return unsendable ? { ...found, unsendable } : found;
 }
 
-/** Reads every template Meta holds for the business account. */
-export async function fetchTemplates(config: WhatsAppConfig): Promise<MetaTemplate[]> {
-  if (!config.wabaId) throw new WhatsAppApiError('read templates', 'the business account id is not set');
-  const params = new URLSearchParams({ fields: 'name,language,status,rejected_reason,category,components', limit: '200' });
-  const answer = await graph('read templates', config, `/${config.wabaId}/message_templates?${params}`);
+/** Reads every template Meta holds for the business account, or only those of one name. */
+export async function fetchTemplates(config: WhatsAppConfig, name?: string): Promise<MetaTemplate[]> {
+  const params = new URLSearchParams({ fields: 'id,name,language,status,rejected_reason,category,components,parameter_format,message_send_ttl_seconds', limit: '200', ...(name ? { name } : {}) });
+  const answer = await graph('read templates', config, `/${businessAccount(config, 'read templates')}/message_templates?${params}`);
   return asArray(answer['data']).flatMap((entry): MetaTemplate[] => {
     const template = readMetaTemplate(entry);
-    return template ? [template] : [];
+    // Meta's name filter also matches longer names.
+    return template && (!name || template.name === name) ? [template] : [];
   });
 }
 
 /** Sends an approved template: the only message WhatsApp lets us start with. Returns Meta's message id. */
-export async function sendTemplate(config: WhatsAppConfig, to: string, name: string, language: string, params: readonly string[]): Promise<string> {
+export async function sendTemplate(config: WhatsAppConfig, to: string, name: string, language: string, params: readonly string[], shape?: TemplateShape, extras?: SendExtras): Promise<string> {
   if (!isSendableNumber(to)) throw new Error('The number must be digits only with the country code, such as 919800000000');
   const template: Record<string, unknown> = { name, language: { code: language } };
-  if (params.length) template['components'] = [{ type: 'body', parameters: params.map((text) => ({ type: 'text', text })) }];
+  // Without the template's shape every value is a body value; with it, each goes to its heading, body or button.
+  const components = shape ? sendComponents(shape, params, extras) : params.length ? [{ type: 'body', parameters: params.map((text) => ({ type: 'text', text })) }] : [];
+  // A button that counts clicks gets a code made for this one send; its values are not the caller's.
+  const clicks = shape && trackedButtons(shape).length ? await (await import('./whatsapp-click-store.js')).prepareClicks(config.phoneNumberId, shape, Date.now()) : null;
+  components.push(...(clicks?.components ?? []));
+  if (components.length) template['components'] = components;
   const answer = await graph('send template', config, `/${config.phoneNumberId}/messages`, {
     method: 'POST',
     body: JSON.stringify({ messaging_product: 'whatsapp', recipient_type: 'individual', to, type: 'template', template }),
   });
   const id = asString(asArray(answer['messages']).map((m) => (isRecord(m) ? m['id'] : null)).find((v) => typeof v === 'string'));
   if (!id) throw new WhatsAppApiError('send template', 'Meta did not return a message id');
+  await clicks?.sent(id);
   return id;
 }
 
@@ -640,4 +929,58 @@ export function parseTemplateUpdates(payload: unknown): TemplateUpdate[] {
     }
   }
   return updates;
+}
+
+/** One ready-made template of Meta's library. */
+export interface LibraryTemplate {
+  name: string;
+  language: string;
+  category: string;
+  topic?: string;
+  header?: string;
+  body: string;
+  /** Sample words for the body's blanks. */
+  bodyParams: string[];
+  /** What the buttons are; a web address one may take an ending ({{1}}). */
+  buttons: { type: string; text: string; url?: string }[];
+}
+
+const MAX_LIBRARY_SHOWN = 50;
+
+/** Searches Meta's template library. */
+export async function browseLibrary(config: WhatsAppConfig, search: string, language: string): Promise<LibraryTemplate[]> {
+  const params = new URLSearchParams({ limit: String(MAX_LIBRARY_SHOWN), ...(search ? { search } : {}), ...(language ? { language } : {}) });
+  const answer = await graph('read library', config, `/message_template_library?${params}`);
+  return asArray(answer['data']).filter(isRecord).flatMap((entry): LibraryTemplate[] => {
+    const name = asString(entry['name']);
+    const lang = asString(entry['language']);
+    const body = asString(entry['body']);
+    if (!name || !lang || !body) return [];
+    const topic = asString(entry['topic']);
+    const header = asString(entry['header']);
+    const buttons = asArray(entry['buttons']).filter(isRecord).flatMap((b): LibraryTemplate['buttons'] => {
+      const type = asString(b['type']);
+      const url = asString(b['url']);
+      return type ? [{ type, text: asString(b['text']) ?? '', ...(url ? { url } : {}) }] : [];
+    });
+    const bodyParams = asArray(entry['body_params']).flatMap((v) => (typeof v === 'string' ? [v] : []));
+    return [{ name, language: lang, category: asString(entry['category']) ?? 'UTILITY', body, bodyParams, buttons, ...(topic ? { topic } : {}), ...(header ? { header } : {}) }];
+  }).slice(0, MAX_LIBRARY_SHOWN);
+}
+
+export type LibraryButtonInput = { type: 'URL'; url: { base_url: string; url_suffix_example: string } } | { type: 'PHONE_NUMBER'; phone_number: string };
+
+/** Makes one of the library's templates on the business account, under our own name. Meta gives library templates as utility ones. */
+export async function createFromLibrary(config: WhatsAppConfig, input: { name: string; language: string; libraryName: string; buttons: readonly LibraryButtonInput[] }): Promise<{ status: string; metaId: string | null }> {
+  const answer = await graph('add library template', config, `/${businessAccount(config, 'add library template')}/message_templates`, {
+    method: 'POST',
+    body: JSON.stringify({
+      name: input.name,
+      language: input.language,
+      category: 'UTILITY',
+      library_template_name: input.libraryName,
+      ...(input.buttons.length ? { library_template_button_inputs: input.buttons } : {}),
+    }),
+  });
+  return { status: asString(answer['status']) ?? 'PENDING', metaId: asString(answer['id']) };
 }

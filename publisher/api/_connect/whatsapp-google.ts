@@ -22,7 +22,9 @@ export type ConnectResult = 'connected' | 'denied' | 'scope' | 'failed' | 'expir
 
 const refuse = (): Response => new Response('This link is not valid. Close this tab and start again from the dashboard.', { status: 400, headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' } });
 
-function back(request: Request, brand: string, result: ConnectResult): Response {
+function back(request: Request, brand: string, result: ConnectResult, returnUrl?: string): Response {
+  // A product's customer goes back to the product's page with the result; the team goes back to the dashboard.
+  if (returnUrl) return new Response(null, { status: 302, headers: { Location: `${returnUrl}${returnUrl.includes('?') ? '&' : '?'}whatsappSheets=${result}`, 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' } });
   const dashboard = (process.env['DASHBOARD_ORIGIN'] ?? new URL(request.url).origin).replace(/\/$/, '');
   return new Response(null, { status: 302, headers: { Location: `${dashboard}/#/whatsapp/connectors/${brand}/${result}`, 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' } });
 }
@@ -46,15 +48,15 @@ export async function GET(request: Request): Promise<Response> {
   }).catch(() => undefined);
   if (!taken) return back(request, brand, 'expired');
   const code = params.get('code');
-  if (params.get('error') !== null) return back(request, brand, params.get('error') === 'access_denied' ? 'denied' : 'failed');
+  if (params.get('error') !== null) return back(request, brand, params.get('error') === 'access_denied' ? 'denied' : 'failed', taken.returnUrl);
   const clientId = process.env['GOOGLE_CLIENT_ID'];
   const clientSecret = process.env['GOOGLE_CLIENT_SECRET'];
-  if (!code || !clientId || !clientSecret) return back(request, brand, 'failed');
+  if (!code || !clientId || !clientSecret) return back(request, brand, 'failed', taken.returnUrl);
   try {
     const signal = AbortSignal.timeout(20_000);
     const tokens = await exchangeSheetsCode({ clientId, clientSecret }, googleRedirectUri(new URL(request.url).origin), code, openVerifier(taken.verifier), signal);
     // Without drive.file the account would let us read nothing we may use: the connection is refused, not kept half-working.
-    if (!tokens.scopes.includes(DRIVE_FILE_SCOPE)) return back(request, brand, 'scope');
+    if (!tokens.scopes.includes(DRIVE_FILE_SCOPE)) return back(request, brand, 'scope', taken.returnUrl);
     const email = await accountEmail(tokens.accessToken, signal);
     const secret = encrypt(tokens.refreshToken, key);
     await changeConnectors(brand, (file) => {
@@ -62,9 +64,9 @@ export async function GET(request: Request): Promise<Response> {
       if (target) return { file: replaceSecret(file, target.id, secret, { email }), extra: null };
       return { file: addConnection(file, { kind: 'googleSheets', label: email, secret, meta: { email } }, now).file, extra: null };
     });
-    return back(request, brand, 'connected');
+    return back(request, brand, 'connected', taken.returnUrl);
   } catch (error) {
     console.error(`whatsapp google: ${brand}: connecting failed: ${error instanceof CrmError ? error.message : describeError(error)}`);
-    return back(request, brand, 'failed');
+    return back(request, brand, 'failed', taken.returnUrl);
   }
 }

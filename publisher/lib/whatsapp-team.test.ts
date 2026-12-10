@@ -7,6 +7,7 @@ import {
   deleteQuickReply,
   EMPTY_TEAM,
   isResolved,
+  MAX_CHAT_EVENTS,
   MAX_QUICK_REPLIES,
   parseTeamFile,
   reopenChat,
@@ -33,11 +34,22 @@ test('resolving, reopening and assigning change one conversation and leave the r
   team = assignChat(team, '919800000001', 'Priya', 'Steve', NOW);
   team = resolveChat(team, '919800000001', 'Steve', NOW);
   team = assignChat(team, '919800000002', 'Ravi', 'Steve', NOW);
-  assert.deepEqual(team.chats['919800000001'], { assignee: 'Priya', resolvedAt: AT, by: 'Steve', at: AT });
-  assert.deepEqual(team.chats['919800000002'], { assignee: 'Ravi', by: 'Steve', at: AT });
+  assert.deepEqual(team.chats['919800000001'], {
+    assignee: 'Priya',
+    resolvedAt: AT,
+    by: 'Steve',
+    at: AT,
+    events: [
+      { type: 'assigned', at: AT, by: 'Steve', assignee: 'Priya' },
+      { type: 'resolved', at: AT, by: 'Steve' },
+    ],
+  });
+  assert.deepEqual(team.chats['919800000002'], { assignee: 'Ravi', by: 'Steve', at: AT, events: [{ type: 'assigned', at: AT, by: 'Steve', assignee: 'Ravi' }] });
 
   team = reopenChat(team, '919800000001', 'Asha', NOW + 1000);
-  assert.deepEqual(team.chats['919800000001'], { assignee: 'Priya', by: 'Asha', at: '2026-12-04T10:00:01.000Z' });
+  assert.equal(team.chats['919800000001']?.resolvedAt, undefined);
+  assert.equal(team.chats['919800000001']?.assignee, 'Asha', 'whoever reopens has it');
+  assert.equal(team.chats['919800000001']?.events?.at(-1)?.type, 'reopened');
   team = assignChat(team, '919800000001', null, 'Asha', NOW + 2000);
   assert.equal(team.chats['919800000001']?.assignee, undefined);
   assert.equal(team.chats['919800000002']?.assignee, 'Ravi');
@@ -51,8 +63,9 @@ test('names and contacts are checked before anything is kept', () => {
   assert.throws(() => cleanName('   '), /who you are/);
   assert.throws(() => cleanName(5), /who you are/);
   assert.throws(() => cleanName('x'.repeat(41)), /at most 40/);
+  assert.equal(assignChat(EMPTY_TEAM, '919800000001', 'u'.repeat(64), `brandbasket:${'a'.repeat(32)}`, NOW).chats['919800000001']?.assignee, 'u'.repeat(64), 'a member id and a product actor both fit');
   assert.throws(() => resolveChat(EMPTY_TEAM, 'bad contact!', 'Steve', NOW), TeamError);
-  assert.throws(() => assignChat(EMPTY_TEAM, '919800000001', 'x'.repeat(41), 'Steve', NOW), /at most 40/);
+  assert.throws(() => assignChat(EMPTY_TEAM, '919800000001', 'x'.repeat(65), 'Steve', NOW), /at most 64/);
   assert.throws(() => assignChat(EMPTY_TEAM, '919800000001', 'Priya', '', NOW), /who you are/);
 });
 
@@ -87,4 +100,28 @@ test('the saved file reads back as written, an older or empty one is accepted, a
   assert.throws(() => parseTeamFile({ chats: { A: { resolvedAt: 'soon' } } }), /not a date/);
   assert.throws(() => parseTeamFile({ quickReplies: {} }), /"quickReplies" must be an array/);
   assert.throws(() => parseTeamFile({ quickReplies: [{ id: 'x' }] }), /needs id, title and text/);
+});
+
+test('handoff and closing notes are kept with the event, and the history survives saving', () => {
+  let team = assignChat(EMPTY_TEAM, '919800000001', 'u1', 'brandbasket:u2', NOW, '  Wants a refund.\r\nNeeds your approval ');
+  team = resolveChat(team, '919800000001', 'u1', NOW + 1000, 'Refunded');
+  const events = team.chats['919800000001']?.events ?? [];
+  assert.deepEqual(events.map((e) => [e.type, e.by, e.assignee, e.note]), [
+    ['assigned', 'brandbasket:u2', 'u1', 'Wants a refund.\nNeeds your approval'],
+    ['resolved', 'u1', undefined, 'Refunded'],
+  ]);
+  assert.deepEqual(parseTeamFile(JSON.parse(JSON.stringify(team))), team);
+  assert.throws(() => resolveChat(EMPTY_TEAM, '919800000001', 'Steve', NOW, 'x'.repeat(1001)), /at most 1000/);
+  assert.throws(() => assignChat(EMPTY_TEAM, '919800000001', 'u1', 'Steve', NOW, 5), /note/);
+});
+
+test('only a real change makes an event, and only the newest are kept', () => {
+  assert.deepEqual(assignChat(EMPTY_TEAM, '919800000001', null, 'Steve', NOW).chats['919800000001']?.events, undefined);
+  let team = assignChat(EMPTY_TEAM, '919800000001', 'u1', 'Steve', NOW);
+  team = assignChat(team, '919800000001', 'u1', 'Steve', NOW + 1);
+  assert.equal(team.chats['919800000001']?.events?.length, 1);
+  team = assignChat(team, '919800000001', null, 'Steve', NOW + 2);
+  assert.equal(team.chats['919800000001']?.events?.at(-1)?.type, 'unassigned');
+  for (let i = 0; i < MAX_CHAT_EVENTS + 5; i++) team = assignChat(team, '919800000001', `u${i}`, 'Steve', NOW + 3 + i);
+  assert.equal(team.chats['919800000001']?.events?.length, MAX_CHAT_EVENTS);
 });

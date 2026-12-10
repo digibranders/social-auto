@@ -3,6 +3,7 @@
  * plain forms and lists; nothing is sent to a customer without a confirmation, and every change goes through `ui.run`.
  */
 import type { CrmContact, CrmData, CrmTemplate, OptIn } from '../shared/whatsapp-crm.ts';
+import { MAX_SEQUENCE_STEPS } from '../shared/whatsapp-crm.ts';
 import { connectorsView } from './connectors-page.ts';
 import { flowGraphList } from './flow-list.ts';
 import type { ConnectNotice } from './route.ts';
@@ -223,7 +224,7 @@ function sequencesView(ui: CrmUi, redraw: () => void): HTMLElement[] {
     field('For people in the group', group),
     ...stepRows,
     h('div', { class: 'c-row' },
-      stepDrafts.length < 10 ? button('Add a step', 'btn', () => { stepDrafts = [...stepDrafts, { delay: '24', template: '', params: '' }]; redraw(); }) : null,
+      stepDrafts.length < MAX_SEQUENCE_STEPS ? button('Add a step', 'btn', () => { stepDrafts = [...stepDrafts, { delay: '24', template: '', params: '' }]; redraw(); }) : null,
       button('Create sequence', 'btn btn-primary', () => void ui.run('createSequence', { name: name.value, group: group.value, steps: stepDrafts.map((s) => ({ delayHours: Number(s.delay), templateId: s.template, params: s.params.split(',').map((p) => p.trim()).filter(Boolean) })) }, 'Sequence created').then((r) => { if (r) { stepDrafts = [{ delay: '0', template: '', params: '' }]; redraw(); } }), undefined, approved.length === 0 || data.groups.length === 0)),
   );
   const rows = data.sequences.map((s) => [
