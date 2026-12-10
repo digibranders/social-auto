@@ -4,7 +4,7 @@
  *
  *   LOCAL_STORE_DIR=/some/folder CHANNEL_KEY=<64 hex> EDIT_SECRET=... node --import ./dev/resolver.ts dev/server.ts
  */
-import { createServer, type IncomingMessage } from 'node:http';
+import { createServer } from 'node:http';
 
 const PORT = Number(process.env['PORT'] ?? 4020);
 
@@ -19,20 +19,12 @@ if (process.env['BLOB_READ_WRITE_TOKEN']) {
 
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { readRequest } from '../server/body.ts';
 import { publicFile } from '../server/files.ts';
 import { matchRoute } from '../server/routes.ts';
 
 /** Where released poster pictures are served from, as in the real server (PUBLIC_DIR, else the publisher's own public folder). */
 const PUBLIC_DIR = process.env['PUBLIC_DIR'] ?? join(import.meta.dirname, '..', 'public');
-
-async function toRequest(req: IncomingMessage): Promise<Request> {
-  const chunks: Buffer[] = [];
-  for await (const chunk of req) chunks.push(chunk as Buffer);
-  const headers = new Headers();
-  for (const [name, value] of Object.entries(req.headers)) if (value !== undefined) headers.set(name, Array.isArray(value) ? value.join(', ') : value);
-  const hasBody = req.method !== 'GET' && req.method !== 'HEAD';
-  return new Request(`http://${req.headers.host}${req.url}`, { method: req.method, headers, body: hasBody ? Buffer.concat(chunks) : undefined });
-}
 
 createServer(async (req, res) => {
   if (req.method === 'GET' || req.method === 'HEAD') {
@@ -48,7 +40,12 @@ createServer(async (req, res) => {
     res.statusCode = match.kind === 'not-found' ? 404 : 405;
     return void res.end();
   }
-  const response = await (await match.route.load())(await toRequest(req));
+  const request = await readRequest(req, match.route.maxBodyBytes ?? Number.POSITIVE_INFINITY);
+  if (request === 'too-large') {
+    res.writeHead(413, { 'Content-Type': 'application/json', Connection: 'close' });
+    return void res.end('{"error":"request too large","code":"REQUEST_TOO_LARGE"}');
+  }
+  const response = await (await match.route.load())(request);
   res.statusCode = response.status;
   response.headers.forEach((value, name) => res.setHeader(name, value));
   res.end(Buffer.from(await response.arrayBuffer()));

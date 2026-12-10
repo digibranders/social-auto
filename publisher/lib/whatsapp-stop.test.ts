@@ -190,3 +190,24 @@ test('STOP is recorded even when the contact list is full and the sender is not 
   assert.deepEqual(sentTo('919800000009'), [STOPPED_REPLY]);
   assert.ok((await loadWhatsAppCrm(BRAND)).file.stopped?.['919800000009']);
 });
+
+test('the chosen word hands the chat to the team and silences automatic replies, and an ad message marks the new person', async () => {
+  const { POST: chat } = await import('../api/whatsapp.ts');
+  const { loadWhatsAppTeam } = await import('./store.ts');
+  const phone = '919833300011';
+  // Earlier tests fill the contact list to its limit, so this one starts from an empty book.
+  const kept = await loadWhatsAppCrm(BRAND);
+  await saveWhatsAppCrm(BRAND, parseCrmFile({}), kept.etag);
+  await ok({ action: 'setDefaultReply', kind: 'welcome', enabled: true, reply: 'Hello from the shop' });
+  const saved = await chat(new Request('https://x/api/whatsapp', { method: 'POST', headers: { ...authed, 'content-type': 'application/json' }, body: JSON.stringify({ brand: BRAND, action: 'setInboxSettings', humanWord: 'Agent' }) }));
+  assert.equal(saved.status, 200);
+  const fetchMock = fakeMeta();
+  try {
+    await onIncoming([{ ...message(phone, 'agent'), fromAd: true }], Date.now());
+  } finally {
+    fetchMock.mock.restore();
+  }
+  assert.deepEqual(sentTo(phone), []);
+  assert.ok((await loadWhatsAppTeam(BRAND)).file.chats[phone]?.askedHumanAt);
+  assert.equal((await contactOf(phone))['source'], 'ad');
+});

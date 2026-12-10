@@ -2,8 +2,12 @@
  * Whether a flow is complete enough to answer real people, as a list of plain sentences the team can act on. Publishing needs the list
  * to be empty. Pure: it reads the flow and the client's templates and groups, and changes nothing.
  */
-import { placeholderCount, type Template } from './whatsapp-crm.js';
+import type { Template } from './whatsapp-crm.js';
+import { automationProblem, slotsOf, type TemplateShape } from './whatsapp-template-shape.js';
+import { readStepExtras } from './whatsapp-sequences.js';
 import { checkTemplateUrl, isColumn, isPath } from './whatsapp-flow-io.js';
+import { safePattern } from './whatsapp-flow-match.js';
+import { isClock, isTimezone, readCoordinate } from './whatsapp-flow-blocks.js';
 import {
   CONDITION_OPS,
   MAX_DELAY_MINUTES,
@@ -13,6 +17,8 @@ import {
   MIN_DELAY_MINUTES,
   NODE_TITLES,
   VARIABLE_NAME,
+  DETAIL_FIELDS,
+  branchesOf,
   cfgButtons,
   cfgList,
   cfgParams,
@@ -27,8 +33,10 @@ import {
 } from './whatsapp-flow-model.js';
 
 export interface ValidationContext {
-  templates: readonly Pick<Template, 'id' | 'name' | 'status' | 'body' | 'unsendable'>[];
+  templates: readonly (Pick<Template, 'id' | 'name' | 'status' | 'body' | 'unsendable'> & Partial<TemplateShape>)[];
   groups: readonly string[];
+  /** The client's flows, for Go to Flow. When it is left out, the checks that need it are skipped. */
+  flows?: readonly FlowGraph[];
   /** The client's saved connections. When it is left out, the checks that need it are skipped. */
   connections?: readonly { id: string; kind: 'googleSheets' | 'httpAuth'; status: 'ok' | 'needsReconnect'; label: string }[];
 }
@@ -63,6 +71,40 @@ export function reachable(flow: FlowGraph): Set<string> {
     if (node?.type === 'jumpTo') queue.push(cfgString(node, 'nodeId'));
   }
   return seen;
+}
+
+/** The flows a run can move to from Start without ever waiting for the person or the clock. */
+function movesAtOnce(flow: FlowGraph): string[] {
+  const start = startNode(flow);
+  const seen = new Set<string>();
+  const targets: string[] = [];
+  const queue = start ? [start.id] : [];
+  while (queue.length) {
+    const id = queue.pop() as string;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const node = nodeById(flow, id);
+    if (!node || isWaiting(node.type)) continue;
+    if (node.type === 'goToFlow') targets.push(cfgString(node, 'flowId'));
+    if (node.type === 'jumpTo') queue.push(cfgString(node, 'nodeId'));
+    for (const e of flow.edges) if (e.from === id) queue.push(e.to);
+  }
+  return targets;
+}
+
+/** Whether moving to `target` can bring a run straight back to `flow`, through live flows, without anyone writing or any wait. */
+function comesStraightBack(flow: FlowGraph, target: string, flows: readonly FlowGraph[]): boolean {
+  const seen = new Set<string>();
+  const queue = [target];
+  while (queue.length) {
+    const id = queue.pop() as string;
+    if (id === flow.id) return true;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const next = flows.find((f) => f.id === id && f.status === 'active');
+    if (next) queue.push(...movesAtOnce(next));
+  }
+  return false;
 }
 
 /** Groups of steps that lead back to themselves without ever waiting for the person or the clock: they would run until the safety stop. */
@@ -124,13 +166,10 @@ function checkNode(node: FlowNode, flow: FlowGraph, context: ValidationContext, 
       else if (!template) say(`${label} uses a template that does not exist any more.`);
       else if (template.status !== 'approved') say(`The template "${template.name}" in ${label} is not approved by Meta yet, so it cannot be sent.`);
       else if (template.unsendable) say(`The template "${template.name}" in ${label} cannot be sent from here. ${template.unsendable}`);
+      // A saved file is uploaded to Meta again when needed, and an offer's end is counted from the send.
+      else if (automationProblem(template, readStepExtras(node.config))) say(`The template "${template.name}" in ${label}: ${automationProblem(template, readStepExtras(node.config))}`);
       else {
-        let count = 0;
-        try {
-          count = placeholderCount(template.body);
-        } catch {
-          count = 0;
-        }
+        const count = slotsOf(template).length;
         const params = cfgParams(node);
         if (params.length < count || params.slice(0, count).some((p) => !p.trim())) say(`${label} needs a value for each of the ${count} variable(s) of the template "${template.name}".`);
       }
@@ -140,10 +179,65 @@ function checkNode(node: FlowNode, flow: FlowGraph, context: ValidationContext, 
     case 'askNumber':
     case 'askEmail':
     case 'askPhone':
+    case 'askDate':
+    case 'askKeyword':
+    case 'askUrl':
+    case 'askFile':
+    case 'askLocation':
       if (!cfgString(node, 'question').trim()) say(`${label} has no question.`);
       variable(cfgString(node, 'variable'), 'a variable name to keep the answer in');
       if (node.type !== 'askText' && !cfgString(node, 'retryText').trim()) say(`${label} has no text for an answer that is not valid.`);
+      if (node.type === 'askKeyword' && !cfgList(node, 'keywords').some((w) => w.trim())) say(`${label} needs at least one word to accept.`);
       break;
+    case 'sendList':
+    case 'askListOption': {
+      if (!cfgString(node, node.type === 'sendList' ? 'text' : 'question').trim()) say(`${label} has no ${node.type === 'sendList' ? 'message' : 'question'}.`);
+      if (!cfgString(node, 'button').trim()) say(`${label} needs the words on its button, which opens the list.`);
+      const titles = (Array.isArray(node.config['rows']) ? (node.config['rows'] as Array<{ title?: unknown }>) : []).map((r) => (typeof r.title === 'string' ? r.title.trim() : ''));
+      if (titles.length < 1 || titles.length > 10) say(`${label} needs one to ten choices.`);
+      if (titles.some((t) => !t)) say(`${label} has a choice with no words.`);
+      if (new Set(titles.map((t) => t.toLowerCase())).size !== titles.length) say(`${label} has two choices with the same words.`);
+      if (cfgString(node, 'variable') && !VARIABLE_NAME.test(cfgString(node, 'variable'))) say(`${label}: "${clip(cfgString(node, 'variable'))}" is not a valid variable name.`);
+      break;
+    }
+    case 'sendMedia': {
+      const problem = checkTemplateUrl(cfgString(node, 'url'));
+      if (problem) say(`${label} ${problem}`);
+      break;
+    }
+    case 'sendLocation':
+      if (readCoordinate(cfgString(node, 'latitude'), 90) === null) say(`${label} needs a latitude, a number from -90 to 90.`);
+      if (readCoordinate(cfgString(node, 'longitude'), 180) === null) say(`${label} needs a longitude, a number from -180 to 180.`);
+      break;
+    case 'switch': {
+      variable(cfgString(node, 'variable'), 'a variable to look at');
+      const cases = cfgList(node, 'cases').map((c) => c.trim().toLowerCase());
+      if (cases.length < 1) say(`${label} needs at least one case.`);
+      if (cases.some((c) => !c)) say(`${label} has a case with no value.`);
+      if (new Set(cases).size !== cases.length) say(`${label} has the same case twice.`);
+      break;
+    }
+    case 'businessHours':
+      if (!isTimezone(cfgString(node, 'timezone'))) say(`${label} has a time zone that is not known, such as Asia/Kolkata.`);
+      if (!Array.isArray(node.config['days']) || node.config['days'].length === 0) say(`${label} needs at least one open day.`);
+      if (!isClock(cfgString(node, 'from')) || !isClock(cfgString(node, 'to')) || cfgString(node, 'from') === cfgString(node, 'to')) say(`${label} needs an opening and a closing time that differ.`);
+      break;
+    case 'dateTime':
+      variable(cfgString(node, 'variable'), 'a variable name to keep it in');
+      if (!isTimezone(cfgString(node, 'timezone'))) say(`${label} has a time zone that is not known, such as Asia/Kolkata.`);
+      break;
+    case 'goToFlow': {
+      const id = cfgString(node, 'flowId');
+      if (!id) say(`${label} has no flow to go to.`);
+      else if (id === flow.id) say(`${label} goes to this flow itself. Use Jump To for that.`);
+      else if (context.flows) {
+        const target = context.flows.find((f) => f.id === id);
+        if (!target) say(`${label} goes to a flow that is not there any more.`);
+        else if (target.status !== 'active') say(`${label} goes to "${clip(target.name)}", which is not live. Put that flow live first.`);
+        else if (comesStraightBack(flow, id, context.flows)) say(`${label}: the flows would go round in a circle without waiting for anyone.`);
+      }
+      break;
+    }
     case 'askButtonOption':
       if (!cfgString(node, 'question').trim()) say(`${label} has no question.`);
       buttons();
@@ -164,12 +258,19 @@ function checkNode(node: FlowNode, flow: FlowGraph, context: ValidationContext, 
     }
     case 'updateContact': {
       const group = cfgString(node, 'addToGroup');
-      if (!group && !cfgString(node, 'name')) say(`${label} has nothing to change: choose a group or write a name.`);
-      if (group && !context.groups.includes(group)) say(`${label}: the group "${clip(group)}" does not exist.`);
+      const removed = cfgString(node, 'removeFromGroup');
+      const details = Array.isArray(node.config['details']) ? (node.config['details'] as Array<{ field?: unknown; value?: unknown }>) : [];
+      if (!group && !removed && !cfgString(node, 'name') && cfgList(node, 'tags').length === 0 && details.length === 0) say(`${label} has nothing to change: choose a group, a tag or a detail, or write a name.`);
+      for (const name of [group, removed]) if (name && !context.groups.includes(name)) say(`${label}: the group "${clip(name)}" does not exist.`);
+      for (const detail of details) {
+        const field = typeof detail.field === 'string' ? detail.field : '';
+        if (!(DETAIL_FIELDS as readonly string[]).includes(field) && !field.startsWith('custom:')) say(`${label}: choose which detail to set.`);
+        if (typeof detail.value !== 'string' || !detail.value.trim()) say(`${label} has a detail with no value.`);
+      }
       break;
     }
     case 'assignToAgent':
-      if (!cfgString(node, 'assignee').trim()) say(`${label} has no person to assign the chat to.`);
+      if (!cfgString(node, 'mode') && !cfgString(node, 'assignee').trim()) say(`${label} has no person to assign the chat to.`);
       break;
     case 'httpRequest': {
       const method = cfgString(node, 'method');
@@ -224,6 +325,11 @@ function checkNode(node: FlowNode, flow: FlowGraph, context: ValidationContext, 
       else if (target.type === 'start') say(`${label} cannot jump back to Start.`);
       break;
     }
+    case 'waitForStatus': {
+      const minutes = node.config['minutes'];
+      if (typeof minutes !== 'number' || minutes < MIN_DELAY_MINUTES || minutes > MAX_DELAY_MINUTES) say(`${label} needs a wait of ${MIN_DELAY_MINUTES} to ${MAX_DELAY_MINUTES} minutes.`);
+      break;
+    }
     case 'start':
     case 'end':
       break;
@@ -242,11 +348,23 @@ export function validateFlow(flow: FlowGraph, context: ValidationContext): strin
   const start = startNode(flow);
   if (!start) say('The flow has no Start step.');
   if (!flow.trigger) say('The flow has no trigger. Open the Start step and add keywords, or choose first messages from new contacts.');
-  else if (flow.trigger.type === 'keywords') {
+  else if (flow.trigger.type === 'templateButton') {
+    const branches = start ? branchesOf(start.config) : [];
+    if (branches.length === 0) say('Choose at least one template button on the Start step.');
+    for (const branch of branches) {
+      const template = context.templates.find((t) => t.id === branch.templateId);
+      if (!template) say('The Start step uses a template that does not exist any more.');
+      else if (!(template.buttons ?? []).some((b) => b.toLowerCase() === branch.button.toLowerCase())) say(`The template "${template.name}" has no quick-reply button "${clip(branch.button)}".`);
+    }
+    if (start && !flow.edges.some((e) => e.from === start.id)) say('The Start step is not connected to anything.');
+  } else if (flow.trigger.type === 'ad') {
+    if (flow.trigger.adIds?.length === 0) say('Add at least one ad ID on the Start step, or choose any ad.');
+  } else if (flow.trigger.type === 'keywords') {
+    if (flow.trigger.regex) for (const pattern of flow.trigger.keywords) if (!safePattern(pattern)) say(`The pattern "${clip(pattern)}" cannot be used. Keep it simple: no repeating of a group, at most two of * and +, three of * + ? and {n}, and five of |.`);
     if (flow.trigger.keywords.length === 0) say('The Start step has no keywords. Add at least one, or choose first messages from new contacts.');
     if (flow.trigger.keywords.length > MAX_FLOW_KEYWORDS) say(`The Start step has more than ${MAX_FLOW_KEYWORDS} keywords.`);
   }
-  if (start && !edgeFrom(flow, start.id, 'next')) say('The Start step is not connected to anything.');
+  if (start && flow.trigger?.type !== 'templateButton' && !edgeFrom(flow, start.id, 'next')) say('The Start step is not connected to anything.');
   const live = reachable(flow);
   for (const node of flow.nodes) {
     if (node.type === 'start') continue;
@@ -264,7 +382,7 @@ export function problemNodeIds(flow: FlowGraph, context: ValidationContext): str
   const live = reachable(flow);
   const loops = new Set(loopsWithoutWaiting(flow).map((n) => n.id));
   return flow.nodes.filter((node) => {
-    if (node.type === 'start') return !flow.trigger || (flow.trigger.type === 'keywords' && flow.trigger.keywords.length === 0) || !edgeFrom(flow, node.id, 'next');
+    if (node.type === 'start') return !flow.trigger || (flow.trigger.type === 'keywords' && flow.trigger.keywords.length === 0) || !flow.edges.some((e) => e.from === node.id);
     let bad = !live.has(node.id) || loops.has(node.id);
     checkNode(node, flow, context, () => {
       bad = true;

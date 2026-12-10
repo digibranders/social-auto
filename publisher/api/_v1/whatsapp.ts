@@ -5,6 +5,9 @@
  *                                                          templates, campaigns, sequences, flows, links and default replies
  * GET  /api/v1/whatsapp?externalId=...&view=chats         the conversations (newest first) with the 24-hour reply window of each, and the lead counts of the links
  * GET  /api/v1/whatsapp?externalId=...&view=chat&contact=919800000001   one conversation's messages
+ * GET  /api/v1/whatsapp?externalId=...&view=campaign&id=...   who a campaign went to, how each message did and who has written since
+ * GET  /api/v1/whatsapp?externalId=...&view=sequence&id=...   one sequence's numbers per step, who is where and the recent sends
+ * GET  /api/v1/whatsapp?externalId=...&view=file&id=...   the picture, video or document kept with a template
  * GET  /api/v1/whatsapp?externalId=...&view=signup        what the Meta popup needs on the product's page (app id, configuration id)
  * POST /api/v1/whatsapp {"externalId", "action", ...}      one of the actions listed in docs/product-api.md; `connect` and `disconnect` give the customer her number or take it away,
  *                                                          `reply` answers a conversation. Every POST needs X-Social-Actor.
@@ -15,67 +18,120 @@
 import { actorOf } from '../../lib/actor.js';
 import { apiError, errorResponse, type ErrorCode } from '../../lib/api-error.js';
 import { isExternalId } from '../../lib/clients.js';
+import { isReturnUrl } from '../../lib/products.js';
+import { productOf } from '../../lib/product-request.js';
 import { archivedAnswer, workspaceFor } from '../../lib/product-workspace.js';
+import { MAX_VIDEO_BYTES, readStoredFile } from '../../lib/whatsapp-files.js';
+import { loadFlowSessions, loadWhatsApp, loadWhatsAppCrm, loadWhatsAppNumbers } from '../../lib/store.js';
+import { NODE_TITLES } from '../../lib/whatsapp-flow-model.js';
+import { describeRuns } from '../../lib/whatsapp-flow-sessions.js';
+import { scopeMessages } from '../../lib/whatsapp-numbers.js';
+import { CrmError, DEFAULT_TIMEZONE, optOutWordsOf, sequenceReport, type WorkspaceSettings, furthestDelivery, waitingFor } from '../../lib/whatsapp-crm.js';
+import { linkClicks } from '../../lib/whatsapp-click-store.js';
+import { trackedButtons } from '../../lib/whatsapp-template-shape.js';
+import { ApiKeyError, createApiKey, developersView, revokeApiKey } from '../../lib/whatsapp-developers.js';
 import { completeSignup, SignupError, signupSettings } from '../../lib/whatsapp-signup.js';
 import { isTokenError, TOKEN_EXPIRED_MESSAGE } from '../../lib/whatsapp.js';
+import { uploadTemplateFile, type TemplateFileUse } from '../_crm/template-media.js';
 import { CRM_ACTION_NAMES, GET as crmGet, POST as crmPost } from '../whatsapp-crm.js';
+import { GET as mediaGet } from '../whatsapp-media.js';
 import { GET as chatGet, POST as chatPost } from '../whatsapp.js';
+import { CHAT_ACTIONS, FIELDS, REPLY_ACTIONS, sends } from './whatsapp-actions/index.js';
 
 const MAX_BODY_BYTES = 512 * 1024;
-const CONTACT = /^\d{7,15}$/;
-
-/** What each action may carry, so nothing else reaches the code behind it. Anything that is not listed here is refused. */
-const FIELDS: Record<string, readonly string[]> = {
-  addContact: ['phone', 'name', 'groups', 'optIn'],
-  importContacts: ['text', 'group', 'optIn'],
-  setContact: ['id', 'optIn', 'groups', 'name'],
-  deleteContact: ['id'],
-  addGroup: ['name'],
-  deleteGroup: ['name'],
-  createTemplate: ['name', 'language', 'category', 'body', 'examples', 'footer', 'buttons'],
-  deleteTemplate: ['id'],
-  submitTemplate: ['id'],
-  syncTemplates: [],
-  createCampaign: ['name', 'templateId', 'group', 'params', 'scheduledAt'],
-  deleteCampaign: ['id'],
-  sendCampaign: ['id'],
-  createSequence: ['name', 'group', 'steps'],
-  setSequenceEnabled: ['id', 'enabled'],
-  deleteSequence: ['id'],
-  runSequences: [],
-  createFlow: ['name', 'keywords', 'reply', 'addToGroup', 'buttons'],
-  setFlowEnabled: ['id', 'enabled'],
-  deleteFlow: ['id'],
-  setDefaultReply: ['kind', 'reply', 'buttons'],
-  setDefaultEnabled: ['kind', 'enabled'],
-  clearDefaultReply: ['kind'],
-  createLink: ['name', 'phone', 'code', 'text'],
-  deleteLink: ['id'],
-  setEvents: ['url'],
-  clearEvents: [],
-  addHttpAuth: ['label', 'headerName', 'headerValue'],
-  renameConnection: ['id', 'label'],
-  removeConnection: ['id'],
-  googleSheetsConnectUrl: ['connectionId'],
-  createSheet: ['connectionId', 'title', 'headers'],
-  resolve: ['contact'],
-  reopen: ['contact'],
-  assign: ['contact', 'assignee'],
-  reply: ['to', 'text'],
-};
-const TEAM_ACTIONS = new Set(['resolve', 'reopen', 'assign']);
-
-/** Actions that start a message to a customer's customer, directly or by switching something on that will. They wait for the publishing switch, like the team's dashboard. */
-const sends = (action: string, body: Record<string, unknown>): boolean =>
-  action === 'sendCampaign' || action === 'runSequences' || action === 'reply' || ((action === 'setSequenceEnabled' || action === 'setFlowEnabled' || action === 'setDefaultEnabled') && body['enabled'] === true);
+/** A 16 MB video (the largest file taken) and its form around it. */
+const MAX_FILE_BODY_BYTES = MAX_VIDEO_BYTES + 64 * 1024;
+/** A phone number, or the id (country code, a dot, then the id) WhatsApp gives a person whose number is hidden. */
+const CONTACT = /^(\d{7,15}|[A-Z]{2}\.[A-Za-z0-9._:-]{1,61})$/;
 
 const internalHeaders = (): Record<string, string> => ({ authorization: `Bearer ${process.env['EDIT_SECRET'] ?? ''}`, 'content-type': 'application/json' });
 const internalGet = (path: string): Request => new Request(`http://internal${path}`, { headers: internalHeaders() });
 const internalPost = (path: string, body: Record<string, unknown>): Request => new Request(`http://internal${path}`, { method: 'POST', headers: internalHeaders(), body: JSON.stringify(body) });
+function internalFile(fields: Record<string, unknown>, file: File): Request {
+  const form = new FormData();
+  for (const [name, value] of Object.entries(fields)) form.set(name, String(value));
+  form.set('file', file);
+  return new Request('http://internal/api/whatsapp', { method: 'POST', headers: { authorization: `Bearer ${process.env['EDIT_SECRET'] ?? ''}` }, body: form });
+}
+
+/** The actions that come as a multipart form with one file. */
+const TEMPLATE_UPLOADS: Readonly<Record<string, TemplateFileUse>> = { uploadTemplateSample: 'sample', uploadTemplateMedia: 'send' };
+const FILE_ACTIONS: ReadonlySet<string> = new Set(['sendFile', ...Object.keys(TEMPLATE_UPLOADS)]);
+
+/** A campaign as the customer's app sees it: the list of numbers it was given is only counted, and how many people it targets right now is added. */
+function campaignView(campaign: Record<string, unknown>, audiences: Record<string, unknown>): Record<string, unknown> {
+  const { phones, claim: _claim, ...rest } = campaign;
+  const contactCount = audiences[String(campaign['id'])];
+  return { ...rest, phoneCount: Array.isArray(phones) ? phones.length : 0, contactCount: typeof contactCount === 'number' ? contactCount : 0 };
+}
+
+/**
+ * Everyone a campaign was sent to, in the order they were sent: the name she has for them, how the message did, why it failed (our words and Meta's number when it
+ * gave one), whether they wrote after it was made, and whether they tapped a quick-reply button of the message. A tap is known only from a button reply that says which
+ * of our messages it answers, and a website link only when the button counts clicks; `clickedTracked` says whether this campaign's template has either,
+ * so a screen can show "not tracked" instead of zero.
+ */
+async function recipientsOf(brand: string, id: string): Promise<Response> {
+  const [{ file: crm }, { file: messages }, { file: numbers }, links] = await Promise.all([loadWhatsAppCrm(brand), loadWhatsApp(), loadWhatsAppNumbers(), linkClicks(brand)]);
+  const campaign = crm.campaigns.find((c) => c.id === id);
+  if (!campaign) return apiError(404, 'NOT_FOUND', 'That campaign does not exist.');
+  const mine = scopeMessages(messages, numbers, brand).messages;
+  const byId = new Map(mine.map((m) => [m.id, m]));
+  const since = Date.parse(campaign.createdAt);
+  const wrote = new Set(mine.filter((m) => m.direction === 'in' && Date.parse(m.at) >= since).map((m) => m.contact));
+  const sentIds = new Set(campaign.results.flatMap((r) => (r.messageId ? [r.messageId] : [])));
+  const tapped = new Set(mine.filter((m) => m.direction === 'in' && m.type === 'button' && m.replyTo !== undefined && sentIds.has(m.replyTo)).map((m) => m.replyTo as string));
+  const names = new Map(crm.contacts.map((c) => [c.phone, c.name]));
+  const template = crm.templates.find((t) => t.id === campaign.templateId);
+  return Response.json({
+    id: campaign.id,
+    // Apart from `recipients`, so a screen that does not know about them reads the answer as before.
+    waiting: waitingFor(crm, campaign).map((c) => ({ phone: c.phone, name: c.name ?? null })),
+    clickedTracked: template !== undefined && ((template.buttons?.length ?? 0) > 0 || trackedButtons(template).length > 0),
+    recipients: campaign.results.map((r) => {
+      const message = r.messageId ? byId.get(r.messageId) : undefined;
+      const delivery = furthestDelivery(r.status, message?.status);
+      const failed = Boolean(r.error) || delivery === 'failed';
+      return {
+        phone: r.phone,
+        name: names.get(r.phone) ?? null,
+        status: r.error ? 'failed' : delivery,
+        replied: wrote.has(r.phone),
+        error: failed ? (r.error ?? r.deliveryError ?? message?.error ?? null) : null,
+        code: failed ? (r.code ?? message?.errorCode ?? null) : null,
+        clicked: r.messageId !== undefined && (tapped.has(r.messageId) || links.has(r.messageId)),
+      };
+    }),
+  });
+}
+
+/** One sequence's numbers, people and recent sends. */
+async function sequenceOf(brand: string, id: string): Promise<Response> {
+  const [{ file: crm }, { file: messages }, { file: numbers }] = await Promise.all([loadWhatsAppCrm(brand), loadWhatsApp(), loadWhatsAppNumbers()]);
+  const delivery = new Map(scopeMessages(messages, numbers, brand).messages.flatMap((m): [string, string][] => (m.status ? [[m.id, m.status]] : [])));
+  const inbound = scopeMessages(messages, numbers, brand).messages.filter((m) => m.direction === 'in').map((m) => ({ contact: m.contact, at: m.at, type: m.type, replyTo: m.replyTo }));
+  try {
+    return Response.json(sequenceReport(crm, id, delivery, inbound, await linkClicks(brand)));
+  } catch (error) {
+    if (error instanceof CrmError) return apiError(404, 'NOT_FOUND', error.message);
+    throw error;
+  }
+}
+
+/** The sequences as the customer's app sees them (a list's numbers are only counted), how many joined each, and the settings in force. */
+function sequenceViews(crm: Record<string, unknown>, enrollments: unknown): Record<string, unknown> {
+  const joined = Array.isArray(enrollments) ? (enrollments as Array<{ sequenceId: string }>) : [];
+  const sequences = Array.isArray(crm['sequences']) ? (crm['sequences'] as Array<Record<string, unknown>>) : [];
+  const settings = (crm['settings'] ?? {}) as WorkspaceSettings;
+  return {
+    sequences: sequences.map(({ phones, ...rest }) => ({ ...rest, phoneCount: Array.isArray(phones) ? phones.length : 0, enrolled: joined.filter((e) => e.sequenceId === rest['id']).length })),
+    settings: { timezone: settings.timezone ?? DEFAULT_TIMEZONE, optOutWords: optOutWordsOf({ settings } as Parameters<typeof optOutWordsOf>[0]) },
+  };
+}
 
 /** An error answer from the code behind, in the product API's words. */
 async function refusal(response: Response): Promise<Response> {
-  const body = (await response.json().catch(() => ({}))) as { error?: unknown; code?: unknown };
+  const body = (await response.json().catch(() => ({}))) as { error?: unknown; code?: unknown; problems?: unknown };
   const message = typeof body.error === 'string' ? body.error : 'That could not be done.';
   const code: ErrorCode =
     body.code === 'WINDOW_CLOSED'
@@ -88,13 +144,15 @@ async function refusal(response: Response): Promise<Response> {
             ? 'WHATSAPP_NOT_CONNECTED'
             : response.status === 400
               ? 'INVALID_REQUEST'
-              : response.status === 404
+              : response.status === 404 || response.status === 410
                 ? 'NOT_FOUND'
-                : response.status === 409
-                  ? 'CONFLICT'
-                  : 'INTERNAL';
+                : response.status === 413
+                  ? 'REQUEST_TOO_LARGE'
+                  : response.status === 409
+                    ? 'CONFLICT'
+                    : 'INTERNAL';
   const status = code === 'WHATSAPP_NOT_CONNECTED' ? 409 : code === 'INTERNAL' ? 500 : response.status;
-  return apiError(status, code, message);
+  return apiError(status, code, message, Array.isArray(body.problems) ? { problems: body.problems } : {});
 }
 
 export async function GET(request: Request): Promise<Response> {
@@ -109,35 +167,108 @@ export async function GET(request: Request): Promise<Response> {
       const settings = signupSettings();
       return settings ? Response.json(settings) : apiError(503, 'SERVICE_UNAVAILABLE', 'Connecting a WhatsApp number is not set up on this server yet.');
     }
+    if (view === 'media') {
+      const id = params.get('id') ?? '';
+      if (!/^[A-Za-z0-9._:=+/-]{1,200}$/.test(id)) return apiError(400, 'INVALID_REQUEST', 'id is the id of a message');
+      const answer = await mediaGet(internalGet(`/api/whatsapp-media?brand=${encodeURIComponent(brand)}&id=${encodeURIComponent(id)}`));
+      if (!answer.ok) return await refusal(answer);
+      return new Response(answer.body, { headers: answer.headers });
+    }
+    if (view === 'file') {
+      const kept = await readStoredFile(brand, params.get('id') ?? '');
+      if (!kept) return apiError(404, 'NOT_FOUND', 'That file is not here.');
+      const shown = kept.info.mime.startsWith('image/') || kept.info.mime.startsWith('video/') ? 'inline' : 'attachment';
+      return new Response(Buffer.from(kept.bytes), {
+        headers: {
+          'content-type': kept.info.mime,
+          'content-length': String(kept.bytes.length),
+          'content-disposition': `${shown}; filename*=UTF-8''${encodeURIComponent(kept.info.name)}`,
+          'x-content-type-options': 'nosniff',
+          'content-security-policy': "default-src 'none'; sandbox",
+          'cache-control': 'private, max-age=3600',
+        },
+      });
+    }
+    if (view === 'developers') {
+      const origin = (process.env['PUBLIC_ORIGIN'] ?? new URL(request.url).origin).replace(/\/$/, '');
+      return Response.json({ ...(await developersView(brand)), sendUrl: `${origin}/api/public/v1/messages/send` });
+    }
+    if (view === 'campaign') return await recipientsOf(brand, params.get('id') ?? '');
+    if (view === 'sequence') return await sequenceOf(brand, params.get('id') ?? '');
+    if (view === 'flowRuns') {
+      const id = params.get('id') ?? '';
+      const [{ file: crm }, { file: sessions }] = await Promise.all([loadWhatsAppCrm(brand), loadFlowSessions(brand)]);
+      if (!crm.flowGraphs?.some((f) => f.id === id)) return apiError(404, 'NOT_FOUND', 'That flow does not exist.');
+      const names = new Map(crm.contacts.map((c) => [c.phone, c.name]));
+      const [{ file: messages }, { file: numbers }] = await Promise.all([loadWhatsApp(), loadWhatsAppNumbers()]);
+      const flow = crm.flowGraphs.find((f) => f.id === id);
+      // Newest first.
+      const runs = describeRuns((sessions.history ?? []).filter((r) => r.flowId === id).reverse(), {
+        sessions: sessions.sessions,
+        titles: new Map((flow?.nodes ?? []).map((node) => [node.id, node.label ?? NODE_TITLES[node.type]])),
+        status: new Map(scopeMessages(messages, numbers, brand).messages.flatMap((m): [string, string][] => (m.status ? [[m.id, m.status]] : []))),
+        now: Date.now(),
+      }).map((run) => ({ ...run, name: names.get(run.contact) ?? null }));
+      return Response.json({ id, runs });
+    }
     if (view === 'overview') {
       const answer = await crmGet(internalGet(`/api/whatsapp-crm?brand=${encodeURIComponent(brand)}`));
       if (!answer.ok) return await refusal(answer);
-      const data = (await answer.json()) as { setup: unknown; crm: Record<string, unknown>; stats: unknown; leads: unknown; usage: unknown; events: unknown; connections?: unknown; connectors?: unknown };
-      const { enrollments: _enrollments, usage: _crmUsage, links, ...crm } = data.crm;
+      const data = (await answer.json()) as { setup: unknown; crm: Record<string, unknown>; stats: unknown; leads: unknown; usage: unknown; events: unknown; connections?: unknown; connectors?: unknown; flowSessions: unknown; audiences?: Record<string, unknown> };
+      const { enrollments, sequenceLog: _log, usage: _crmUsage, links, campaigns, ...crm } = data.crm;
+      const shownCampaigns = (Array.isArray(campaigns) ? (campaigns as Array<Record<string, unknown>>) : []).map((c) => campaignView(c, data.audiences ?? {}));
       // Each link also says where to open it and where its QR picture is: both are public addresses (the link is meant to be printed or posted), so the product need not know how they are built.
       const origin = (process.env['PUBLIC_ORIGIN'] ?? new URL(request.url).origin).replace(/\/$/, '');
       const part = (id: unknown): string => `b=${encodeURIComponent(brand)}&l=${encodeURIComponent(String(id))}`;
       const withAddresses = (Array.isArray(links) ? links : []).map((l: Record<string, unknown>) => ({ ...l, address: `${origin}/api/whatsapp-link?${part(l['id'])}`, qr: { svg: `${origin}/api/whatsapp-qr?${part(l['id'])}`, png: `${origin}/api/whatsapp-qr?${part(l['id'])}&format=png` } }));
-      return Response.json({ connected: (data.setup as { send?: boolean }).send === true, setup: data.setup, usage: data.usage, ...crm, links: withAddresses, stats: data.stats, leads: data.leads, events: data.events, connections: data.connections ?? [], connectors: data.connectors ?? { googleSheets: false } });
+      // Where a template is sent from another system, for the example shown beside it.
+      const setup = { ...(data.setup as Record<string, unknown>), sendUrl: `${origin}/api/public/v1/messages/send` };
+      return Response.json({ connected: (data.setup as { send?: boolean }).send === true, setup, usage: data.usage, ...crm, ...sequenceViews(crm, enrollments), campaigns: shownCampaigns, links: withAddresses, stats: data.stats, leads: data.leads, events: data.events, flowSessions: data.flowSessions, connections: data.connections ?? [], connectors: data.connectors ?? { googleSheets: false } });
     }
     if (view === 'chats' || view === 'chat') {
-      const answer = await chatGet(internalGet(`/api/whatsapp?brand=${encodeURIComponent(brand)}${params.get('check') === '1' ? '&check=1' : ''}`));
+      const answer = await chatGet(internalGet(`/api/whatsapp?brand=${encodeURIComponent(brand)}${params.get('check') === '1' ? '&check=1' : ''}${view === 'chat' ? `&contact=${encodeURIComponent(params.get('contact') ?? '')}` : ''}`));
       if (!answer.ok) return await refusal(answer);
-      const data = (await answer.json()) as { setup: unknown; number: unknown; conversations: unknown; quickReplies: unknown; messages: Array<{ contact: string }>; leads: unknown };
-      if (view === 'chats') return Response.json({ setup: data.setup, number: data.number, conversations: data.conversations, quickReplies: data.quickReplies, leads: data.leads });
+      const data = (await answer.json()) as { setup: unknown; number: unknown; conversations: unknown; quickReplies: unknown; inbox: unknown; messages: Array<{ contact: string }>; leads: unknown };
+      if (view === 'chats') return Response.json({ setup: data.setup, number: data.number, conversations: data.conversations, quickReplies: data.quickReplies, inbox: data.inbox, leads: data.leads });
       const contact = params.get('contact') ?? '';
       if (!CONTACT.test(contact)) return apiError(400, 'INVALID_REQUEST', 'contact is the number of the person, digits only with the country code');
       return Response.json({ contact, messages: data.messages.filter((m) => m.contact === contact) });
     }
-    return apiError(400, 'INVALID_REQUEST', 'view is overview, chats, chat or signup');
+    return apiError(400, 'INVALID_REQUEST', 'view is overview, chats, chat, campaign, sequence, flowRuns, media, file, signup or developers');
   } catch (error) {
     return errorResponse(error, 'read WhatsApp');
   }
 }
 
+/** The body of a POST: JSON, or for a file a multipart form whose text fields are read the same way. */
+async function readBody(request: Request): Promise<{ body: Record<string, unknown> | null; file: File | null } | Response> {
+  const form = request.headers.get('content-type')?.startsWith('multipart/form-data') === true;
+  if (Number(request.headers.get('content-length') ?? 0) > (form ? MAX_FILE_BODY_BYTES : MAX_BODY_BYTES)) return apiError(413, 'REQUEST_TOO_LARGE', 'request too large');
+  if (!form) {
+    // The declared length can be missing, so what actually arrived is measured too.
+    const text = await request.text().catch(() => '');
+    if (Buffer.byteLength(text) > MAX_BODY_BYTES) return apiError(413, 'REQUEST_TOO_LARGE', 'request too large');
+    try {
+      return { body: JSON.parse(text) as Record<string, unknown> | null, file: null };
+    } catch {
+      return { body: null, file: null };
+    }
+  }
+  const data = await request.formData().catch(() => null);
+  const file = data?.get('file');
+  // Only sending a file and uploading a template's file are forms.
+  if (!data || !FILE_ACTIONS.has(String(data.get('action'))) || !(file instanceof File)) return { body: null, file: null };
+  const body: Record<string, unknown> = {};
+  data.forEach((value, name) => {
+    if (typeof value === 'string') body[name] = value;
+  });
+  return { body, file };
+}
+
 export async function POST(request: Request): Promise<Response> {
-  if (Number(request.headers.get('content-length') ?? 0) > MAX_BODY_BYTES) return apiError(413, 'REQUEST_TOO_LARGE', 'request too large');
-  const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+  const read = await readBody(request);
+  if (read instanceof Response) return read;
+  const { body, file } = read;
   if (typeof body !== 'object' || body === null || Array.isArray(body)) return apiError(400, 'INVALID_REQUEST', 'send JSON');
   if (!isExternalId(body['externalId'])) return apiError(400, 'INVALID_EXTERNAL_ID', 'externalId is required');
   const action = typeof body['action'] === 'string' ? body['action'] : '';
@@ -153,6 +284,11 @@ export async function POST(request: Request): Promise<Response> {
     if (sends(action, body) && process.env['SOCIAL_PUBLISHING_ENABLED'] !== 'true') return apiError(503, 'PUBLISHING_OFF', 'Sending is switched off on this server, so no message can go out now.');
     const brand = found.workspace.brand;
 
+    if (action === 'googleSheetsConnectUrl' && body['returnUrl'] !== undefined) {
+      const product = productOf(request);
+      if (product instanceof Response) return product;
+      if (typeof body['returnUrl'] !== 'string' || !isReturnUrl(product, body['returnUrl'])) return apiError(400, 'RETURN_URL_NOT_REGISTERED', 'returnUrl is not one of the addresses registered for this product');
+    }
     if (action === 'connect') {
       const settings = signupSettings();
       if (!settings) return apiError(503, 'SERVICE_UNAVAILABLE', 'Connecting a WhatsApp number is not set up on this server yet.');
@@ -172,15 +308,45 @@ export async function POST(request: Request): Promise<Response> {
       return answer.ok ? Response.json({ connected: false }) : await refusal(answer);
     }
 
+    // API keys are the customer's own: made and revoked here, never through the dashboard's code. Who may do it (the owner) is checked by the product.
+    if (action === 'createApiKey') {
+      if (away) return away;
+      return Response.json({ ok: true, ...(await createApiKey({ product: found.product.id, externalId: body['externalId'], brand }, body['name'], Date.now())) });
+    }
+    if (action === 'revokeApiKey') {
+      await revokeApiKey(brand, body['id']);
+      return Response.json({ ok: true });
+    }
+
+    const upload = Object.hasOwn(TEMPLATE_UPLOADS, action) ? TEMPLATE_UPLOADS[action] : undefined;
+    if (upload) {
+      if (away) return away;
+      if (!file) return apiError(400, 'INVALID_REQUEST', 'send the file as a multipart form');
+      try {
+        return Response.json({ ok: true, ...(await uploadTemplateFile(brand, upload, file)) });
+      } catch (error) {
+        if (error instanceof CrmError) return await refusal(Response.json({ error: error.message }, { status: error.status }));
+        throw error;
+      }
+    }
+
     const forward: Record<string, unknown> = { brand };
     for (const field of FIELDS[action] ?? []) if (body[field] !== undefined) forward[field] = body[field];
-    if (action === 'reply') {
-      const answer = await chatPost(internalPost('/api/whatsapp', { ...forward, action: 'send' }));
+    // Who did it is kept for these, taken from the signed-in person and never from the body.
+    if (action === 'blockContact' || action === 'noteExport') forward['by'] = actor;
+    if (action === 'reply' || action === 'sendTemplate' || action === 'sendFile') {
+      // `by` says a person sent it from the inbox, which pauses the bot and gives them an unassigned conversation.
+      if (action === 'sendFile' && !file) return apiError(400, 'INVALID_REQUEST', 'send the file as a multipart form');
+      const answer = await chatPost(action === 'sendFile' ? internalFile({ ...forward, by: actor }, file as File) : internalPost('/api/whatsapp', { ...forward, by: actor, action: action === 'reply' ? 'send' : action }));
       if (!answer.ok) return await refusal(answer);
       const sent = (await answer.json()) as { id?: unknown };
       return Response.json({ ok: true, ...(typeof sent.id === 'string' ? { id: sent.id } : {}) });
     }
-    if (TEAM_ACTIONS.has(action)) {
+    if (REPLY_ACTIONS.has(action)) {
+      const answer = await chatPost(internalPost('/api/whatsapp', { ...forward, action, by: actor }));
+      return answer.ok ? Response.json(await answer.json()) : await refusal(answer);
+    }
+    if (CHAT_ACTIONS.has(action)) {
       const contact = forward['contact'];
       if (typeof contact !== 'string' || !CONTACT.test(contact)) return apiError(400, 'INVALID_REQUEST', 'contact is the number of the person, digits only with the country code');
       const answer = await chatPost(internalPost('/api/whatsapp', { ...forward, action, by: actor }));
@@ -188,8 +354,16 @@ export async function POST(request: Request): Promise<Response> {
     }
     if (!CRM_ACTION_NAMES.includes(action)) return apiError(400, 'INVALID_REQUEST', 'action is not known');
     const answer = await crmPost(internalPost('/api/whatsapp-crm', { ...forward, action }));
-    return answer.ok ? Response.json(await answer.json()) : await refusal(answer);
+    if (!answer.ok) return await refusal(answer);
+    const data = (await answer.json()) as Record<string, unknown>;
+    // The address a new token is used with, so the product need not know how it is built.
+    if (action === 'createFlowWebhook') {
+      const origin = (process.env['PUBLIC_ORIGIN'] ?? new URL(request.url).origin).replace(/\/$/, '');
+      data['url'] = `${origin}/api/public/v1/flows/hook?brand=${encodeURIComponent(brand)}&flow=${encodeURIComponent(String(body['id']))}`;
+    }
+    return Response.json(data);
   } catch (error) {
+    if (error instanceof ApiKeyError) return apiError(error.status, error.status === 404 ? 'NOT_FOUND' : error.status === 409 ? 'OVER_LIMIT' : 'INVALID_REQUEST', error.message);
     if (isTokenError(error)) return apiError(409, 'WHATSAPP_TOKEN_EXPIRED', TOKEN_EXPIRED_MESSAGE);
     return errorResponse(error, 'do that');
   }

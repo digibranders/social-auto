@@ -50,6 +50,9 @@ export interface CrmCampaign {
   skipped: number;
 }
 
+/** The most steps a sequence may have, as the service enforces it. */
+export const MAX_SEQUENCE_STEPS = 7;
+
 export interface CrmSequence {
   id: string;
   name: string;
@@ -148,7 +151,7 @@ export function parseCrm(raw: unknown): CrmData {
   const stopped = object(crm['stopped']);
   const sequenceStates = list(crm['enrollments']);
   const sequences = list(crm['sequences']).flatMap((s): CrmSequence[] => {
-    if (!str(s['id']) || !str(s['name']) || !str(s['group'])) return [];
+    if (!str(s['id']) || !str(s['name'])) return [];
     const steps = list(s['steps']).flatMap((t) => (typeof t['delayHours'] === 'number' && str(t['templateId']) ? [{ delayHours: count(t['delayHours']), templateId: str(t['templateId']), params: strings(t['params']) }] : []));
     const mine = sequenceStates.filter((e) => e['sequenceId'] === s['id']);
     const finished = mine.filter((e) => count(e['step']) >= steps.length).length;

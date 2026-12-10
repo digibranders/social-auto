@@ -154,6 +154,8 @@ export async function runIo(brand: string, io: FlowIo, counts: RunCounts, now: n
   try {
     const clock = deps.clock ?? Date.now;
     if (clock() - counts.startedAt > MAX_RUN_MS) return failed('this run used up its time');
+    // A plain send is the flow runner's own to carry out.
+    if (io.kind === 'send') return failed('not an outside step');
     return io.kind === 'http' ? await runHttp(brand, io, counts, now, deps) : await runSheets(brand, io, now, deps);
   } catch {
     return failed('something unexpected happened');

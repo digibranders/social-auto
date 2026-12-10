@@ -128,7 +128,7 @@ export function codeForStatus(status: number): ErrorCode {
 }
 
 /** An error answer: a plain sentence and its code. */
-export const apiError = (status: number, code: ErrorCode, message: string, extra: Record<string, string> = {}): Response => json(status, { error: message, code, ...extra });
+export const apiError = (status: number, code: ErrorCode, message: string, extra: Record<string, unknown> = {}): Response => json(status, { error: message, code, ...extra });
 
 /** The answer for something thrown while serving a call: a known error as it is, anything else as INTERNAL with a generic sentence. */
 export function errorResponse(error: unknown, what: string): Response {

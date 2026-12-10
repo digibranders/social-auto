@@ -7,7 +7,7 @@ import { EMPTY_OUTBOX, parseOutbox, type Outbox } from './outbox.js';
 import { NO_ALERTS, parseAlertLog, type AlertLog } from './missed.js';
 import { NO_PAUSES, parsePauses, type PauseFile } from './pauses.js';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, rm, writeFile, statfs } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { BlobPreconditionFailedError, del, get, put } from '@vercel/blob';
 import { parseChannels, parsePostedLog, type ChannelFile, type PostedLog } from './channels.js';
@@ -19,9 +19,13 @@ import { EMPTY_WHATSAPP, parseWhatsAppFile, type WhatsAppFile } from './whatsapp
 import { inTurn } from './in-turn.js';
 import { EMPTY_TEAM, parseTeamFile, type TeamFile } from './whatsapp-team.js';
 import { EMPTY_CRM, parseCrmFile, type CrmFile } from './whatsapp-crm.js';
+import { EMPTY_API_KEYS, parseApiKeysFile, type ApiKeysFile } from './whatsapp-api-keys.js';
+import { EMPTY_CLICKS, EMPTY_CLICK_INDEX, parseClickFile, parseClickIndex, type ClickFile, type ClickIndex } from './whatsapp-clicks.js';
+import { EMPTY_API_LOG, parseApiLogFile, type ApiLogFile } from './whatsapp-api-log.js';
 import { EMPTY_SESSIONS, parseSessionsFile, type SessionsFile } from './whatsapp-flow-sessions.js';
 import { EMPTY_CONNECTORS, parseConnectorsFile, type ConnectorsFile } from './whatsapp-connectors.js';
 import { EMPTY_USAGE, parseUsageFile, type UsageFile } from './whatsapp-connector-usage.js';
+import { EMPTY_FILES, parseFilesIndex, type FilesIndex } from './whatsapp-files.js';
 import { BRAND, EMPTY_NUMBERS, parseNumbersFile, type NumbersFile } from './whatsapp-numbers.js';
 import { EditError, isImageKey, parseOverrides, type OverrideMap } from './overrides.js';
 
@@ -36,6 +40,9 @@ const imagePath = (key: string): string => `images/${key}.jpg`;
  * For local testing only: when LOCAL_STORE_DIR is set, the JSON documents (edits, channels, posted log) live in
  * that folder instead of the Blob store, so a test run can never touch real data. Pictures are not stored locally.
  */
+/** Kept template files are refused when less than this would be left on the disk. */
+const MIN_FREE_BYTES = 5 * 1024 * 1024 * 1024;
+
 const localDir = (): string | null => process.env['LOCAL_STORE_DIR'] || null;
 
 export function storeConfigured(): boolean {
@@ -440,4 +447,111 @@ export async function loadConnectorUsage(brand: string): Promise<{ file: UsageFi
 export function saveConnectorUsage(brand: string, file: UsageFile, etag: string | null): Promise<void> {
   if (!BRAND.test(brand)) throw new Error(`whatsapp: "${brand}" is not a valid client name`);
   return writeJson(`whatsapp-connector-usage-${brand}.json`, file, etag);
+}
+
+/** The API keys of every business, hashes only (lib/whatsapp-api-keys.ts). */
+export async function loadWhatsAppApiKeys(): Promise<{ file: ApiKeysFile; etag: string | null }> {
+  if (!storeConfigured()) return { file: EMPTY_API_KEYS, etag: null };
+  const { value, etag } = await readJson('whatsapp-api-keys.json');
+  return { file: value === null ? EMPTY_API_KEYS : parseApiKeysFile(value), etag };
+}
+
+export function saveWhatsAppApiKeys(file: ApiKeysFile, etag: string | null): Promise<void> {
+  return writeJson('whatsapp-api-keys.json', file, etag);
+}
+
+/** One business's recent API calls and event deliveries (lib/whatsapp-api-log.ts). */
+export async function loadWhatsAppApiLog(brand: string): Promise<{ file: ApiLogFile; etag: string | null }> {
+  if (!BRAND.test(brand)) throw new Error(`whatsapp: "${brand}" is not a valid client name`);
+  if (!storeConfigured()) return { file: EMPTY_API_LOG, etag: null };
+  const { value, etag } = await readJson(`whatsapp-api-log-${brand}.json`);
+  return { file: value === null ? EMPTY_API_LOG : parseApiLogFile(value), etag };
+}
+
+export function saveWhatsAppApiLog(brand: string, file: ApiLogFile, etag: string | null): Promise<void> {
+  if (!BRAND.test(brand)) throw new Error(`whatsapp: "${brand}" is not a valid client name`);
+  return writeJson(`whatsapp-api-log-${brand}.json`, file, etag);
+}
+
+/** One client's tracked website buttons: the saved addresses and the code of each send (lib/whatsapp-clicks.ts). */
+export async function loadWhatsAppClicks(brand: string): Promise<{ file: ClickFile; etag: string | null }> {
+  if (!BRAND.test(brand)) throw new Error(`whatsapp: "${brand}" is not a valid client name`);
+  if (!storeConfigured()) return { file: EMPTY_CLICKS, etag: null };
+  const { value, etag } = await readJson(`whatsapp-clicks-${brand}.json`);
+  return { file: value === null ? EMPTY_CLICKS : parseClickFile(value), etag };
+}
+
+export function saveWhatsAppClicks(brand: string, file: ClickFile, etag: string | null): Promise<void> {
+  if (!BRAND.test(brand)) throw new Error(`whatsapp: "${brand}" is not a valid client name`);
+  return writeJson(`whatsapp-clicks-${brand}.json`, file, etag);
+}
+
+/** Which client each click code's first part belongs to. */
+export async function loadWhatsAppClickIndex(): Promise<{ file: ClickIndex; etag: string | null }> {
+  if (!storeConfigured()) return { file: EMPTY_CLICK_INDEX, etag: null };
+  const { value, etag } = await readJson('whatsapp-click-index.json');
+  return { file: value === null ? EMPTY_CLICK_INDEX : parseClickIndex(value), etag };
+}
+
+export function saveWhatsAppClickIndex(file: ClickIndex, etag: string | null): Promise<void> {
+  return writeJson('whatsapp-click-index.json', file, etag);
+}
+
+/** The files of a client's templates (lib/whatsapp-files.ts): a list, and the bytes of each under an id made by us. */
+function filesBrand(brand: string): string {
+  if (!BRAND.test(brand)) throw new Error(`whatsapp: "${brand}" is not a valid client name`);
+  return brand;
+}
+
+const storedFilePath = (brand: string, id: string): string => {
+  if (!/^[a-f0-9-]{36}$/.test(id)) throw new Error('whatsapp: not a file id');
+  return `whatsapp-files/${filesBrand(brand)}/${id}`;
+};
+
+export async function loadWhatsAppFiles(brand: string): Promise<{ file: FilesIndex; etag: string | null }> {
+  const path = `whatsapp-files-${filesBrand(brand)}.json`;
+  if (!storeConfigured()) return { file: EMPTY_FILES, etag: null };
+  const { value, etag } = await readJson(path);
+  return { file: value === null ? EMPTY_FILES : parseFilesIndex(value), etag };
+}
+
+export function saveWhatsAppFiles(brand: string, file: FilesIndex, etag: string | null): Promise<void> {
+  return writeJson(`whatsapp-files-${filesBrand(brand)}.json`, file, etag);
+}
+
+export async function saveWhatsAppFileBytes(brand: string, id: string, bytes: Uint8Array, mime: string): Promise<void> {
+  const path = storedFilePath(brand, id);
+  const dir = localDir();
+  if (dir) {
+    await mkdir(dirname(join(dir, path)), { recursive: true });
+    // The disk is shared with everything else on the server, so files stop being taken well before it fills.
+    const disk = await statfs(dir);
+    if (disk.bavail * disk.bsize - bytes.length < MIN_FREE_BYTES) throw new Error('not enough free disk space to keep another file');
+    await writeFile(join(dir, path), bytes, { mode: 0o600 });
+    return;
+  }
+  await put(path, Buffer.from(bytes), { access: 'private', contentType: mime, addRandomSuffix: false, allowOverwrite: false });
+}
+
+export async function loadWhatsAppFileBytes(brand: string, id: string): Promise<Uint8Array | null> {
+  const path = storedFilePath(brand, id);
+  const dir = localDir();
+  if (dir) {
+    return readFile(join(dir, path)).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return null;
+      throw error;
+    });
+  }
+  const result = await get(path, { access: 'private' });
+  return result && result.statusCode === 200 ? new Uint8Array(await new Response(result.stream).arrayBuffer()) : null;
+}
+
+export async function deleteWhatsAppFileBytes(brand: string, id: string): Promise<void> {
+  const path = storedFilePath(brand, id);
+  const dir = localDir();
+  if (dir) {
+    await rm(join(dir, path), { force: true });
+    return;
+  }
+  await del(path);
 }

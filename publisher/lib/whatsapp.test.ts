@@ -85,8 +85,33 @@ test('delivery updates are read, with the reason for a failure', () => {
   );
   assert.deepEqual(events.statuses, [
     { id: 'wamid.out', status: 'delivered', at: '2026-12-04T09:01:00.000Z', recipient: '919800000001', phoneNumberId: 'pn-1' },
-    { id: 'wamid.bad', status: 'failed', at: '2026-12-04T09:02:00.000Z', recipient: '919800000002', phoneNumberId: 'pn-1', error: 'Re-engagement message' },
+    { id: 'wamid.bad', status: 'failed', at: '2026-12-04T09:02:00.000Z', recipient: '919800000002', phoneNumberId: 'pn-1', error: 'Re-engagement message', errorCode: 131047 },
   ]);
+});
+
+test('a tap on a template button says which of our messages it answered, and a failed update keeps Meta\'s error number on the message', () => {
+  const events = parseWhatsAppWebhook(
+    post({
+      messages: [
+        { from: '919800000001', id: 'tap', timestamp: seconds('2026-12-04T09:00:00Z'), type: 'button', button: { text: 'Yes please', payload: 'Yes please' }, context: { from: '15550000000', id: 'wamid.campaign-1' } },
+        { from: '919800000001', id: 'plain', timestamp: seconds('2026-12-04T09:00:01Z'), type: 'text', text: { body: 'hi' } },
+      ],
+    }),
+    NOW,
+  );
+  assert.deepEqual(events.messages.map((m) => m.replyTo), ['wamid.campaign-1', undefined]);
+  const file: WhatsAppFile = { messages: [{ id: 'wamid.bad', direction: 'out', contact: '919800000002', type: 'template', text: 't', at: '2026-12-04T08:00:00.000Z', phoneNumberId: 'pn-1', status: 'sent' }] };
+  const failed = parseWhatsAppWebhook(post({ statuses: [{ id: 'wamid.bad', status: 'failed', timestamp: seconds('2026-12-04T09:02:00Z'), recipient_id: '919800000002', errors: [{ code: 131026, title: 'Message undeliverable' }] }] }), NOW);
+  const applied = applyEvents(applyEvents(file, events).file, failed).file;
+  assert.deepEqual([applied.messages.find((m) => m.id === 'wamid.bad')?.status, applied.messages.find((m) => m.id === 'wamid.bad')?.errorCode], ['failed', 131026]);
+  assert.equal(applied.messages.find((m) => m.id === 'tap')?.replyTo, 'wamid.campaign-1');
+  const again = parseWhatsAppFile(JSON.parse(JSON.stringify(applied)));
+  assert.deepEqual([again.messages.find((m) => m.id === 'wamid.bad')?.errorCode, again.messages.find((m) => m.id === 'tap')?.replyTo], [131026, 'wamid.campaign-1'], 'both survive being saved and read back');
+});
+
+test('a Meta refusal carries its number', () => {
+  assert.equal(new WhatsAppApiError('send template', JSON.stringify({ code: 131026, message: 'undeliverable' })).code, 131026);
+  assert.equal(new WhatsAppApiError('send template', 'plain words').code, null);
 });
 
 test('a campaign code is read from a prefilled message, whichever way it is typed', () => {

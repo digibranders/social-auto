@@ -41,6 +41,8 @@ export interface PendingConnect {
   expiresAt: string;
   /** Set when an existing connection is being reconnected. */
   connectionId?: string;
+  /** Where a product's customer goes afterwards, when the sign-in was started from a product's page (already checked against the product's registered addresses). */
+  returnUrl?: string;
 }
 
 export interface ConnectorsFile {
@@ -96,7 +98,7 @@ export function parseConnectorsFile(raw: unknown): ConnectorsFile {
   const pending: PendingConnect[] = [];
   for (const entry of waiting) {
     if (!isRecord(entry) || typeof entry['nonce'] !== 'string' || typeof entry['verifier'] !== 'string' || !isTime(entry['expiresAt'])) continue;
-    pending.push({ nonce: entry['nonce'], verifier: entry['verifier'], expiresAt: entry['expiresAt'], ...(typeof entry['connectionId'] === 'string' ? { connectionId: entry['connectionId'] } : {}) });
+    pending.push({ nonce: entry['nonce'], verifier: entry['verifier'], expiresAt: entry['expiresAt'], ...(typeof entry['connectionId'] === 'string' ? { connectionId: entry['connectionId'] } : {}), ...(typeof entry['returnUrl'] === 'string' ? { returnUrl: entry['returnUrl'] } : {}) });
   }
   return { connections: connections.slice(0, MAX_CONNECTIONS), pending: pending.slice(-MAX_PENDING) };
 }
@@ -166,8 +168,8 @@ export const replaceSecret = (file: ConnectorsFile, id: string, secret: string, 
 
 const alive = (pending: readonly PendingConnect[], now: number): PendingConnect[] => pending.filter((p) => Date.parse(p.expiresAt) > now);
 
-export function addPending(file: ConnectorsFile, input: { nonce: string; verifier: string; connectionId?: string | undefined }, now: number): ConnectorsFile {
-  const entry: PendingConnect = { nonce: input.nonce, verifier: input.verifier, expiresAt: new Date(now + PENDING_MS).toISOString(), ...(input.connectionId ? { connectionId: input.connectionId } : {}) };
+export function addPending(file: ConnectorsFile, input: { nonce: string; verifier: string; connectionId?: string | undefined; returnUrl?: string | undefined }, now: number): ConnectorsFile {
+  const entry: PendingConnect = { nonce: input.nonce, verifier: input.verifier, expiresAt: new Date(now + PENDING_MS).toISOString(), ...(input.connectionId ? { connectionId: input.connectionId } : {}), ...(input.returnUrl ? { returnUrl: input.returnUrl } : {}) };
   return { ...file, pending: [...alive(file.pending, now), entry].slice(-MAX_PENDING) };
 }
 

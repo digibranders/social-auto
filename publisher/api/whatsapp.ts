@@ -7,9 +7,14 @@
  * GET  /api/whatsapp?brand=x          That client's conversations, newest messages and campaign-code counts, its number, and the list of clients.
  * GET  /api/whatsapp?brand=x&check=1  The same, plus what Meta says about its number (name, quality rating, connected or not).
  * POST /api/whatsapp                  {"brand", "to": "919800000000", "text": "..."}  A free-form reply, only inside the customer's 24-hour window.
- *                                     {"brand", "action": "resolve" | "reopen", "contact", "by"}   Close or reopen a conversation.
- *                                     {"brand", "action": "assign", "contact", "assignee" (or null for nobody), "by"}
+ *                                     {"brand", "action": "sendTemplate", "to", "templateId", "params", "fallbacks"?}   An approved template to one person, window open or closed.
+ *                                     {"brand", "action": "resolve" | "reopen", "contact", "by", "note"? (resolve)}   Close or reopen a conversation.
+ *                                     {"brand", "action": "assign", "contact", "assignee" (or null for nobody), "note"?, "by"}
  *                                     {"brand", "action": "saveReply", "title", "text"}  /  {"action": "deleteReply", "id"}   That client's saved replies.
+ *                                     {"brand", "action": "markRead", "contact"}  /  {"action": "updateReply", "id", "title", "text"}
+ *                                     {"brand", "action": "releaseMember", "assignee", "by"}   A person left: their conversations are unassigned.
+ *                                     {"brand", "action": "setInboxSettings", "reopenToAgent"?, "pauseBot"?, "autoAssign"?, "agents"?}
+ *                                     multipart form: brand, to, file, caption?, by?   One file, only inside the 24-hour window.
  *                                     {"action": "setNumber", "brand", "phoneNumberId", "wabaId"?, "token"?}  /  {"action": "removeNumber", "brand"}
  */
 import { describeError, isAuthorized, json } from '../lib/http.js';
@@ -17,10 +22,13 @@ import { inTurn } from '../lib/in-turn.js';
 import { EditError } from '../lib/overrides.js';
 import { keepSent } from '../lib/whatsapp-keep.js';
 import { allBrands } from '../lib/clients.js';
+import { BLOCKED_MESSAGE } from '../lib/whatsapp-block-guard.js';
+import { addSent as countSent, capLeft, cleanOfferEnd, cleanSendMedia, CrmError, dailyCap, fillParams, hasStopped, isBlocked, templateById } from '../lib/whatsapp-crm.js';
+import { changeCrm } from './_crm/change-crm.js';
 import { parseKey } from '../lib/crypto.js';
 import { scheduleData } from '../lib/schedule-source.js';
 import { parseSchedule } from '../lib/schedule.js';
-import { loadClients, loadWhatsApp, loadWhatsAppNumbers, loadWhatsAppTeam, saveWhatsApp, saveWhatsAppNumbers, saveWhatsAppTeam, storeConfigured } from '../lib/store.js';
+import { loadClients, loadWhatsApp, loadWhatsAppCrm, loadWhatsAppNumbers, loadWhatsAppTeam, saveWhatsApp, saveWhatsAppNumbers, saveWhatsAppTeam, storeConfigured } from '../lib/store.js';
 import {
   BRAND,
   configFor,
@@ -33,27 +41,61 @@ import {
   UNASSIGNED,
   type NumbersFile,
 } from '../lib/whatsapp-numbers.js';
-import { addQuickReply, assignChat, deleteQuickReply, isResolved, reopenChat, resolveChat, TeamError, type TeamFile } from '../lib/whatsapp-team.js';
+import {
+  addQuickReply,
+  assignChat,
+  autoAssign,
+  deleteQuickReply,
+  effectiveAssignee,
+  handBack,
+  humanHasTakenOver,
+  takeOver,
+  inboxSettingsOf,
+  isResolved,
+  markRead,
+  recordHumanReply,
+  releaseMember,
+  reopenChat,
+  resolveChat,
+  setInboxSettings,
+  TeamError,
+  unreadCount,
+  updateQuickReply,
+  type TeamFile,
+} from '../lib/whatsapp-team.js';
 import {
   addSent,
   conversations,
   describeNumber,
+  fileKindOf,
   isSendableNumber,
   isTokenError,
   leadCounts,
+  MAX_CAPTION_LENGTH,
+  MAX_SEND_VIDEO_BYTES,
   MAX_TEXT_LENGTH,
+  sendFreeForm,
+  sendTemplate,
   sendText,
   TOKEN_EXPIRED_MESSAGE,
+  uploadMedia,
   WHATSAPP_TURN,
   whatsappConfig,
   windowLeftMs,
   type NumberInfo,
   type WhatsAppConfig,
   type WhatsAppFile,
+  withSavedNames,
 } from '../lib/whatsapp.js';
+import { renderTemplate } from '../lib/whatsapp-template-shape.js';
+import { maxBytesFor, resolveMedia, tooBigWords } from '../lib/whatsapp-files.js';
+import { sequencePlaces, type SequencePlace } from '../lib/whatsapp-sequences.js';
 
 const MAX_BODY_BYTES = 16 * 1024;
+/** A file and its form around it. */
+const MAX_FILE_BODY_BYTES = MAX_SEND_VIDEO_BYTES + 64 * 1024;
 const MESSAGES_SHOWN = 300;
+const MAX_PARAM_LENGTH = 1024;
 /** The queue the team file's read-change-save waits in, apart from the messages' own. */
 const TEAM_TURN = 'whatsapp:team';
 const NUMBERS_TURN = 'whatsapp:numbers';
@@ -81,52 +123,172 @@ function configOf(brand: string, numbers: NumbersFile): WhatsAppConfig | null {
   return entry ? configFor(entry, parseKey(process.env['CHANNEL_KEY'])) : null;
 }
 
-const TEAM_ACTIONS = ['resolve', 'reopen', 'assign', 'saveReply', 'deleteReply'] as const;
+const TEAM_ACTIONS = ['resolve', 'reopen', 'assign', 'takeOver', 'handBack', 'markRead', 'saveReply', 'updateReply', 'deleteReply', 'releaseMember', 'setInboxSettings'] as const;
+/** The actions about one conversation, which must be one this client has. */
+const CONVERSATION_ACTIONS: ReadonlySet<string> = new Set(['resolve', 'reopen', 'assign', 'takeOver', 'handBack', 'markRead']);
 type TeamAction = (typeof TEAM_ACTIONS)[number];
 const isTeamAction = (value: string): value is TeamAction => (TEAM_ACTIONS as readonly string[]).includes(value);
 
 function applyTeamAction(action: TeamAction, team: TeamFile, body: Record<string, unknown>, now: number): { team: TeamFile; extra: Record<string, unknown> } {
   switch (action) {
     case 'resolve':
-      return { team: resolveChat(team, body['contact'], body['by'], now), extra: {} };
+      return { team: resolveChat(team, body['contact'], body['by'], now, body['note']), extra: {} };
     case 'reopen':
       return { team: reopenChat(team, body['contact'], body['by'], now), extra: {} };
     case 'assign':
-      return { team: assignChat(team, body['contact'], body['assignee'] ?? null, body['by'], now), extra: {} };
+      return { team: assignChat(team, body['contact'], body['assignee'] ?? null, body['by'], now, body['note']), extra: {} };
+    case 'takeOver':
+      return { team: takeOver(team, body['contact'], body['by'], now), extra: {} };
+    case 'handBack':
+      return { team: handBack(team, body['contact'], body['by'], now), extra: {} };
     case 'saveReply': {
       const added = addQuickReply(team, body['title'], body['text']);
       return { team: added.team, extra: { reply: added.reply } };
     }
     case 'deleteReply':
       return { team: deleteQuickReply(team, body['id']), extra: {} };
+    case 'updateReply':
+      return { team: updateQuickReply(team, body['id'], body['title'], body['text']), extra: {} };
+    case 'markRead':
+      return { team: markRead(team, body['contact'], now), extra: {} };
+    case 'releaseMember':
+      return { team: releaseMember(team, body['assignee'], body['by'], now), extra: {} };
+    case 'setInboxSettings':
+      return { team: setInboxSettings(team, body, now), extra: {} };
   }
+}
+
+/** One read-change-save of a scope's team file, waiting its turn and trying again when another save won. A change that changes nothing is not saved. */
+export function changeTeamFile<T>(brand: string, change: (file: TeamFile) => { team: TeamFile; extra: T }): Promise<{ team: TeamFile; extra: T }> {
+  return inTurn(`${TEAM_TURN}:${brand}`, async () => {
+    for (let attempt = 1; ; attempt++) {
+      const { file, etag } = await loadWhatsAppTeam(teamScope(brand));
+      const changed = change(file);
+      if (changed.team === file) return changed;
+      try {
+        await saveWhatsAppTeam(teamScope(brand), changed.team, etag);
+        return changed;
+      } catch (error) {
+        if (error instanceof EditError && error.code === 'CONFLICT' && attempt < 4) continue;
+        throw error;
+      }
+    }
+  });
 }
 
 /** Resolve, reopen, assign and the saved replies: the team's own bookkeeping. Nothing here is sent to a customer. */
 async function changeTeam(action: TeamAction, brand: string, body: Record<string, unknown>, now: number): Promise<Response> {
   try {
-    if (action === 'resolve' || action === 'reopen' || action === 'assign') {
+    if (CONVERSATION_ACTIONS.has(action)) {
       const [{ file }, { file: numbers }] = await Promise.all([loadWhatsApp(), loadWhatsAppNumbers()]);
       if (!scopeMessages(file, numbers, brand).messages.some((m) => m.contact === body['contact'])) throw new TeamError('There is no such conversation.', 404);
     }
-    const extra = await inTurn(`${TEAM_TURN}:${brand}`, async () => {
-      for (let attempt = 1; ; attempt++) {
-        const { file, etag } = await loadWhatsAppTeam(teamScope(brand));
-        const changed = applyTeamAction(action, file, body, now);
-        try {
-          await saveWhatsAppTeam(teamScope(brand), changed.team, etag);
-          return changed.extra;
-        } catch (error) {
-          if (error instanceof EditError && error.code === 'CONFLICT' && attempt < 4) continue;
-          throw error;
-        }
-      }
-    });
+    const { extra } = await changeTeamFile(brand, (file) => applyTeamAction(action, file, body, now));
     return json(200, { ok: true, ...extra });
   } catch (error) {
     if (error instanceof TeamError) return json(error.status, { error: error.message });
     console.error(`whatsapp: ${action} failed: ${describeError(error)}`);
     return json(500, { error: 'The change could not be saved.' });
+  }
+}
+
+/**
+ * A person sent something from the inbox (`by` says who): the bot steps back and an unassigned conversation becomes theirs.
+ * The message has gone by now, so a note that cannot be saved is only logged.
+ */
+async function notePersonSent(brand: string, contact: string, by: unknown, now: number, lastInboundAt: string | null): Promise<void> {
+  if (typeof by !== 'string' || by === '') return;
+  await changeTeamFile(brand, (file) => ({ team: recordHumanReply(file, contact, by, now, lastInboundAt), extra: null })).catch((error: unknown) =>
+    console.error(`whatsapp: could not note a reply of ${brand}: ${describeError(error)}`),
+  );
+}
+
+const lastInboundOf = (file: WhatsAppFile, contact: string): string | null => file.messages.reduce<string | null>((latest, m) => (m.direction === 'in' && m.contact === contact && (latest === null || m.at > latest) ? m.at : latest), null);
+
+/** One file from the inbox: uploaded to Meta, then sent with its caption. Only inside the 24-hour window, like a written reply. */
+async function sendFile(request: Request): Promise<Response> {
+  if (Number(request.headers.get('content-length') ?? 0) > MAX_FILE_BODY_BYTES) return json(413, { error: 'A video can be at most 16 MB.' });
+  const form = await request.formData().catch(() => null);
+  const file = form?.get('file');
+  if (!form || !(file instanceof File) || file.size === 0) return json(400, { error: 'Choose a file to send.' });
+  const scope = await readScope(form.get('brand') ?? UNASSIGNED);
+  if (scope instanceof Response) return scope;
+  const to = String(form.get('to') ?? '').trim();
+  const caption = String(form.get('caption') ?? '').trim();
+  const kind = fileKindOf(file.type);
+  if (!isSendableNumber(to)) return json(400, { error: 'The number must be digits only with the country code, such as 919800000000.' });
+  if (!kind) return json(400, { error: 'WhatsApp does not take this kind of file. Send a JPG or PNG picture, an MP4 video, a sound, a PDF or an office document.' });
+  if (file.size > maxBytesFor(file.type)) return json(413, { error: tooBigWords(file.type) });
+  if (caption.length > MAX_CAPTION_LENGTH) return json(400, { error: `Words with a file can be at most ${MAX_CAPTION_LENGTH} characters.` });
+
+  const now = Date.now();
+  const [{ file: kept }, { file: numbers }] = await Promise.all([loadWhatsApp(), loadWhatsAppNumbers()]);
+  const config = safeConfig(scope.brand, numbers);
+  if (!config) return json(503, { error: 'WhatsApp is not set up for this client: its number or access token is missing.' });
+  const scoped: WhatsAppFile = { messages: kept.messages.filter((m) => m.phoneNumberId === config.phoneNumberId) };
+  if (windowLeftMs(scoped, to, now) <= 0) return json(409, { error: 'WhatsApp only allows a file for 24 hours after the customer writes.', code: 'WINDOW_CLOSED' });
+
+  const name = file.name.slice(0, 200) || 'file';
+  const words = kind === 'audio' ? '' : caption;
+  let id: string;
+  let mediaId: string;
+  try {
+    mediaId = await uploadMedia(config, file, name);
+    id = await sendFreeForm(config, to, 'send file', { type: kind, [kind]: { id: mediaId, ...(words ? { caption: words } : {}), ...(kind === 'document' ? { filename: name } : {}) } });
+  } catch (error) {
+    if (error instanceof CrmError) return json(error.status, { error: error.message });
+    if (isTokenError(error)) return json(409, { error: TOKEN_EXPIRED_MESSAGE });
+    console.error(`whatsapp: send file failed: ${describeError(error)}`);
+    return json(502, { error: 'WhatsApp did not accept the file. Try again, or try a smaller or different file.' });
+  }
+  await keepSent({ id, direction: 'out', contact: to, type: kind, text: words ? `[${kind}] ${words}` : `[${kind}]`, at: new Date(now).toISOString(), phoneNumberId: config.phoneNumberId, status: 'sent', media: { id: mediaId, mime: file.type, name } });
+  await notePersonSent(scope.brand, to, form.get('by'), now, lastInboundOf(scoped, to));
+  return json(200, { ok: true, id });
+}
+
+/**
+ * Sends one approved template to one person from the chat: the way to reach someone whose 24-hour window has closed. The rules of a
+ * campaign hold: nobody who sent STOP or said no, a marketing template only to someone who agreed, and within the daily limit.
+ */
+async function sendApprovedTemplate(brand: string, body: Record<string, unknown>, now: number): Promise<Response> {
+  const to = typeof body['to'] === 'string' ? body['to'].trim() : '';
+  if (!isSendableNumber(to)) return json(400, { error: 'The number must be digits only with the country code, such as 919800000000.' });
+  const values = body['params'] ?? [];
+  const backups = body['fallbacks'] ?? {};
+  if (!Array.isArray(values) || !values.every((v): v is string => typeof v === 'string' && v.length <= MAX_PARAM_LENGTH)) return json(400, { error: `Each value can be at most ${MAX_PARAM_LENGTH} characters.` });
+  if (typeof backups !== 'object' || backups === null || Array.isArray(backups) || !Object.values(backups).every((v) => typeof v === 'string' && v.length <= 100)) return json(400, { error: 'Each backup word can be at most 100 characters.' });
+  if (brand === UNASSIGNED) return json(400, { error: 'Pick a client first.' });
+  try {
+    const [{ file: numbers }, { file: crm }] = await Promise.all([loadWhatsAppNumbers(), loadWhatsAppCrm(brand)]);
+    const config = safeConfig(brand, numbers);
+    if (!config) return json(503, { error: 'WhatsApp is not set up for this client: its number or access token is missing.' });
+    const template = templateById(crm, body['templateId']);
+    if (template.status !== 'approved') return json(409, { error: 'Only a template WhatsApp has approved can be sent.' });
+    if (template.unsendable) return json(409, { error: `That template cannot be sent from here. ${template.unsendable}` });
+    const contact = crm.contacts.find((c) => c.phone === to);
+    if (isBlocked(crm, to)) return json(409, { error: BLOCKED_MESSAGE });
+    if (hasStopped(crm, to) || contact?.optIn === 'no') return json(409, { error: 'This person asked not to be messaged, so nothing was sent.' });
+    if (template.category === 'MARKETING' && contact?.optIn !== 'yes') return json(409, { error: 'A marketing template goes only to someone who agreed. Mark them as agreed in Contacts, or choose a utility template.' });
+    const cap = dailyCap(process.env, crm.metaLimit);
+    if (capLeft(crm, cap, now) <= 0) return json(429, { error: `Today's limit of ${cap} messages is reached. Try again tomorrow.` });
+    const person = contact ?? { id: 'chat', phone: to, groups: [], optIn: 'unknown' as const, source: 'manual' as const, createdAt: new Date(now).toISOString() };
+    const media = await resolveMedia(config, brand, cleanSendMedia(body['media']), now);
+    const offerEndsAt = template.offer?.expires ? cleanOfferEnd(body['offerEndsAt']) : undefined;
+    const extras = { media, ...(offerEndsAt === undefined ? {} : { offerEndsAt }) };
+    const params = fillParams(template, values, person, backups as Record<string, string>, extras, now);
+    const id = await sendTemplate(config, to, template.name, template.language, params, template, extras);
+    const words = `[template: ${template.name}] ${renderTemplate(template, params)}`;
+    await keepSent({ id, direction: 'out', contact: to, type: 'template', text: words, at: new Date(now).toISOString(), phoneNumberId: config.phoneNumberId, status: 'sent' });
+    // The message has gone: a count that cannot be saved is logged, never reported as a failed send.
+    await changeCrm(brand, (current) => ({ crm: countSent(current, 1, now), extra: null })).catch((error: unknown) => console.error(`whatsapp: could not count a template of ${brand}: ${describeError(error)}`));
+    const messages = await loadWhatsApp();
+    await notePersonSent(brand, to, body['by'], now, lastInboundOf(messages.file, to));
+    return json(200, { ok: true, id });
+  } catch (error) {
+    if (error instanceof CrmError) return json(error.status, { error: error.message });
+    if (isTokenError(error)) return json(409, { error: TOKEN_EXPIRED_MESSAGE });
+    console.error(`whatsapp: sendTemplate failed: ${describeError(error)}`);
+    return json(502, { error: 'WhatsApp did not accept the message. Try again, and check the template if it keeps failing.' });
   }
 }
 
@@ -216,6 +378,23 @@ export async function GET(request: Request): Promise<Response> {
     knownBrands(),
   ]);
   const scoped = scopeMessages(file, numbers, scope.brand);
+  const listed = conversations(scoped, now);
+  const byContact = new Map<string, WhatsAppFile['messages']>();
+  for (const m of scoped.messages) byContact.set(m.contact, [...(byContact.get(m.contact) ?? []), m]);
+  // New conversations are shared out when the inbox is read. A save that fails leaves them unassigned until the next read.
+  const firstInbound = listed.map((c) => ({ contact: c.contact, firstInboundAt: byContact.get(c.contact)?.find((m) => m.direction === 'in')?.at ?? null })).reverse();
+  const shared = autoAssign(team, firstInbound, now) === team
+    ? team
+    : await changeTeamFile(scope.brand, (current) => ({ team: autoAssign(current, firstInbound, now), extra: null })).then(
+        (done) => done.team,
+        (error: unknown) => {
+          console.error(`whatsapp: could not share out the conversations of ${scope.brand}: ${describeError(error)}`);
+          return team;
+        },
+      );
+  const wanted = url.searchParams.get('contact');
+  const book = scope.brand === UNASSIGNED ? null : (await loadWhatsAppCrm(scope.brand)).file;
+  const inSequence = book === null ? new Map<string, SequencePlace>() : sequencePlaces(book);
 
   let number: NumberInfo | null = null;
   let numberError: string | null = null;
@@ -244,13 +423,20 @@ export async function GET(request: Request): Promise<Response> {
     clientNumber: publicNumbers(numbers).find((n) => n.brand === scope.brand) ?? null,
     clients,
     unassigned: loose,
-    conversations: conversations(scoped, now).map((c) => ({
+    conversations: withSavedNames(listed, book?.contacts ?? []).map((c) => ({
       ...c,
-      status: isResolved(team.chats[c.contact], c.lastInboundAt) ? 'resolved' : 'open',
-      assignee: team.chats[c.contact]?.assignee ?? null,
+      status: isResolved(shared.chats[c.contact], c.lastInboundAt) ? 'resolved' : 'open',
+      assignee: effectiveAssignee(shared, c.contact, c.lastInboundAt),
+      unread: unreadCount(byContact.get(c.contact) ?? [], shared.chats[c.contact]),
+      events: shared.chats[c.contact]?.events ?? [],
+      // Whether automatic replies stay quiet for this person now.
+      botPaused: effectiveAssignee(shared, c.contact, c.lastInboundAt) !== null || humanHasTakenOver(shared, c.contact),
+      ...(inSequence.has(c.contact) ? { sequence: inSequence.get(c.contact) } : {}),
     })),
-    quickReplies: team.quickReplies,
-    messages: scoped.messages.slice(-MESSAGES_SHOWN),
+    quickReplies: shared.quickReplies,
+    inbox: inboxSettingsOf(shared),
+    // One person's messages are all that is kept of them; picking them out after cutting the list would leave an older chat empty.
+    messages: wanted === null ? scoped.messages.slice(-MESSAGES_SHOWN) : (byContact.get(wanted) ?? []),
     leads: leadCounts(scoped),
   });
 }
@@ -258,6 +444,7 @@ export async function GET(request: Request): Promise<Response> {
 export async function POST(request: Request): Promise<Response> {
   const refused = denied(request);
   if (refused) return refused;
+  if (request.headers.get('content-type')?.startsWith('multipart/form-data')) return sendFile(request);
   if (Number(request.headers.get('content-length') ?? 0) > MAX_BODY_BYTES) return json(413, { error: 'request too large' });
 
   const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
@@ -266,6 +453,7 @@ export async function POST(request: Request): Promise<Response> {
 
   const scope = await readScope(body?.['brand'] ?? UNASSIGNED);
   if (scope instanceof Response) return scope;
+  if (action === 'sendTemplate') return sendApprovedTemplate(scope.brand, body ?? {}, Date.now());
   if (action !== 'send') {
     if (!isTeamAction(action)) return json(400, { error: 'That action is not known.' });
     return changeTeam(action, scope.brand, body ?? {}, Date.now());
@@ -289,11 +477,13 @@ export async function POST(request: Request): Promise<Response> {
   try {
     id = await sendText(config, to, text);
   } catch (error) {
+    if (error instanceof CrmError) return json(error.status, { error: error.message });
     if (isTokenError(error)) return json(409, { error: TOKEN_EXPIRED_MESSAGE });
     console.error(`whatsapp: send failed: ${describeError(error)}`);
     return json(502, { error: 'WhatsApp did not accept the message. Try again, and check the access token if it keeps failing.' });
   }
 
   await keepSent({ id, direction: 'out', contact: to, type: 'text', text, at: new Date(now).toISOString(), phoneNumberId: config.phoneNumberId, status: 'sent' });
+  await notePersonSent(scope.brand, to, body?.['by'], now, lastInboundOf(scoped, to));
   return json(200, { ok: true, id });
 }

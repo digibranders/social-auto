@@ -12,10 +12,11 @@ test('a Meta template is read with its words, and one we cannot fill says why', 
   const plain = readMetaTemplate(raw('plain', { components: [{ type: 'HEADER', format: 'TEXT', text: 'Order' }, body('Hi {{1}}.', ['Asha']), { type: 'FOOTER', text: 'Shop' }, { type: 'BUTTONS', buttons: [{ type: 'QUICK_REPLY', text: 'Yes' }, { type: 'URL', text: 'Site', url: 'https://example.com' }] }] }));
   assert.deepEqual([plain?.body, plain?.examples, plain?.footer, plain?.buttons, plain?.category, plain?.unsendable], ['Hi {{1}}.', ['Asha'], 'Shop', ['Yes'], 'UTILITY', undefined]);
   const why = (components: unknown[]) => readMetaTemplate(raw('x', { components }))?.unsendable;
-  assert.match(why([{ type: 'HEADER', format: 'IMAGE' }, body('Hi.')]) ?? '', /picture, video or file/);
-  assert.match(why([body('Hi.'), { type: 'CAROUSEL', cards: [] }]) ?? '', /cards or an offer/);
-  assert.match(why([body('Hi.'), { type: 'BUTTONS', buttons: [{ type: 'URL', text: 'Track', url: 'https://example.com/{{1}}' }] }]) ?? '', /button/);
-  assert.match(why([body('Hi {{first_name}}.')]) ?? '', /named blanks/);
+  assert.equal(readMetaTemplate(raw('x', { components: [{ type: 'HEADER', format: 'IMAGE' }, body('Hi.')] }))?.headerFormat, 'image');
+  assert.match(why([{ type: 'HEADER', format: 'LOCATION' }, body('Hi.')]) ?? '', /heading we cannot send/);
+  assert.match(why([body('Hi.'), { type: 'CAROUSEL', cards: [] }]) ?? '', /cards we cannot send/);
+  assert.match(why([body('Hi.'), { type: 'BUTTONS', buttons: [{ type: 'FLOW', text: 'Book' }] }]) ?? '', /button/);
+  assert.match(why([body('Hi {{First Name}}.')]) ?? '', /blanks/);
   assert.equal(readMetaTemplate(raw('x', { components: [] }))?.body, undefined);
 });
 
@@ -32,19 +33,19 @@ test('templates already on Meta are brought in once; sign-in codes and drafts of
   const meta = [
     readMetaTemplate(raw('mine'))!,
     readMetaTemplate(raw('hello_world'))!,
-    readMetaTemplate(raw('with_picture', { category: 'MARKETING', components: [{ type: 'HEADER', format: 'IMAGE' }, body('Look.')] }))!,
+    readMetaTemplate(raw('with_place', { category: 'MARKETING', components: [{ type: 'HEADER', format: 'LOCATION' }, body('Look.')] }))!,
     readMetaTemplate(raw('code', { category: 'AUTHENTICATION' }))!,
   ];
   const done = importMetaTemplates(mine, meta, NOW);
   assert.equal(done.added, 2);
-  assert.deepEqual(done.crm.templates.map((t) => [t.name, t.status, Boolean(t.unsendable)]), [['mine', 'draft', false], ['hello_world', 'approved', false], ['with_picture', 'approved', true]]);
+  assert.deepEqual(done.crm.templates.map((t) => [t.name, t.status, Boolean(t.unsendable)]), [['mine', 'draft', false], ['hello_world', 'approved', false], ['with_place', 'approved', true]]);
   assert.equal(importMetaTemplates(done.crm, meta, NOW).added, 0);
   const kept = parseCrmFile(JSON.parse(JSON.stringify(done.crm)));
   assert.equal(kept.templates[2]?.unsendable, done.crm.templates[2]?.unsendable, 'it survives saving and reading');
 });
 
 test('a template we cannot fill is refused for campaigns and sequences', () => {
-  const done = importMetaTemplates(addGroup(EMPTY_CRM, 'all'), [readMetaTemplate(raw('with_picture', { components: [{ type: 'HEADER', format: 'IMAGE' }, body('Look.')] }))!], NOW);
+  const done = importMetaTemplates(addGroup(EMPTY_CRM, 'all'), [readMetaTemplate(raw('with_place', { components: [{ type: 'HEADER', format: 'LOCATION' }, body('Look.')] }))!], NOW);
   const id = done.crm.templates[0]!.id;
   assert.throws(() => createCampaign(done.crm, { name: 'C', templateId: id, params: [] }, NOW), /cannot be sent from here/);
   assert.throws(() => createSequence(done.crm, { name: 'S', group: 'all', steps: [{ delayHours: 0, templateId: id, params: [] }] }), /cannot be sent from here/);
@@ -80,7 +81,7 @@ test('asking about the number also gets its limit and the account standing, and 
 
 test('the templates are asked for with their category and parts', async () => {
   const meta = mock.method(globalThis, 'fetch', async (input: string | URL | Request) => {
-    assert.match(decodeURIComponent(String(input)), /fields=name,language,status,rejected_reason,category,components/);
+    assert.match(decodeURIComponent(String(input)), /fields=id,name,language,status,rejected_reason,category,components/);
     return Response.json({ data: [raw('hello_world')] });
   });
   try {

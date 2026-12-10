@@ -2,7 +2,11 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   addContact,
+  addContactsToGroup,
   advanceEnrollment,
+  audienceCount,
+  fillFields,
+  stopContact,
   applyMetaStatuses,
   createCampaign,
   createFlow,
@@ -71,7 +75,7 @@ test('a contact can be changed, and removing a group removes it from its contact
   assert.deepEqual(deleteGroup(crm, 'vip').contacts[0]?.groups, []);
 });
 
-const approved = (crm: CrmFile, name = 'spring_offer', body = 'Hi {{1}}, our offer ends {{2}}'): { crm: CrmFile; id: string } => {
+const approved = (crm: CrmFile, name = 'spring_offer', body = 'Hi {{1}}, our offer ends {{2}}.'): { crm: CrmFile; id: string } => {
   const made = createTemplate(crm, { name, body, examples: ['Asha', 'Friday'] }, NOW);
   return { crm: setTemplateStatus(made.crm, made.template.id, 'approved'), id: made.template.id };
 };
@@ -169,12 +173,12 @@ test('a saved document reads back as written, and a damaged one is refused with 
   assert.throws(() => parseCrmFile([]), /must be an object/);
 });
 
-test('a template can carry a footer and up to three distinct short buttons', async () => {
+test('a template can carry a footer and up to ten distinct short buttons', async () => {
   const { createTemplate, cleanEventsUrl, createLink, linkTarget, dueCampaigns, createCampaign: make } = await import('./whatsapp-crm.ts');
   const made = createTemplate(EMPTY_CRM, { name: 'with_extras', body: 'Hello', examples: [], footer: 'Reply STOP to opt out', buttons: ['Yes', 'No'] }, NOW);
   assert.deepEqual([made.template.footer, made.template.buttons], ['Reply STOP to opt out', ['Yes', 'No']]);
   assert.deepEqual(parseCrmFile(JSON.parse(JSON.stringify(made.crm))), made.crm);
-  refused(() => createTemplate(EMPTY_CRM, { name: 'x_one', body: 'Hello', buttons: ['a', 'b', 'c', 'd'] }, NOW));
+  refused(() => createTemplate(EMPTY_CRM, { name: 'x_one', body: 'Hello', buttons: Array.from({ length: 11 }, (_, i) => `b${i}`) }, NOW));
   refused(() => createTemplate(EMPTY_CRM, { name: 'x_one', body: 'Hello', buttons: ['Yes', 'yes'] }, NOW));
   refused(() => createTemplate(EMPTY_CRM, { name: 'x_one', body: 'Hello', buttons: ['y'.repeat(26)] }, NOW));
   refused(() => createTemplate(EMPTY_CRM, { name: 'x_one', body: 'Hello', footer: 'f'.repeat(61) }, NOW));
@@ -313,4 +317,140 @@ test('the day count survives saving and reading the document, and a broken one i
   assert.deepEqual(parseCrmFile(JSON.parse(JSON.stringify(crm))).usage, { day: '2026-12-04', sent: 7 });
   assert.equal(parseCrmFile({ ...EMPTY_CRM, usage: { day: 'today', sent: 3 } }).usage, undefined);
   assert.equal(parseCrmFile({ ...EMPTY_CRM, usage: { day: '2026-12-04', sent: -1 } }).usage, undefined);
+});
+
+const person = (phone: string, name?: string) => ({ phone, ...(name ? { name } : {}) });
+
+test('field tokens become the first name, the rest of the name and the number, and a missing value takes its backup text', () => {
+  assert.deepEqual(fillFields('Hi $first_name $last_name, $phone_number', person('919800000001', 'Asha Rao Iyer')), { text: 'Hi Asha Rao Iyer, 919800000001', missing: [] });
+  assert.deepEqual(fillFields('$first_name', person('919800000001', 'Asha')), { text: 'Asha', missing: [] });
+  assert.deepEqual(fillFields('Hi $first_name', person('919800000001'), { first_name: 'friend' }), { text: 'Hi friend', missing: [] });
+  assert.deepEqual(fillFields('Hi $first_name$last_name', person('919800000001', 'Asha'), { last_name: '' }).missing, ['last_name'], 'an empty backup is no backup');
+  assert.deepEqual(fillFields('$first_name', person('919800000001')), { text: '', missing: ['first_name'] });
+  assert.deepEqual(fillFields('{name} / $first_name', person('919800000001', 'Asha Rao')), { text: 'Asha / Asha', missing: [] }, 'the older {name} still works');
+  assert.deepEqual(fillFields('{name}', person('919800000001')), { text: 'there', missing: [] });
+  assert.deepEqual(fillFields('$first_names costs $5', person('919800000001', 'Asha')), { text: '$first_names costs $5', missing: [] }, 'only the three fields are tokens');
+  assert.deepEqual(fillFields('{name}', person('919800000001', '$last_name Rao')), { text: '$last_name', missing: [] }, 'a name that looks like a token is not filled again');
+});
+
+test('a variable that ends up empty is refused with a clear sentence instead of being sent empty', () => {
+  const { crm, id } = approved(EMPTY_CRM);
+  const template = crm.templates.find((t) => t.id === id);
+  const contact = addContact(EMPTY_CRM, { phone: '919800000001' }, NOW).contacts[0];
+  if (!template || !contact) throw new Error('setup');
+  assert.throws(() => fillParams(template, ['$first_name', 'Friday'], contact), (e) => e instanceof CrmError && e.message === 'No value for $first_name and no backup text');
+  assert.throws(() => fillParams(template, ['$first_name $last_name', 'Friday'], contact), (e) => e instanceof CrmError && e.message === 'No value for $first_name and $last_name and no backup text');
+  assert.deepEqual(fillParams(template, ['$first_name', 'Friday'], contact, { first_name: 'friend' }), ['friend', 'Friday']);
+  assert.deepEqual(fillParams(template, ['Hi $first_name', '$phone_number'], contact), ['Hi', '919800000001'], 'a parameter with other words left is still sent');
+});
+
+test('a campaign can go to given numbers, which become contacts that have not answered, and the group is ignored', () => {
+  const { crm: base, id } = approved(EMPTY_CRM);
+  let crm = addContact(base, { phone: '919800000001', name: 'Asha', optIn: 'yes', groups: ['spring'] }, NOW);
+  const made = createCampaign(crm, { name: 'Exactly', templateId: id, group: 'spring', phones: ['919800000001', '919800000002', '919800000002'], params: ['x', 'y'] }, NOW);
+  assert.equal(made.campaign.group, null);
+  assert.deepEqual(made.campaign.phones, ['919800000001', '919800000002']);
+  assert.deepEqual(made.crm.contacts.map((c) => [c.phone, c.optIn, c.name]), [['919800000001', 'yes', 'Asha'], ['919800000002', 'unknown', undefined]], 'the new number is added, the known one is left as it was');
+  crm = made.crm;
+  const now = nextRecipients(crm, made.campaign);
+  assert.deepEqual([now.recipients.map((c) => c.phone), now.skipped], [['919800000001'], 1], 'by default only people who agreed are sent to');
+  assert.equal(audienceCount(crm, made.campaign), 2, 'for numbers it is the number of numbers');
+  refused(() => createCampaign(crm, { name: 'Bad', templateId: id, phones: ['12345'], params: ['x', 'y'] }, NOW));
+  refused(() => createCampaign(crm, { name: 'Bad', templateId: id, phones: ['+919800000003'], params: ['x', 'y'] }, NOW));
+  refused(() => createCampaign(crm, { name: 'Bad', templateId: id, phones: [919800000003], params: ['x', 'y'] }, NOW));
+  refused(() => createCampaign(crm, { name: 'Bad', templateId: id, phones: '919800000003', params: ['x', 'y'] }, NOW));
+  refused(() => createCampaign(crm, { name: 'Bad', templateId: id, phones: ['1'.repeat(16)], params: ['x', 'y'] }, NOW));
+  const none = createCampaign(crm, { name: 'No numbers', templateId: id, group: 'spring', phones: [], params: ['x', 'y'] }, NOW);
+  assert.deepEqual([none.campaign.group, none.campaign.phones], ['spring', undefined], 'an empty list means the group');
+});
+
+test('optedInOnly false also reaches people who have not answered, but never someone who said no or wrote STOP', () => {
+  const { crm: base, id } = approved(EMPTY_CRM);
+  let crm = base;
+  crm = addContact(crm, { phone: '919800000001', optIn: 'yes', groups: ['g'] }, NOW);
+  crm = addContact(crm, { phone: '919800000002', optIn: 'unknown', groups: ['g'] }, NOW);
+  crm = addContact(crm, { phone: '919800000003', optIn: 'no', groups: ['g'] }, NOW);
+  crm = addContact(crm, { phone: '919800000004', optIn: 'yes', groups: ['g'] }, NOW);
+  crm = stopContact(crm, '919800000004', NOW);
+  const strict = createCampaign(crm, { name: 'Strict', templateId: id, group: 'g', params: ['x', 'y'] }, NOW);
+  assert.equal(strict.campaign.optedInOnly, true);
+  assert.deepEqual([nextRecipients(strict.crm, strict.campaign).recipients.map((c) => c.phone), nextRecipients(strict.crm, strict.campaign).skipped, audienceCount(strict.crm, strict.campaign)], [['919800000001'], 3, 1]);
+  const open = createCampaign(crm, { name: 'Open', templateId: id, group: 'g', optedInOnly: false, params: ['x', 'y'] }, NOW);
+  assert.equal(open.campaign.optedInOnly, false);
+  const plan = nextRecipients(open.crm, open.campaign);
+  assert.deepEqual([plan.recipients.map((c) => c.phone), plan.skipped, audienceCount(open.crm, open.campaign)], [['919800000001', '919800000002'], 2, 2]);
+  refused(() => createCampaign(crm, { name: 'Bad', templateId: id, optedInOnly: 'yes', params: ['x', 'y'] }, NOW));
+  const typed = createCampaign(crm, { name: 'Numbers', templateId: id, optedInOnly: false, phones: ['919800000003', '919800000004'], params: ['x', 'y'] }, NOW);
+  assert.deepEqual(nextRecipients(typed.crm, typed.campaign).recipients, [], 'typing the number of someone who said no or wrote STOP does not reach them');
+  assert.equal(audienceCount(open.crm, { ...open.campaign, group: null }), 2, 'with no group it is everyone the rules allow');
+});
+
+test('backup texts are checked, kept on the campaign, and used when the campaign is sent', () => {
+  const { crm, id } = approved(EMPTY_CRM, 'one_var', 'Hi {{1}}.');
+  const made = createCampaign(crm, { name: 'Hello', templateId: id, params: ['$first_name'], fallbacks: { first_name: '  friend  ' } }, NOW);
+  assert.deepEqual(made.campaign.fallbacks, { first_name: 'friend' });
+  refused(() => createCampaign(crm, { name: 'Bad', templateId: id, params: ['x'], fallbacks: { first_name: '' } }, NOW));
+  refused(() => createCampaign(crm, { name: 'Bad', templateId: id, params: ['x'], fallbacks: { first_name: 'x'.repeat(101) } }, NOW));
+  refused(() => createCampaign(crm, { name: 'Bad', templateId: id, params: ['x'], fallbacks: { '$first_name': 'x' } }, NOW));
+  refused(() => createCampaign(crm, { name: 'Bad', templateId: id, params: ['x'], fallbacks: { first_name: 5 } }, NOW));
+  refused(() => createCampaign(crm, { name: 'Bad', templateId: id, params: ['x'], fallbacks: ['x'] }, NOW));
+  refused(() => createCampaign(crm, { name: 'Bad', templateId: id, params: ['x'], fallbacks: Object.fromEntries(Array.from({ length: 11 }, (_, i) => [`field_${i}`, 'x'])) }, NOW));
+  const ten = createCampaign(crm, { name: 'Ten', templateId: id, params: ['x'], fallbacks: Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`field_${i}`, 'x'])) }, NOW);
+  assert.equal(Object.keys(ten.campaign.fallbacks ?? {}).length, 10);
+  assert.equal(createCampaign(crm, { name: 'Plain', templateId: id, params: ['x'] }, NOW).campaign.fallbacks, undefined);
+  const template = made.crm.templates.find((t) => t.id === id);
+  if (!template) throw new Error('setup');
+  assert.deepEqual(fillParams(template, made.campaign.params, { id: 'c', phone: '919800000001', groups: [], optIn: 'yes', source: 'manual', createdAt: '2026-12-04T10:00:00.000Z' }, made.campaign.fallbacks), ['friend']);
+});
+
+test('the new campaign fields are saved and read back, and a campaign stored before them loads as it behaved', () => {
+  const { crm, id } = approved(EMPTY_CRM);
+  const made = createCampaign(crm, { name: 'New', templateId: id, phones: ['919800000001'], optedInOnly: false, fallbacks: { first_name: 'friend' }, params: ['x', 'y'] }, NOW);
+  const back = parseCrmFile(JSON.parse(JSON.stringify(made.crm)));
+  assert.deepEqual([back.campaigns[0]?.optedInOnly, back.campaigns[0]?.phones, back.campaigns[0]?.fallbacks], [false, ['919800000001'], { first_name: 'friend' }]);
+  const old = JSON.parse(JSON.stringify(made.crm)) as { campaigns: Array<Record<string, unknown>> };
+  for (const key of ['optedInOnly', 'phones', 'fallbacks']) delete old.campaigns[0]?.[key];
+  const loaded = parseCrmFile(old).campaigns[0];
+  assert.deepEqual([loaded?.optedInOnly, loaded?.phones, loaded?.fallbacks], [true, undefined, undefined]);
+  const withCode = parseCrmFile({ ...JSON.parse(JSON.stringify(made.crm)), campaigns: [{ ...old.campaigns[0], results: [{ phone: '919800000001', error: 'Meta did not accept this one', code: 131026 }, { phone: '919800000002', code: 'x' }] }] });
+  assert.deepEqual(withCode.campaigns[0]?.results, [{ phone: '919800000001', error: 'Meta did not accept this one', code: 131026 }, { phone: '919800000002' }]);
+});
+
+test('numbers are put into a group that is made when new, unknown numbers are skipped, and asking again changes nothing', () => {
+  let crm = addContact(EMPTY_CRM, { phone: '919800000001', groups: ['old'] }, NOW);
+  crm = addContact(crm, { phone: '919800000002' }, NOW);
+  const first = addContactsToGroup(crm, '  Winter list ', ['919800000001', '919800000002', '919800000009']);
+  assert.deepEqual([first.added, first.skipped], [2, 1]);
+  assert.deepEqual(first.crm.groups, ['old', 'Winter list']);
+  assert.deepEqual(first.crm.contacts.map((c) => c.groups), [['old', 'Winter list'], ['Winter list']]);
+  assert.equal(first.crm.contacts.length, 2, 'an unknown number is not made a contact');
+  const again = addContactsToGroup(first.crm, 'Winter list', ['919800000001', '919800000002', '919800000009']);
+  assert.deepEqual([again.added, again.skipped, again.crm], [2, 1, first.crm]);
+  refused(() => addContactsToGroup(crm, 'bad/name', ['919800000001']));
+  refused(() => addContactsToGroup(crm, '', ['919800000001']));
+  refused(() => addContactsToGroup(crm, 'x', []));
+  refused(() => addContactsToGroup(crm, 'x', undefined));
+  refused(() => addContactsToGroup(crm, 'x', ['12']));
+  let full = crm;
+  for (let i = 0; i < 49; i++) full = addContact(full, { phone: '919800000002', groups: [`g${i}`] }, NOW);
+  refused(() => addContactsToGroup(full, 'one more', ['919800000001']), 409);
+});
+
+test('a large campaign never sends to the same person twice, however many results it has recorded', () => {
+  let { crm, id } = approved(EMPTY_CRM);
+  const people = 700;
+  for (let i = 0; i < people; i++) crm = addContact(crm, { phone: `9197000${String(10000 + i)}`, groups: ['big'], optIn: 'yes' }, NOW);
+  const made = createCampaign(crm, { name: 'Big', templateId: id, group: 'big', params: ['{name}', 'Friday'] }, NOW);
+  let state = made.crm;
+  const reached: string[] = [];
+  for (let batch = 0; batch < people / CAMPAIGN_BATCH + 2; batch++) {
+    const campaign = state.campaigns[0];
+    if (!campaign) throw new Error('setup');
+    const next = nextRecipients(state, campaign);
+    if (next.recipients.length === 0) break;
+    reached.push(...next.recipients.map((c) => c.phone));
+    state = recordCampaign(state, campaign.id, next.recipients.map((c) => ({ phone: c.phone, messageId: `m-${c.phone}` })), next.skipped, next.remaining);
+  }
+  assert.deepEqual([reached.length, new Set(reached).size], [people, people]);
+  assert.deepEqual([state.campaigns[0]?.status, state.campaigns[0]?.sent, state.campaigns[0]?.results.length], ['done', people, people]);
 });
