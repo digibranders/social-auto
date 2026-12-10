@@ -5,7 +5,8 @@
  *   addHttpAuth {label, headerName, headerValue}     save a secret header for Web Request steps (encrypted; never shown again)
  *   renameConnection {id, label}
  *   removeConnection {id}                            refused, with the names of the flows, while a flow uses it
- *   googleSheetsConnectUrl {connectionId?}           the Google consent address (PKCE, signed state); connectionId reconnects that one
+ *   googleSheetsConnectUrl {connectionId?, returnUrl?}  the Google consent address (PKCE, signed state); connectionId reconnects that one; returnUrl (an https address
+ *                                                    the caller has already checked) is where the person goes afterwards instead of the dashboard
  *   createSheet {connectionId, title, headers[]}     a new spreadsheet with a header row, owned by the connected account
  *
  * The Google sign-in is finished by api/_connect/whatsapp-google.ts. A listing carries only id, kind, label, status, meta and the date;
@@ -155,9 +156,11 @@ export async function connectorAction(brand: string, action: ConnectorAction, bo
         if (!existing) throw new CrmError('That connection does not exist.', 404);
         connectionId = existing.id;
       }
+      const returnUrl = body['returnUrl'];
+      if (returnUrl !== undefined && (typeof returnUrl !== 'string' || returnUrl.length > 500 || !/^(https:\/\/|http:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/)[^\s]+$/.test(returnUrl))) throw new CrmError('The return address must be an https address (or one on this machine, while a product is being built).');
       const pkce = newPkce();
       const nonce = randomBytes(16).toString('hex');
-      await changeConnectors(brand, (file) => ({ file: addPending(file, { nonce, verifier: encrypt(pkce.verifier, key), connectionId }, now), extra: null }));
+      await changeConnectors(brand, (file) => ({ file: addPending(file, { nonce, verifier: encrypt(pkce.verifier, key), connectionId, returnUrl: typeof returnUrl === 'string' ? returnUrl : undefined }, now), extra: null }));
       return { url: sheetsAuthorizeUrl({ clientId: app.clientId, redirectUri: googleRedirectUri(origin), state: signState({ brand, nonce }, key, now), challenge: pkce.challenge }) };
     }
     case 'createSheet':

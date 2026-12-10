@@ -10,28 +10,15 @@ import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { join } from 'node:path';
+import { readRequest } from './body.js';
 import { contentTypeFor, publicFile } from './files.js';
-import { matchRoute } from './routes.js';
+import { matchRoute, SMALL_BODY_BYTES } from './routes.js';
 
 const PORT = Number(process.env['PORT'] ?? 4021);
 const HOST = process.env['HOST'] ?? '127.0.0.1';
 const PUBLIC_DIR = process.env['PUBLIC_DIR'] ?? join(import.meta.dirname, '..', 'public');
 /** The biggest request accepted: a 4 MB picture plus its wrapper. */
 const MAX_BODY_BYTES = 8 * 1024 * 1024;
-
-async function toRequest(req: IncomingMessage): Promise<Request | 'too-large'> {
-  const chunks: Buffer[] = [];
-  let size = 0;
-  for await (const chunk of req) {
-    size += (chunk as Buffer).length;
-    if (size > MAX_BODY_BYTES) return 'too-large';
-    chunks.push(chunk as Buffer);
-  }
-  const headers = new Headers();
-  for (const [name, value] of Object.entries(req.headers)) if (value !== undefined) headers.set(name, Array.isArray(value) ? value.join(', ') : value);
-  const hasBody = req.method !== 'GET' && req.method !== 'HEAD';
-  return new Request(`http://${req.headers.host ?? 'localhost'}${req.url}`, { method: req.method, headers, body: hasBody ? Buffer.concat(chunks) : undefined });
-}
 
 function end(res: ServerResponse, status: number, body?: string, headers: Record<string, string> = {}): void {
   res.writeHead(status, { 'X-Robots-Tag': 'noindex, nofollow, noarchive, noimageindex', 'Cache-Control': 'no-store', ...headers });
@@ -75,8 +62,17 @@ createServer(async (req, res) => {
     const match = matchRoute(req.method ?? 'GET', pathname);
     if (match.kind !== 'ok') return end(res, match.kind === 'not-found' ? 404 : 405);
 
-    const request = await toRequest(req);
-    if (request === 'too-large') return end(res, 413, '{"error":"request too large"}', { 'Content-Type': 'application/json' });
+    let limit = match.route.maxBodyBytes ?? MAX_BODY_BYTES;
+    if (match.route.mayBeLarge) {
+      const headers = new Headers();
+      for (const name of ['authorization', 'x-api-key']) {
+        const value = req.headers[name];
+        if (typeof value === 'string') headers.set(name, value);
+      }
+      if (!match.route.mayBeLarge(headers)) limit = SMALL_BODY_BYTES;
+    }
+    const request = await readRequest(req, limit);
+    if (request === 'too-large') return end(res, 413, '{"error":"request too large","code":"REQUEST_TOO_LARGE"}', { 'Content-Type': 'application/json', Connection: 'close' });
     await sendResponse(res, await (await match.route.load())(request));
   } catch (error) {
     console.error(error instanceof Error ? `${error.name}: ${error.message}` : String(error));

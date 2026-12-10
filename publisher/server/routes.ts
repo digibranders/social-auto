@@ -2,9 +2,30 @@
  * The publisher's addresses and which handler answers each. Shared by the production server (server/main.ts) and the
  * local test server (dev/server.ts). Handlers are loaded on first use.
  */
+import { isAuthorized } from '../lib/http.js';
+import { productOf } from '../lib/product-request.js';
+import { PUBLIC_SEND_MAX_BYTES } from '../lib/whatsapp-api-keys.js';
+import { MAX_VIDEO_BYTES } from '../lib/whatsapp-files.js';
+import { HOOK_MAX_BYTES } from '../lib/whatsapp-flow-hook.js';
+
 export type Handler = (request: Request) => Response | Promise<Response>;
 
-export const routes: Record<string, { method: string; load: () => Promise<Handler> } | undefined> = {
+export interface Route {
+  method: string;
+  load: () => Promise<Handler>;
+  /** The most the server reads for this address, where it differs from the server's own limit. */
+  maxBodyBytes?: number;
+  /** Asked before a byte of the body is read: whether this caller may send more than SMALL_BODY_BYTES. */
+  mayBeLarge?: (headers: Headers) => boolean;
+}
+
+/** All a caller without a valid key may send to an address that takes large files. */
+export const SMALL_BODY_BYTES = 512 * 1024;
+
+/** The WhatsApp addresses that take a file: a video of up to 16 MB with its form around it. */
+const WHATSAPP_MAX_BYTES = MAX_VIDEO_BYTES + 128 * 1024;
+
+export const routes: Record<string, Route | undefined> = {
   '/api/cron': { method: 'GET', load: () => import('../api/cron.js').then((m) => m.GET) },
   '/api/status': { method: 'GET', load: () => import('../api/status.js').then((m) => m.GET) },
   '/api/channels': { method: 'POST', load: () => import('../api/channels.js').then((m) => m.POST) },
@@ -22,7 +43,7 @@ export const routes: Record<string, { method: string; load: () => Promise<Handle
   '/api/v1/events': { method: 'GET', load: () => import('../api/_v1/events.js').then((m) => m.GET) },
   '/api/v1/analytics': { method: 'GET', load: () => import('../api/_v1/analytics.js').then((m) => m.GET) },
   '/api/v1/limits': { method: 'GET', load: () => import('../api/_v1/limits.js').then((m) => m.GET) },
-  '/api/v1/whatsapp': { method: 'ANY', load: async () => { const m = await import('../api/_v1/whatsapp.js'); return (request) => (request.method === 'POST' ? m.POST(request) : m.GET(request)); } },
+  '/api/v1/whatsapp': { method: 'ANY', maxBodyBytes: WHATSAPP_MAX_BYTES, mayBeLarge: (headers) => !(productOf(new Request('http://localhost', { headers })) instanceof Response), load: async () => { const m = await import('../api/_v1/whatsapp.js'); return (request) => (request.method === 'POST' ? m.POST(request) : m.GET(request)); } },
   '/api/v1/topics': { method: 'GET', load: () => import('../api/_v1/topics.js').then((m) => m.GET) },
   '/api/v1/workspaces/billing': { method: 'POST', load: () => import('../api/_v1/workspace-billing.js').then((m) => m.POST) },
   '/api/v1/workspaces/archive': { method: 'POST', load: () => import('../api/_v1/workspace-archive.js').then((m) => m.POST) },
@@ -70,6 +91,8 @@ export const routes: Record<string, { method: string; load: () => Promise<Handle
   },
   '/api/whatsapp': {
     method: 'ANY',
+    maxBodyBytes: WHATSAPP_MAX_BYTES,
+    mayBeLarge: (headers) => isAuthorized(new Request('http://localhost', { headers }), process.env['EDIT_SECRET']),
     load: async () => {
       const m = await import('../api/whatsapp.js');
       return (request) => (request.method === 'POST' ? m.POST(request) : m.GET(request));
@@ -82,6 +105,10 @@ export const routes: Record<string, { method: string; load: () => Promise<Handle
       return (request) => (request.method === 'POST' ? m.POST(request) : m.GET(request));
     },
   },
+  '/api/public/v1/messages/send': { method: 'POST', maxBodyBytes: PUBLIC_SEND_MAX_BYTES, load: () => import('../api/_public/whatsapp-send.js').then((m) => m.POST) },
+  '/api/public/v1/flows/hook': { method: 'POST', maxBodyBytes: HOOK_MAX_BYTES, load: () => import('../api/_public/whatsapp-flow-hook.js').then((m) => m.POST) },
+  // Public: the redirect behind a template's website button that counts clicks.
+  '/api/click': { method: 'ANY', maxBodyBytes: 1024, load: async () => { const m = await import('../api/_public/whatsapp-click.js'); return (request) => (request.method === 'GET' ? m.GET(request) : request.method === 'HEAD' ? m.HEAD(request) : new Response(null, { status: 405 })); } },
   '/api/whatsapp-media': { method: 'GET', load: () => import('../api/whatsapp-media.js').then((m) => m.GET) },
   '/api/whatsapp-google-callback': { method: 'GET', load: () => import('../api/_connect/whatsapp-google.js').then((m) => m.GET) },
   '/api/whatsapp-qr': { method: 'GET', load: () => import('../api/whatsapp-qr.js').then((m) => m.GET) },
@@ -106,7 +133,7 @@ export const routes: Record<string, { method: string; load: () => Promise<Handle
 };
 
 
-export type Match = { kind: 'ok'; route: NonNullable<(typeof routes)[string]> } | { kind: 'not-found' } | { kind: 'method-not-allowed' };
+export type Match = { kind: 'ok'; route: Route } | { kind: 'not-found' } | { kind: 'method-not-allowed' };
 
 /** The route for a request, or why there is none. */
 export function matchRoute(method: string, pathname: string): Match {

@@ -419,3 +419,15 @@ test('a web request to an address that is not allowed takes the failed exit, the
   await ok('brandbasket', { action: 'unpublishFlowGraph', id: flowId });
   await ok('brandbasket', { action: 'deleteFlowGraph', id: flowId });
 });
+
+test('a sign-in started with a return address ends there, with the result; one without it ends on the dashboard as before', async () => {
+  const { url } = await ok('brandbasket', { action: 'googleSheetsConnectUrl', returnUrl: 'https://app.example.test/social?tab=whatsapp' });
+  const back = await callbackOf(await consentFor(url));
+  assert.equal(back.headers.get('location'), 'https://app.example.test/social?tab=whatsapp&whatsappSheets=connected');
+  const plain = await ok('brandbasket', { action: 'googleSheetsConnectUrl' });
+  assert.match((await callbackOf(await consentFor(plain.url))).headers.get('location') ?? '', /^https:\/\/social\.example\.com\/#\/whatsapp\/connectors\/brandbasket\/connected$/);
+  const bad = await post('brandbasket', { action: 'googleSheetsConnectUrl', returnUrl: 'javascript:alert(1)' });
+  assert.equal(bad.status, 400);
+  assert.equal((await post('brandbasket', { action: 'googleSheetsConnectUrl', returnUrl: 'http://evil.example/x' })).status, 400, 'plain http only for this machine');
+  assert.equal((await post('brandbasket', { action: 'googleSheetsConnectUrl', returnUrl: 'http://127.0.0.1:3198/whatsapp/connectors' })).status, 200, 'a product may register its own machine while it is being built');
+});

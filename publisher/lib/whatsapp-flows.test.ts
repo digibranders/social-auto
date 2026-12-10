@@ -252,7 +252,7 @@ test('reading: unknown step types, dangling edges, bad ports, two edges from one
 test('ports: one per button, success and invalid for asks, true and false for conditions, none for end', () => {
   const ports = (type: string, config: Record<string, unknown> = {}) => portsOf({ type: type as never, config }).map((p) => p.id);
   assert.deepEqual(ports('sendButtons', { buttons: ['a', 'b'] }), ['btn0', 'btn1']);
-  assert.deepEqual(ports('askButtonOption', { buttons: ['a'] }), ['btn0', 'invalid']);
+  assert.deepEqual(ports('askButtonOption', { buttons: ['a'] }), ['btn0', 'other', 'invalid']);
   assert.deepEqual(ports('askEmail'), ['success', 'invalid']);
   assert.deepEqual(ports('condition'), ['true', 'false']);
   assert.deepEqual(ports('sendText'), ['next']);

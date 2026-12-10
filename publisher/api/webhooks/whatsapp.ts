@@ -9,6 +9,7 @@
  * (it retries for up to 7 days); a repeated post changes nothing, because messages are kept once by id.
  */
 import { timingSafeEqual } from 'node:crypto';
+import { keepCampaignDeliveries } from '../_crm/campaign-deliveries.js';
 import { verifyMetaSignature } from '../../lib/autodm.js';
 import { describeError, json } from '../../lib/http.js';
 import { inTurn } from '../../lib/in-turn.js';
@@ -16,7 +17,8 @@ import { EditError } from '../../lib/overrides.js';
 import { loadWhatsApp, saveWhatsApp, storeConfigured } from '../../lib/store.js';
 import { applyTemplateUpdates, onIncoming } from '../../lib/whatsapp-automation.js';
 import { loadWhatsAppNumbers } from '../../lib/store.js';
-import { applyEvents, parseTemplateUpdates, parseWhatsAppWebhook, WHATSAPP_TURN, type IncomingMessage } from '../../lib/whatsapp.js';
+import { notifyStatuses } from '../../lib/whatsapp-event-notify.js';
+import { applyEvents, parseTemplateUpdates, parseWhatsAppWebhook, WHATSAPP_TURN, type IncomingMessage, type WhatsAppFile } from '../../lib/whatsapp.js';
 
 const MAX_WEBHOOK_BYTES = 256 * 1024;
 const SAVE_TRIES = 4;
@@ -71,6 +73,7 @@ export async function POST(request: Request): Promise<Response> {
     // Posts that arrive together are kept one after another in this process, so they do not start from the same version. The retry
     // below is for a save that still lost the race, such as one made by another process.
     let fresh: IncomingMessage[] = [];
+    let kept: { before: WhatsAppFile; after: WhatsAppFile } | null = null;
     const answer = await inTurn(WHATSAPP_TURN, async () => {
       for (let attempt = 1; ; attempt++) {
         const { file, etag } = await loadWhatsApp();
@@ -80,6 +83,7 @@ export async function POST(request: Request): Promise<Response> {
         try {
           await saveWhatsApp(applied.file, etag);
           fresh = events.messages.filter((m) => !known.has(m.id));
+          kept = { before: file, after: applied.file };
           console.log(`whatsapp webhook: kept ${applied.added} message(s), updated ${applied.updated} status(es)`);
           return json(200, { ok: true, processed: applied.added + applied.updated });
         } catch (error) {
@@ -90,6 +94,10 @@ export async function POST(request: Request): Promise<Response> {
     });
     // After the answer is decided and outside the queue: automation is best effort and never changes what Meta is told.
     await onIncoming(fresh, Date.now()).catch((error: unknown) => console.error(`whatsapp webhook: automation failed: ${describeError(error)}`));
+    await keepCampaignDeliveries(events.statuses).catch((error: unknown) => console.error(`whatsapp webhook: campaign delivery updates failed: ${describeError(error)}`));
+    const changed = kept as { before: WhatsAppFile; after: WhatsAppFile } | null;
+    // Not waited for: a business's slow server must not delay the answer to Meta.
+    if (changed) void notifyStatuses(changed.before, changed.after, Date.now()).catch((error: unknown) => console.error(`whatsapp webhook: delivery events failed: ${describeError(error)}`));
     return answer;
   } catch (error) {
     console.error(`whatsapp webhook: could not keep the post: ${describeError(error)}`);

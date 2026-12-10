@@ -200,7 +200,7 @@ test('a change to a conversation that does not exist, with no name, or of an unk
   assert.match(((await noName.json()) as { error: string }).error, /who you are/);
   assert.equal((await POST(send({ action: 'resolve', contact: 'bad contact!', by: 'Steve' }))).status, 404);
   assert.equal((await POST(send({ action: 'explode', contact: '919800000002', by: 'Steve' }))).status, 400);
-  assert.equal((await POST(send({ action: 'assign', contact: '919800000002', assignee: 'x'.repeat(41), by: 'Steve' }))).status, 400);
+  assert.equal((await POST(send({ action: 'assign', contact: '919800000002', assignee: 'x'.repeat(65), by: 'Steve' }))).status, 400);
 });
 
 test('nothing in a team change is sent to a customer, and it needs the dashboard server\'s secret like everything else', async () => {
