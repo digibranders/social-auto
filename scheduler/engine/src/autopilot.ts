@@ -545,7 +545,17 @@ async function main(): Promise<void> {
         else copy.markDrawn(keptFile);
       }
       console.log(`3/4 Drawing ${drawIds.length} kept post${drawIds.length === 1 ? '' : 's'} of ${keptFile}…`);
-      const drawn = await drawPosters({ ...stored, renderMode: 'ai_v1', posts: stored.posts.filter((p) => drawIds.includes(p.id)) }, keptFile);
+      let drawn: Awaited<ReturnType<typeof drawPosters>>;
+      try {
+        drawn = await drawPosters({ ...stored, renderMode: 'ai_v1', posts: stored.posts.filter((p) => drawIds.includes(p.id)) }, keptFile);
+      } catch (error) {
+        // The posts are already closed as sent to be drawn. A run that fails (a picture limit refuses it, a model or the disk fails) must still say which have no
+        // picture and reopen them, or they read "Drawn" for good with nothing under them.
+        const made = new Set(new ReviewStore(brandDir, slug).list().filter((i) => i.version.planFile === keptFile).map((i) => i.version.postId));
+        const why = error instanceof BudgetError ? { status: 'budget_stopped', reason: `${error.code}: ${error.message}` } : { status: 'failed' };
+        copy.setNotDrawn(keptFile, Object.fromEntries(drawIds.filter((id) => !made.has(id)).map((id) => [id, classifyNotDrawn(why)])), drawIds.filter((id) => made.has(id)));
+        throw error;
+      }
       // Which kept topics have a picture now and which have none and why, so the ones without stay open for the customer (and a retry draws only them).
       const haveNow = new Set(new ReviewStore(brandDir, slug).list().filter((i) => i.version.planFile === keptFile).map((i) => i.version.postId));
       copy.setNotDrawn(keptFile, Object.fromEntries(drawIds.filter((id) => !haveNow.has(id)).map((id) => [id, classifyNotDrawn(drawn.outcomes.get(id) ?? { status: 'failed' })])), drawIds.filter((id) => haveNow.has(id)));
