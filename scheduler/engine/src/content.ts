@@ -61,6 +61,8 @@ export interface LogoIcon {
   matchesLogo: boolean;
   /** What the check said, for a person to read. */
   reason?: string;
+  /** The symbol's own main colour as #RRGGBB, when the check saw one; posters take it as the brand's accent. */
+  color?: string;
 }
 
 export interface Brand {
@@ -336,7 +338,7 @@ function parseLogoIcon(raw: unknown, source: string): LogoIcon {
   if (typeof raw['matchesLogo'] !== 'boolean') throw new ContentValidationError(where, '"logoIcon.matchesLogo" must be true or false');
   const reason = raw['reason'];
   if (reason !== undefined && typeof reason !== 'string') throw new ContentValidationError(where, '"logoIcon.reason" must be text');
-  return { savedAs: text('savedAs'), imageUrl: text('imageUrl'), contentType: text('contentType'), contentHash: text('contentHash'), fetchedAt: text('fetchedAt'), matchesLogo: raw['matchesLogo'], ...(reason ? { reason } : {}) };
+  return { savedAs: text('savedAs'), imageUrl: text('imageUrl'), contentType: text('contentType'), contentHash: text('contentHash'), fetchedAt: text('fetchedAt'), matchesLogo: raw['matchesLogo'], ...(reason ? { reason } : {}), ...(typeof raw['color'] === 'string' && /^#[0-9A-F]{6}$/i.test(raw['color']) ? { color: raw['color'] } : {}) };
 }
 
 const IDENTITY_KINDS = ['approved', 'homepage', 'about', 'offering', 'metadata', 'name-only'];

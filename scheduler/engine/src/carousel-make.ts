@@ -42,7 +42,7 @@ export async function makeCarouselSlides(input: MakeCarouselInput): Promise<Caro
   const direct: NonNullable<CreativeDeps['direct']> = async (batch) => ({ concepts: concepts.filter((c) => batch.some((b) => b.id === c.postId)), dropped: [], flags: [] });
   const deps: CreativeDeps = { lookAlikes: async () => ({ scenes: [], typography: [] }), ...input.deps, direct };
   const run = (batch: typeof posts, logo?: CreativeRunInput['logo']): Promise<CreativeReport> =>
-    makeCreatives({ ai: input.ai, brand: input.brand, brandSlug: input.brandSlug, posts: batch, factOf, outDir: input.outDir, directorEnabled: true, ...(logo ? { logo } : {}), ...(input.log ? { log: input.log } : {}), deps });
+    makeCreatives({ ai: input.ai, brand: input.brand, brandSlug: input.brandSlug, posts: batch, factOf, outDir: input.outDir, directorEnabled: true, ownGrounds: false, ...(logo ? { logo } : {}), ...(input.log ? { log: input.log } : {}), deps });
 
   const reports: CreativeReport[] = [];
   const lastIndex = posts.length - 1;

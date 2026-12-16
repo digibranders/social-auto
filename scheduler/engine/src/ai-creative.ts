@@ -9,6 +9,7 @@
  * code adds afterwards to a quiet corner the model was asked to leave (`brandSignoff: 'logo'`, or a symbol beside a drawn name), or by its name in ordinary
  * lettering and its address.
  */
+import type { Ground } from './grounds.ts';
 import { COMPOSITION_BY_NETWORK, type Network, type PictureShape } from './networks.ts';
 import { typeDirectionLine, type TypeLean } from './type-direction.ts';
 import { readFile } from 'node:fs/promises';
@@ -43,8 +44,12 @@ export interface CreativeContext {
   /** The verified fact the post is about; the artwork may show it but add nothing to it. */
   fact: string;
   colors: { background: string; ink: string; accent: string };
+  /** This post's own background, in the brand's family; without one the brand's page colour is named. */
+  ground?: Ground;
+  /** What the business is, in one sourced line, so the picture can show what kind of product it is. */
+  product?: string;
   /** The picture the creative director chose for this post, in its own words. When there is none the model is only asked for an original idea. */
-  concept?: { concept: string; factToPicture: string; typography?: string; /** The director's word that this picture is to read as a real photograph. */ photo?: boolean };
+  concept?: { concept: string; factToPicture: string; typography?: string; /** The director's word that this picture is to read as a real photograph. */ photo?: boolean; /** Whether the concept shows people; without them no hand may appear. */ people?: boolean; /** The visible thing that says what kind of product this is. */ productCue?: string };
   /** What the previous attempt got wrong, so the next one is told instead of repeating itself. */
   retryNote?: string;
   /** Set when the brand's real logo will be added afterwards: the model leaves a quiet corner for it. `wordmark` carries the name itself; `symbol` does not. */
@@ -68,7 +73,7 @@ function logoSpaceLines(manifest: TextManifest, kind: 'wordmark' | 'symbol'): st
 /** The prompt for one whole poster. It names exactly what may be written on it and what must never appear, and leaves the composition to the model. */
 export function buildCreativePrompt(manifest: TextManifest, context: CreativeContext): string {
   // The picture's shape in words: a wide poster is composed for a wide frame, never a square one cropped.
-  const shapeWords = context.shape?.shape === 'wide' ? 'wide landscape (3:2, clearly wider than it is tall, composed for that wide frame)' : 'square (1:1)';
+  const shapeWords = context.shape?.shape === 'wide' ? 'wide landscape (3:2, clearly wider than it is tall, composed for that wide frame)' : context.shape?.shape === 'portrait' ? 'portrait (4:5, taller than it is wide, composed for that tall frame)' : 'square (1:1)';
   // The texts the poster must carry, numbered in order: the brand name and the web address are left out when the owner left them off (the real logo carries the name when there is one).
   const nameShown = manifest.brandSignoff !== 'logo' && manifest.brandName !== '';
   let number = 0;
@@ -100,12 +105,15 @@ export function buildCreativePrompt(manifest: TextManifest, context: CreativeCon
           `THE VISUAL IDEA. Find the one concrete thing, action, object or situation that this exact fact is about, and make that the picture, so that a stranger scrolling past learns something from the picture itself and not only from the headline. The picture must have a visible, specific relationship to this fact: if you could put the same picture next to a different headline of this brand, the idea is too generic. Do not fall back on the usual stock illustration of business or marketing: people sitting at laptops, floating browser or app windows, targets, megaphones, growth arrows, rising charts, skylines, handshakes or lightbulbs. Show a person, a laptop or an interface only when the fact is actually about one. Invent the treatment fresh for this fact (the medium, the point of view, the scale, the composition, how the headline is set); it does not need to look like an illustration of people at work.`,
           'Do not invent product screenshots, customer quotes, results, endorsements, statistics, prices, offers or any evidence, and do not imply an outcome the fact does not state (no growth arrows, trophies or rising charts unless the fact says so). Any interface you show must be an obvious concept with no text in it. People may appear only as generic illustrated subjects, never as real customers, employees or endorsers.',
         ]),
+    ...(context.product ? [`THE PRODUCT. ${context.product}. A stranger who sees the picture must be able to tell what kind of product this is${context.concept?.productCue ? `: make ${context.concept.productCue} large, clear and instantly recognisable` : ': show at least one unmistakable thing from its own world, such as its screen without any text, its device or its goods'}. It says what kind of product this is and adds no claim.`] : []),
+    ...(context.concept && context.concept.people !== true ? ['No hands, fingers or any part of a person anywhere in the picture.'] : []),
     ...(context.network ? [`COMPOSITION FOR THIS VERSION. ${COMPOSITION_BY_NETWORK[context.network]}`, 'This picture is one of several versions of the same topic, each made for a different network. The idea, the message and the text stay exactly as given, but the scene, the camera angle and the arrangement must be clearly different from the other versions. The scene must be about what the brand does and who it is for: show things that belong to its own business. Never an unrelated subject (a pet or other animal, a car, a landscape, a meal) unless the business itself is about it.'] : []),
     ...(context.typeLean && context.network && !context.concept?.typography ? [typeDirectionLine({ network: context.network, lean: context.typeLean })] : []),
     ...(context.concept?.typography
       ? [`TYPOGRAPHY (an essential part of the concept, not optional styling): ${context.concept.typography} Execute this as part of the advertisement's design: compose the artwork and the type together, so that the picture leaves the room the type needs and the type belongs to the scene; follow the described scale, weight, colour, position and spatial relationship, including where the web address sits (and the brand name, only when the poster is asked to carry one). Do not automatically place the headline at the top or the brand details at the bottom. Keep the headline's capitalisation and punctuation exactly as given. If a decorative treatment would endanger the spelling or legibility of any letter, simplify its execution, but do not fall back to a large black headline above the artwork.`]
       : []),
-    `The brand's colours, for reference: ${context.colors.accent} as its accent, ${context.colors.ink} for text, ${context.colors.background} as its background. Use them where they suit the picture, as an accent or a detail; they need not fill the scene.`,
+    ...(context.ground ? [`BACKGROUND. The whole poster is built on ${context.ground.background}. This is essential: do not put it on a white or neutral background instead. Set the lettering mainly in ${context.ground.text}, strong against it.`] : []),
+    `PALETTE. Build the picture on the brand's own colours: ${context.colors.accent} is its accent${context.ground ? '' : `, ${context.colors.ink} is for text, ${context.colors.background} is its background`}. Use the accent and shades close to it (lighter, deeper and neighbouring hues) for the key objects, the light and the highlighted words, so the poster is recognisably this brand's. Keep everything else neutral (white, black, grey, natural materials) and bring in no other strong colour.`,
     `LEGIBILITY applies to every treatment: each required text is complete, uncropped and unobstructed, has strong contrast against what is directly behind it, and would still be readable if the poster were shown at 360 pixels wide. Keep every element inside the frame with comfortable margins.`,
     'It should look like a finished, professionally designed advertisement. Do not copy any existing advertisement, brand, slogan or character.',
     ...(context.retryNote ? [`CORRECTION. The previous attempt was rejected: ${context.retryNote} Fix exactly this and follow the text contract strictly.`] : []),

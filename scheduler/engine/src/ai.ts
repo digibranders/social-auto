@@ -124,7 +124,9 @@ export interface ImageBudget {
 }
 
 /** The OpenAI size closest to the requested shape. */
-export function openaiSizeFor(width: number, height: number): '1024x1024' | '1536x1024' | '1024x1536' {
+export function openaiSizeFor(width: number, height: number): '1024x1024' | '1536x1024' | '1024x1536' | '1280x1600' {
+  // Instagram's 4:5 portrait is asked for as it is, so the picture is not stretched or cropped afterwards.
+  if (width === 1280 && height === 1600) return '1280x1600';
   if (width / height >= 1.2) return '1536x1024';
   if (width / height <= 0.83) return '1024x1536';
   return '1024x1024';

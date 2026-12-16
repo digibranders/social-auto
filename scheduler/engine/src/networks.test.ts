@@ -5,7 +5,7 @@ import { captionRulesView, composeVariant, NETWORK_RULES, NETWORKS, pictureGroup
 
 const v = (caption: string, hashtags: string[] = []) => ({ caption, hashtags });
 
-test('every network a post is written for gets its own picture: square ones first, in network order, the wide LinkedIn one last', () => {
+test('every network a post is written for gets its own picture: square and portrait ones first, in network order, the wide LinkedIn one last', () => {
   const posts = [
     { id: 'p1', variants: { instagram: v('a'), facebook: v('b'), linkedin: v('c'), google: v('d') } as PostVariants },
     { id: 'p2', variants: { linkedin: v('only linkedin') } as PostVariants },
@@ -13,7 +13,7 @@ test('every network a post is written for gets its own picture: square ones firs
   ];
   const groups = pictureGroups(posts);
   assert.deepEqual(groups.map((g) => g.networks), [['instagram'], ['facebook'], ['google'], ['linkedin']]);
-  assert.deepEqual(groups.map((g) => g.shape.shape), ['square', 'square', 'square', 'wide']);
+  assert.deepEqual(groups.map((g) => g.shape.shape), ['portrait', 'square', 'square', 'wide']);
   assert.deepEqual(groups[0]?.postIds.sort(), ['p1', 'p3']);
   assert.deepEqual(groups[1]?.postIds, ['p1'], 'p1 is the only post written for Facebook');
   assert.deepEqual(groups[2]?.postIds, ['p1']);

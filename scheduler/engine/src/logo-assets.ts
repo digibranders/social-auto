@@ -27,11 +27,27 @@ export async function rasterForModel(path: string, workDir: string, name: string
   return { path: out, mime: 'image/png' };
 }
 
-const MATCH_SYSTEM = `You compare two pictures from a company's website. Picture 1 is the company's logo. Picture 2 is the website's small icon (its favicon or app icon). Answer whether picture 2 is the same brand symbol that appears in picture 1, as a recognisable part of that logo or an identical version of it. Answer false if picture 2 is a generic or unrelated icon (a default site-builder globe, a single plain letter that is not in the logo, a placeholder), if it is blank or unreadable, or if you cannot tell. Return JSON only: {"matches":true|false,"reason":"one short line"}`;
+const MATCH_SYSTEM = `You compare two pictures from a company's website. Picture 1 is the company's logo. Picture 2 is the website's small icon (its favicon or app icon). Answer whether picture 2 is the same brand symbol that appears in picture 1, as a recognisable part of that logo or an identical version of it. Answer false if picture 2 is a generic or unrelated icon (a default site-builder globe, a single plain letter that is not in the logo, a placeholder), if it is blank or unreadable, or if you cannot tell. In "color" give the main colour of the symbol in picture 2 as #RRGGBB: its most prominent saturated colour, not black, white or grey (for a gradient, the colour at its middle); give an empty string when it has none. Return JSON only: {"matches":true|false,"reason":"one short line","color":"#RRGGBB"}`;
 
 export interface IconMatch {
   matches: boolean;
   reason: string;
+  /** The symbol's main colour, only for a matching icon that has a real one. */
+  color?: string;
+}
+
+/** A colour worth building a palette on: #RRGGBB with enough difference between its channels to not be black, white or grey. */
+function brandHue(value: unknown): string | undefined {
+  if (typeof value !== 'string' || !/^#[0-9A-F]{6}$/i.test(value)) return undefined;
+  const channels = [1, 3, 5].map((at) => Number.parseInt(value.slice(at, at + 2), 16));
+  return Math.max(...channels) - Math.min(...channels) >= 40 ? value.toUpperCase() : undefined;
+}
+
+export function parseIconMatch(value: unknown): IconMatch {
+  const raw = value as { matches?: unknown; reason?: unknown; color?: unknown };
+  if (typeof raw.matches !== 'boolean') throw new Error('"matches" must be true or false');
+  const color = raw.matches ? brandHue(raw.color) : undefined;
+  return { matches: raw.matches, reason: typeof raw.reason === 'string' ? raw.reason.trim().slice(0, 200) : '', ...(color ? { color } : {}) };
 }
 
 /** One vision request that checks the icon against the logo; any doubt is a no. */
@@ -43,11 +59,7 @@ export async function iconMatchesLogo(ai: AiConfig, logo: { path: string; mime: 
     system: MATCH_SYSTEM,
     user: 'Is picture 2 the same brand symbol as in picture 1?',
     images: [await toUrl(logo), await toUrl(icon)],
-    parse: (value) => {
-      const raw = value as { matches?: unknown; reason?: unknown };
-      if (typeof raw.matches !== 'boolean') throw new Error('"matches" must be true or false');
-      return { matches: raw.matches, reason: typeof raw.reason === 'string' ? raw.reason.trim().slice(0, 200) : '' };
-    },
+    parse: parseIconMatch,
   });
 }
 
@@ -95,6 +107,7 @@ export async function captureBrandIcon(input: CaptureIconInput): Promise<LogoIco
     fetchedAt: (input.now?.() ?? new Date()).toISOString(),
     matchesLogo: match.matches,
     ...(match.reason ? { reason: match.reason } : {}),
+    ...(match.color ? { color: match.color } : {}),
   };
 }
 

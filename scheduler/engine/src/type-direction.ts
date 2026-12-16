@@ -16,7 +16,7 @@ import { NETWORKS, type Network } from './networks.ts';
 
 export const TRAITS = {
   weight: ['delicate', 'regular', 'bold', 'heavy', 'extreme'],
-  character: ['geometric', 'humanist', 'calligraphic', 'irregular and hand-made', 'mechanical'],
+  character: ['geometric', 'humanist', 'calligraphic', 'irregular and hand-made', 'mechanical', 'high-contrast serif'],
   contrast: ['uniform', 'moderate', 'dramatic'],
   width: ['compressed', 'natural', 'expanded'],
   rhythm: ['disciplined', 'energetic', 'playful', 'restrained'],
@@ -98,6 +98,7 @@ export function typeDirectionLine(input: { network: Network; lean: TypeLean }): 
     'TYPOGRAPHIC VOICE. Invent an original typographic voice for this headline from its meaning, the mood of the topic and the brand\'s look. Decide what attitude the words should carry and let the lettering express it.',
     `Traits for inspiration only, to use, combine or go beyond (${ingredients}).`,
     `This version must be clearly its own: lean strongly towards a ${input.lean.weight} weight, a ${input.lean.character} character and a ${input.lean.attitude} attitude, with ${input.lean.colour}, unless the words truly call for something else. The other pictures of this topic lean elsewhere, and someone looking at all of them should see at a glance that their lettering is not the same. ${NETWORK_CONTEXT[input.network]}`,
+    'Play with the hierarchy: let one or two key words do the work, set much larger than the rest, or heavier, or in an italic or a second contrasting typeface, so the headline is the hero of the picture. A tall condensed face, an expressive serif or stacked capitals are all welcome when every letter stays clear.',
     'You choose the composition, scale, line breaks, alignment and placement yourself, and do not copy a stock poster arrangement. Every letter must be exactly as given and easy to read at phone size; clear letters matter more than the effect. A script or handwritten style may be used only for one short accent word, never for the whole headline.',
   ].join(' ');
 }
