@@ -172,3 +172,19 @@ test('an add-a-network job queues a picture only for as many topics as the chann
     done();
   }
 });
+
+test('a draw that ends as failed, also by the time limit, is handed back so its topics can be reopened', async () => {
+  const { s, done } = fresh();
+  try {
+    const reopened: string[] = [];
+    const hooks = { drawFailed: (job: Job) => void reopened.push(job.id) };
+    const killed = s.enqueue(spec({ kind: 'draw', planFile: 'week-01.json' })).job;
+    await runJob(s, s.claim(1, 1) as never, fake([], null, true), hooks);
+    assert.deepEqual(reopened, [killed.id]);
+    s.enqueue(spec({ kind: 'draw', planFile: 'week-02.json' }));
+    await runJob(s, s.claim(1, 1) as never, fake([], 0), hooks);
+    assert.equal(reopened.length, 1, 'a draw that finished is left alone');
+  } finally {
+    done();
+  }
+});
