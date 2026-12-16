@@ -135,6 +135,8 @@ test('the real logo is asked for and placed on the last slide only', async () =>
     assert.match(placed[0] ?? '', /cc-car-s3/);
     assert.doesNotMatch(`${prompts[0]}${prompts[1]}`, /LOGO SPACE/);
     assert.match(prompts[2] ?? '', /LOGO SPACE/);
+    // The slides of one carousel look alike: none of them is given a background of its own.
+    assert.doesNotMatch(prompts.join(' '), /BACKGROUND\./);
   } finally {
     ctx.done();
   }
