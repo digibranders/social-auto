@@ -99,6 +99,8 @@ export interface RunHooks {
   room?: (brand: string, network: string) => number | null;
   /** Called when a job that wrote a batch has ended in any way (also after a crash or a timeout), so the batch stops being "still being written". */
   finished?: (job: Job) => void;
+  /** Called when a draw has ended as failed, so no topic it closed is left with no picture and no reason. */
+  drawFailed?: (job: Job) => void;
 }
 
 export async function runJob(store: JobStore, job: Job, exec: Exec, hooks: RunHooks = {}): Promise<Job> {
@@ -108,6 +110,13 @@ export async function runJob(store: JobStore, job: Job, exec: Exec, hooks: RunHo
       hooks.finished?.(ended);
     } catch (error) {
       console.error(`could not close the written batch of job ${job.id}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  if (job.kind === 'draw' && ended.state === 'failed') {
+    try {
+      hooks.drawFailed?.(ended);
+    } catch (error) {
+      console.error(`could not reopen the topics of failed draw ${job.id}: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
   return ended;
@@ -202,6 +211,10 @@ if (import.meta.main) {
   const closeBatch = (ended: Job): void => {
     if (ended.planFileMade) new CopyStage(join(brandsRoot, ended.brand), ended.brand).finishWriting(ended.planFileMade);
   };
+  const reopenDraw = (failed: Job): void => {
+    const reopened = recordInterruptedDraw(brandsRoot, failed, undefined, { lockedOnly: true });
+    if (reopened.length > 0) console.error(`a failed draw of ${failed.brand} left ${reopened.length} topic(s) with no picture; they are open to draw again`);
+  };
   for (const lost of store.recover((p) => p !== process.pid && alive(p))) {
     try {
       if (lost.kind === 'copy') closeBatch(lost);
@@ -213,13 +226,21 @@ if (import.meta.main) {
       console.error(`could not close the written batch or reopen the topics of job ${lost.id}: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
+  // Topics an earlier failed draw left reading "Drawn" with nothing under them are reopened once, at start.
+  for (const failed of store.list({ state: 'failed' }).filter((j) => j.kind === 'draw')) {
+    try {
+      reopenDraw(failed);
+    } catch (error) {
+      console.error(`could not reopen the topics of failed draw ${failed.id}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
   while (!stopping) {
     for (let job = store.claim(max, process.pid); job; job = store.claim(max, process.pid)) {
       if (store.spendGuard?.(job.brand)) {
         store.update(job.id, { state: 'failed', error: { code: 'PLAN_ENDED', message: 'the plan has ended, so this was not started' } });
         continue;
       }
-      const work = runJob(store, job, exec, { room: roomHook, finished: closeBatch }).finally(() => active.delete(work));
+      const work = runJob(store, job, exec, { room: roomHook, finished: closeBatch, drawFailed: reopenDraw }).finally(() => active.delete(work));
       active.add(work);
     }
     await new Promise((wake) => setTimeout(wake, 3000));

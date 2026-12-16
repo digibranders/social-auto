@@ -61,3 +61,17 @@ test('the automatic pass leaves a post that was already sent to be drawn alone, 
     s.done();
   }
 });
+
+test('after a failed draw only the topics still locked without a picture are reopened; a kept topic it never closed is left as it is', () => {
+  const s = setup();
+  try {
+    s.stage.decide('week-01.json', 'd1', 'kept', 'u1');
+    s.stage.decide('week-01.json', 'd2', 'kept', 'u1');
+    s.stage.markPostsDrawn('week-01.json', ['d1']);
+    const reopened = recordInterruptedDraw(s.brandsRoot, { kind: 'draw', brand: 'bb-acme', planFile: 'week-01.json' }, undefined, { lockedOnly: true });
+    assert.deepEqual(reopened, ['d1']);
+    assert.equal(s.stage.get('week-01.json').notDrawn?.['d2'], undefined);
+  } finally {
+    s.done();
+  }
+});
