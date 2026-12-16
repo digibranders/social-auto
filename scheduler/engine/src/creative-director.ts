@@ -18,6 +18,8 @@ export interface BatchPost {
   headline: string;
   /** The verified fact the post is about. */
   fact: string;
+  /** The background its poster must be built on, in words (see grounds.ts). */
+  ground?: string;
 }
 
 export interface CreativeConcept {
@@ -32,6 +34,11 @@ export interface CreativeConcept {
   factToPicture: string;
   /** How the headline is set, in the director's own words: personality, scale against the picture, weight, letterforms, colour, placement, spacing and how the type interacts with the artwork. It grows out of the concept; it is not chosen from a list. */
   typography: string;
+  /** The kind of picture, and the main things in it; absent in concepts planned before these were asked for. */
+  device?: Device;
+  props?: string[];
+  /** The visible thing that says what kind of product this is. */
+  productCue?: string;
 }
 
 export interface DirectorInput {
@@ -44,6 +51,8 @@ export interface DirectorInput {
   history: readonly string[];
   /** How the headlines of this brand's recent posters were set, newest first. */
   typographyHistory?: readonly string[];
+  /** The props of each of this brand's recent posters, newest first. */
+  recentProps?: ReadonlyArray<readonly string[]>;
   /** The most posters of the batch that may show people prominently, unless a post's fact is about people. */
   peopleCap: number;
   fetchFn?: typeof fetch;
@@ -56,16 +65,26 @@ const TYPOGRAPHY_OVERLAP = 0.4;
 /** Descriptions of type all use the same few words, so a higher similarity than for pictures is needed before two are called alike. */
 const TYPOGRAPHY_EMBEDDING = 0.9;
 
+/** The kinds of picture a poster can be built on. A batch uses each one at most once while there are enough to go round. */
+export const DEVICES = ['person', 'object', 'metaphor', 'before-after', 'type-only', 'interface', 'place'] as const;
+export type Device = (typeof DEVICES)[number];
+/** How many of the brand's recent posters have their props kept off the next ones. */
+export const RECENT_PROP_POSTERS = 6;
+const MAX_PROPS = 3;
+
 export const DIRECTOR_SYSTEM = `You are the creative director of a batch of social media posters. For each post you are given its approved headline and the fact it states. Invent ONE visual concept per post, in your own words.
 A concept is a description of an actual picture, complete and specific enough that an illustrator could make it without asking you anything: the subject, the world or setting it lives in, how it is made (the medium, materials, light, camera, mood), how it is composed, and the single idea that makes it communicate the fact. Do not name a style category or choose from a list of looks; describe this picture. "A modern professional illustration showing business growth" is not a concept. "A tiny website built from individual architectural blocks sits under a photographer's hard side light, one section lifted out so the structure under it shows, almost monochrome except for one small coral detail" is.
 Rules:
 - The concepts of the batch must be clearly unlike each other and unlike every concept in HISTORY. The difference must be in the central visual idea (the subject and what happens to it), never only in colours, backgrounds or camera angle. Say, inside each concept, what makes it unlike the other posters of the batch.
 - Avoid the clichés that every business poster uses unless the fact is really about them: people at laptops, people around screens, dashboards or whiteboards, offices, handshakes, light bulbs, rockets, gears, generic charts with an arrow, a robot at a desk.
 - At most PEOPLE_CAP of the posters may show people prominently, unless a post's fact is about people. Set "people" to true only when people are a prominent part of the picture.
-- Real feel: set "photo" to true when the picture looks like a real photograph (real light, real materials and places, a real lens: never a cartoon, a 3D render or flat vector art). At least half of the posters of a batch, rounded down, must be photographs, so the feed feels real; a photograph does not need people (a place, an object, hands, materials, a moment). The others may be anything that is unlike the rest. Never draw cartoon characters, mascots or robots.
+- Real feel: set "photo" to true when the picture looks like a real photograph (real light, real materials and places, a real lens: never a cartoon, a 3D render or flat vector art). At least half of the posters of a batch, rounded down, must be photographs, so the feed feels real; a photograph does not need people (a place, an object, materials, a moment). The others may be anything that is unlike the rest. Never draw cartoon characters, mascots or robots.
 - The picture contains no writing of any kind: no words, numbers, labels, interface text, signs, logos, badges, seals or awards. Do not invent product screenshots, customer quotes, results or statistics. Any interface you imagine must be an obvious abstraction made of shapes, with no text in it.
+- RECOGNITION. A stranger who sees only the picture and the headline must understand what kind of product this is (the brand's look says what it is). Build every concept around at least one unmistakable thing from the product's own world, doing what the fact says: for software, its window, panel or screen drawn without text, or the device and keys it is used with; for a shop or a service, its own goods, tools and place. A poetic stand-in on its own is not enough: it may only support that thing. Show a different part of the product's world on each poster. Name it in "productCue". A screen or a device for this reason is not a cliché.
+- In "device" say what kind of picture it is, one of: person (a real person is the picture), object (one real thing), metaphor (a thing standing for the idea), before-after (two states side by side), type-only (the lettering itself is the picture, with no photograph or illustration), interface (a simple close-up of an abstract screen) or place (a setting with nobody in it). Every poster of a batch uses a different one while there are enough to go round.
+- In "props" list the one to three main things the viewer sees, one lower-case word or short phrase each (for type-only, an empty list). No prop appears on two posters of the batch or in RECENT_PROPS. Do not use hands, unless the post shows people.
 - The picture must communicate THIS post's fact. In "factToPicture", say in one sentence how it does; if you cannot, the concept is decoration and must be replaced.
-- The brand's colours and look are an input, not a rule: they may appear as a detail or an accent and need not fill the scene. Do not repeat the same palette treatment on every poster.
+- The brand's colours lead the palette: build every picture and its lettering on the accent and shades close to it, with neutrals around them, and no other strong colour. Vary how they are used from poster to poster (light, shade, object, one word). When a post has a "ground", that is its background: compose the picture on it, with its surfaces, walls, sweep and light in that colour, never on a white or neutral tabletop unless the ground is light, and set the typography to stand out against it.
 - Never put the headline's words into the picture as text: the headline is added separately.
 TYPOGRAPHY AND TEXT PLACEMENT. The headline is part of the poster's design, not a caption stuck on a picture. In "typography", invent a complete typographic composition that belongs to this poster's concept, in your own words:
 - how the headline looks: its personality, its scale against the picture, its weight, its letterforms, its colour (it may be taken from the scene), its spacing and rhythm;
@@ -73,9 +92,10 @@ TYPOGRAPHY AND TEXT PLACEMENT. The headline is part of the poster's design, not 
 - how the placement guides the viewer's eye through the poster;
 - where the brand name and the web address sit and how they are integrated as secondary elements (they are always added by the image model, small, legible and secondary, but you decide where they belong in this composition).
 Describe what the viewer will actually see; "bold and modern" says nothing. Say why the treatment strengthens the message. Do not choose from a list of fonts, styles, layouts or positions.
+Play with the type. Make one or two key words the hero: much larger than the rest, or in another weight, an italic or a second contrasting typeface. A tall condensed face, an expressive high-contrast serif, a large italic or stacked capitals are all welcome, and across a batch each poster has its own type personality.
 The posters of a batch, and the posters in TYPOGRAPHY_HISTORY, must differ in the whole typographic composition: the relationship between text and picture, the hierarchy and the position, not only the colour or one word's size. Do not default to a headline at the top with the brand details at the bottom, or to a small first line over a larger second line in dark sans-serif; use them only when that arrangement is genuinely the best answer to this picture. Make real choices: a different type personality, scale relationship and position for each poster, such as a large single statement that the picture is built around, a headline running down one side, a headline set low on a quiet surface, type that shares the scene's colour, or a headline that is small and calm in a large silence. These are illustrations of the freedom you have, not a menu.
-Keep it within what image models letter correctly: every character complete and fully legible. Avoid script or very decorative lettering, very condensed or overlapping letters, letters built out of objects, text crossing an important object or a face, text on a busy area, long headlines in capitals. Keep the headline's own capitalisation and punctuation exactly: you may not change its case.
-Return JSON only: {"concepts":[{"postId":"...","concept":"...","people":false,"photo":true,"factToPicture":"...","typography":"..."}]} with exactly one concept for every post, using the given postId.`;
+Keep it within what image models letter correctly: every character complete and fully legible. Avoid script or very decorative lettering, overlapping letters, letters built out of objects, text crossing an important object or a face, text on a busy area, a long headline set entirely in capitals. Keep the headline's own capitalisation and punctuation exactly: you may not change its case.
+Return JSON only: {"concepts":[{"postId":"...","concept":"...","people":false,"photo":true,"factToPicture":"...","typography":"...","device":"object","props":["..."],"productCue":"..."}]} with exactly one concept for every post, using the given postId.`;
 
 function parseConcepts(posts: readonly BatchPost[]): (value: unknown) => CreativeConcept[] {
   return (value) => {
@@ -90,8 +110,11 @@ function parseConcepts(posts: readonly BatchPost[]): (value: unknown) => Creativ
       if (c.photo !== undefined && typeof c.photo !== 'boolean') throw new Error(`"photo" for ${c.postId} must be true or false`);
       if (typeof c.factToPicture !== 'string' || c.factToPicture.trim().length < 20) throw new Error(`"factToPicture" for ${c.postId} must say how the picture communicates the fact`);
       if (typeof c.typography !== 'string' || c.typography.trim().length < MIN_TYPOGRAPHY_CHARS) throw new Error(`"typography" for ${c.postId} must describe how the headline is set in at least ${MIN_TYPOGRAPHY_CHARS} characters`);
+      if (c.device !== undefined && !DEVICES.includes(c.device)) throw new Error(`"device" for ${c.postId} must be one of ${DEVICES.join(', ')}`);
+      if (c.props !== undefined && (!Array.isArray(c.props) || c.props.some((prop) => typeof prop !== 'string'))) throw new Error(`"props" for ${c.postId} must be a list of words`);
+      if (c.productCue !== undefined && typeof c.productCue !== 'string') throw new Error(`"productCue" for ${c.postId} must be words`);
       if (out.some((o) => o.postId === c.postId)) throw new Error(`more than one concept for ${c.postId}`);
-      out.push({ postId: c.postId, concept: c.concept.trim(), people: c.people, ...(c.photo === undefined ? {} : { photo: c.photo }), factToPicture: c.factToPicture.trim(), typography: c.typography.trim() });
+      out.push({ postId: c.postId, concept: c.concept.trim(), people: c.people, ...(c.photo === undefined ? {} : { photo: c.photo }), factToPicture: c.factToPicture.trim(), typography: c.typography.trim(), ...(c.device === undefined ? {} : { device: c.device }), ...(c.props === undefined ? {} : { props: c.props.map((prop) => prop.trim()).filter((prop) => prop !== '').slice(0, MAX_PROPS) }), ...(c.productCue?.trim() ? { productCue: c.productCue.trim() } : {}) });
     }
     const missing = posts.filter((p) => !out.some((o) => o.postId === p.id)).map((p) => p.id);
     if (missing.length > 0) throw new Error(`no concept for ${missing.join(', ')}`);
@@ -99,13 +122,42 @@ function parseConcepts(posts: readonly BatchPost[]): (value: unknown) => Creativ
   };
 }
 
+/** A prop as it is compared: "Parcels" and "parcel" are the same thing. */
+const propKey = (prop: string): string => prop.toLowerCase().replace(/[^\p{L}\p{N} ]/gu, ' ').trim().replace(/\s+/g, ' ').replace(/(?<=\p{L}{2}[^s])s$/u, '');
+
+/**
+ * The posters that repeat a kind of picture or a prop, of this batch (the later one of a pair) or of the brand's recent posters. A concept that says
+ * neither is not judged. Like a repeated headline setting, this is a reason to ask again, never to drop a post.
+ */
+function repeats(concepts: readonly CreativeConcept[], recent: readonly (readonly string[])[]): Array<{ later: string; problem: string }> {
+  const found: Array<{ later: string; problem: string }> = [];
+  const past = new Set(recent.slice(0, RECENT_PROP_POSTERS).flat().map(propKey));
+  const taken = new Map<string, string>();
+  const devices = new Map<Device, string>();
+  const varyDevices = concepts.length <= DEVICES.length;
+  for (const c of concepts) {
+    for (const key of new Set((c.props ?? []).map(propKey))) {
+      const other = taken.get(key);
+      if (other) found.push({ later: c.postId, problem: `the picture for ${c.postId} uses "${key}", which the picture for ${other} already uses; build it on a different thing` });
+      else if (past.has(key)) found.push({ later: c.postId, problem: `the picture for ${c.postId} uses "${key}", which a recent poster of the brand already showed; build it on a different thing` });
+      else taken.set(key, c.postId);
+    }
+    if (!c.device || !varyDevices) continue;
+    const other = devices.get(c.device);
+    if (other) found.push({ later: c.postId, problem: `${c.postId} is the same kind of picture (${c.device}) as ${other}; use a different one of ${DEVICES.join(', ')}` });
+    else devices.set(c.device, c.postId);
+  }
+  return found;
+}
+
 const userMessage = (input: DirectorInput, posts: readonly BatchPost[], keep: readonly CreativeConcept[], problems: readonly string[]): string =>
   JSON.stringify({
     brand: input.brandName,
     ...(input.brandLook ? { brandLook: input.brandLook } : {}),
-    posts: posts.map((p) => ({ postId: p.id, headline: p.headline, fact: p.fact })),
+    posts: posts.map((p) => ({ postId: p.id, headline: p.headline, fact: p.fact, ...(p.ground ? { ground: p.ground } : {}) })),
     HISTORY: input.history.slice(0, 30),
     TYPOGRAPHY_HISTORY: (input.typographyHistory ?? []).slice(0, 30),
+    ...(input.recentProps?.length ? { RECENT_PROPS: [...new Set(input.recentProps.slice(0, RECENT_PROP_POSTERS).flat().map(propKey))] } : {}),
     ...(keep.length > 0 ? { ALREADY_CHOSEN_FOR_OTHER_POSTS_OF_THIS_BATCH_make_yours_unlike_these: keep.map((k) => ({ concept: k.concept, typography: k.typography })) } : {}),
     ...(problems.length > 0 ? { PROBLEMS_WITH_THE_LAST_ATTEMPT_fix_them: problems } : {}),
   });
@@ -242,9 +294,10 @@ export async function directBatch(input: DirectorInput, deps: DirectorDeps = {})
       flags.push({ ...pair, decision: 'same', why: `typography: ${pair.reason}` });
       typeConflicts.push({ later, problem: `the typography for ${later} is too much like ${other.startsWith('past-') ? 'how a recent poster of the brand was set' : `the typography for ${other}`} (${pair.reason}); set this headline in a clearly different way, with a different hierarchy and a different relationship to the artwork` });
     }
+    const same = repeats(input.posts.flatMap((p) => planned.get(p.id) ?? []), input.recentProps ?? []);
     const people = peopleProblem();
     const photos = photoShortfall();
-    const stuck = [...new Set([...conflicts.map((c) => c.later), ...typeConflicts.map((c) => c.later)])];
+    const stuck = [...new Set([...conflicts.map((c) => c.later), ...typeConflicts.map((c) => c.later), ...same.map((c) => c.later)])];
     const stuckPictures = new Set(conflicts.map((c) => c.later));
     if (stuck.length === 0 && !people && !photos) break;
     if (round === maxReplans) {
@@ -272,7 +325,7 @@ export async function directBatch(input: DirectorInput, deps: DirectorDeps = {})
     }
     const redoPosts = [...redo].map((id) => byId.get(id)).filter((p): p is BatchPost => p !== undefined);
     const keep = [...planned.values()].filter((c) => !redo.has(c.postId));
-    const problems = [...conflicts.filter((c) => redo.has(c.later)).map((c) => c.problem), ...typeConflicts.filter((c) => redo.has(c.later)).map((c) => c.problem), ...(people ? [people] : []), ...(photos ? [photos] : [])];
+    const problems = [...conflicts.filter((c) => redo.has(c.later)).map((c) => c.problem), ...typeConflicts.filter((c) => redo.has(c.later)).map((c) => c.problem), ...same.filter((c) => redo.has(c.later)).map((c) => c.problem), ...(people ? [people] : []), ...(photos ? [photos] : [])];
     const fresh = await invent(redoPosts, keep, problems);
     for (const c of fresh) planned.set(c.postId, { ...c, replans: (planned.get(c.postId)?.replans ?? 0) + 1 });
   }
@@ -287,6 +340,8 @@ export interface ConceptRecord {
   concept: string;
   /** How the headline was set; absent in records from before typography was planned. */
   typography?: string;
+  device?: Device;
+  props?: string[];
   people: boolean;
   /** Whether a poster made from it was accepted; rejected concepts are remembered too, so they are not tried again. */
   accepted: boolean;

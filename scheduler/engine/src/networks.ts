@@ -18,7 +18,7 @@ export interface NetworkRules {
   visibleChars: number;
   maxHashtags: number;
   /** The picture the network gets, in pixels. LinkedIn takes a wide picture; the picture model's nearest wide size is used. */
-  picture: { shape: 'square' | 'wide'; width: number; height: number };
+  picture: { shape: 'square' | 'portrait' | 'wide'; width: number; height: number };
   /** What the caption should sound like, in one line for the writer. */
   voice: string;
   /** Whether the closing line says "link in bio": only Instagram cannot carry a clickable link in its caption. */
@@ -26,7 +26,7 @@ export interface NetworkRules {
 }
 
 export const NETWORK_RULES: Record<Network, NetworkRules> = {
-  instagram: { maxCaption: 1100, recommended: { min: 500, max: 850 }, words: { min: 80, max: 120 }, visibleChars: 125, maxHashtags: 5, picture: { shape: 'square', width: 1024, height: 1024 }, voice: 'short, warm and visual; two or three short lines; hashtags allowed', linkInBio: false },
+  instagram: { maxCaption: 1100, recommended: { min: 500, max: 850 }, words: { min: 80, max: 120 }, visibleChars: 125, maxHashtags: 5, picture: { shape: 'portrait', width: 1280, height: 1600 }, voice: 'short, warm and visual; two or three short lines; hashtags allowed', linkInBio: false },
   facebook: { maxCaption: 2400, recommended: { min: 900, max: 2000 }, words: { min: 150, max: 300 }, visibleChars: 125, maxHashtags: 3, picture: { shape: 'square', width: 1024, height: 1024 }, voice: 'friendly and conversational, a little longer than Instagram; the web address can be written out', linkInBio: false },
   linkedin: { maxCaption: 2400, recommended: { min: 900, max: 2000 }, words: { min: 150, max: 300 }, visibleChars: 125, maxHashtags: 3, picture: { shape: 'wide', width: 1536, height: 1024 }, voice: 'professional and plain; lead with what the business does for its customers; no slang; few hashtags', linkInBio: false },
   google: { maxCaption: 1000, recommended: { min: 150, max: 300 }, visibleChars: 100, maxHashtags: 0, picture: { shape: 'square', width: 1024, height: 1024 }, voice: 'plain text, factual, no hashtags and no emoji, as a local business would post on its listing', linkInBio: false },
@@ -58,7 +58,7 @@ export const SQUARE_SHAPE: PictureShape = { shape: 'square', width: 1024, height
 
 /**
  * The pictures a batch of posts needs: every network a post is written for gets a picture of its own (a different composition of the same topic), so a post
- * written for Instagram, Facebook, Google and LinkedIn needs four. The square pictures come first, in network order, and the wide one for LinkedIn last.
+ * written for Instagram, Facebook, Google and LinkedIn needs four. The square and portrait pictures come first, in network order, and the wide one for LinkedIn last.
  * A post without network captions needs one square picture, drawn for no network in particular.
  */
 export function pictureGroups(posts: ReadonlyArray<{ id: string; variants?: PostVariants }>): Array<{ shape: PictureShape; networks: Network[]; postIds: string[] }> {
@@ -72,7 +72,7 @@ export function pictureGroups(posts: ReadonlyArray<{ id: string; variants?: Post
   const groups: Array<{ shape: PictureShape; networks: Network[]; postIds: string[] }> = [];
   if (plain.size > 0) groups.push({ shape: SQUARE_SHAPE, networks: [], postIds: [...plain] });
   const asked = NETWORKS.filter((n) => byNetwork.has(n));
-  for (const network of [...asked.filter((n) => NETWORK_RULES[n].picture.shape === 'square'), ...asked.filter((n) => NETWORK_RULES[n].picture.shape !== 'square')]) {
+  for (const network of [...asked.filter((n) => NETWORK_RULES[n].picture.shape !== 'wide'), ...asked.filter((n) => NETWORK_RULES[n].picture.shape === 'wide')]) {
     groups.push({ shape: NETWORK_RULES[network].picture, networks: [network], postIds: [...(byNetwork.get(network) as Set<string>)] });
   }
   return groups;
