@@ -11,7 +11,7 @@ import { checkPost, makeBatch, readBatch, renderPost, type Batch, type BatchDeps
 import { StoreError } from './store-products.ts';
 
 const BRAND = /^[a-z0-9][a-z0-9-]{0,62}$/;
-const POSTS_PER_BATCH = 3;
+const POSTS_PER_BATCH = 4;
 
 export type StoreAnswer = { status: number; body?: unknown; picture?: Buffer };
 
