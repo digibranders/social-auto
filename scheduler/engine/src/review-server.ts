@@ -26,6 +26,8 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { join, resolve } from 'node:path';
+import { handleStore } from './store-routes.ts';
+import { liveDeps, type BatchDeps } from './store-batch.ts';
 import { acquireLock, LockError } from './file-lock.ts';
 import { listCampaigns } from './campaign-runner.ts';
 import { REJECTION_REASONS, ReviewError, ReviewStore, type ReviewItem, type ReviewStatus } from './review-store.ts';
@@ -68,6 +70,8 @@ const STATUSES: readonly (ReviewStatus | 'all' | 'open')[] = ['pending', 'approv
 
 export interface ReviewServerOptions {
   brandsRoot: string;
+  /** How store posts are fetched and drawn; the real network and Chrome when left out. */
+  storeDeps?: BatchDeps;
   secret: string;
   /** How long a change waits for another process's lock before the request is answered "busy" (tests shorten it). */
   lockTimeoutMs?: number;
@@ -345,6 +349,16 @@ export function createReviewServer(options: ReviewServerOptions): Server {
       const scope = scopeFor(caller);
       const url = new URL(req.url ?? '/', 'http://localhost');
       const parts = url.pathname.split('/').filter(Boolean);
+      // Product posts from a client's store: for our own dashboard only.
+      if (parts[0] === 'review' && parts[1] === 'store') {
+        if (caller.role !== 'staff') return send(res, 404, { error: 'Not found' });
+        const answer = await handleStore(join(root, '.store'), req.method ?? 'GET', parts.slice(2), () => readJson(req), options.storeDeps ?? liveDeps());
+        if (answer.picture) {
+          res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'private, no-store' });
+          return void res.end(answer.picture);
+        }
+        return send(res, answer.status, answer.body);
+      }
       // The facts found on a brand's site: read them, and remove, confirm or put back one.
       if (parts[0] === 'review' && parts[1] === 'brands' && parts[3] === 'facts') {
         const factsBrand = decodeURIComponent(parts[2] ?? '');

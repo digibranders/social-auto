@@ -3,6 +3,7 @@ import { PLATFORMS, WEEKDAYS, type BrandsStatus, type ChannelHealth, type Platfo
 import { connectedPlatforms, planPayload, planSentence } from '../shared/posting-plan.ts';
 import { planFields } from './add-client.ts';
 import { MAX_WEEKLY_LIMIT } from '../shared/quota.ts';
+import { storeCard, type SubmitPost } from './store-card.ts';
 import { AUTO_WARNING, SPEND_CAP_DEFAULT_USD, spentThisMonth, websiteHost, type ClientSummary } from './clients.ts';
 import { analyticsPage, type AnalyticsContext } from './analytics-page.ts';
 import { adsCard, type AdsContext } from './ads-card.ts';
@@ -51,6 +52,8 @@ export interface ClientsContext extends AnalyticsContext, AdsContext, CampaignsC
   setBrandsAllowed(product: string, group: string, name: string, value: number | null): Promise<string | null>;
   /** True once when the New post window sent the owner here to make posters from the website: the plan form then opens by itself. */
   wantsPlanForm(brand: string): boolean;
+  /** Puts a ready post on the calendar; resolves to an explanation when it could not be. */
+  submitPost: SubmitPost;
   disconnect(channel: ChannelHealth): void;
   /** Whether everything is paused. */
   allPaused(): boolean;
@@ -546,6 +549,7 @@ export function clientPage(client: ClientSummary | undefined, tab: ClientTab, ct
     h('div', { class: 'client-head' }, h('div', { class: 'client-title' }, h('h2', {}, client.label)), h('div', { class: 'actions' }, button([icon('plus'), 'New post'], 'btn btn-primary', () => ctx.newPost(client.brand, null)), button('Open calendar', 'btn', () => ctx.openCalendar(client.brand)), ctx.allPaused() ? null : button(client.paused ? 'Resume client' : 'Pause client', client.paused ? 'btn' : 'btn btn-quiet', () => ctx.setPause('brand', client.brand, !client.paused)), client.added ? button('Remove client', 'btn btn-quiet btn-danger', () => ctx.removeClient(client)) : null)),
     client.added ? websiteCard(client, ctx) : null,
     client.added ? plansCard(client, ctx) : null,
+    storeCard(client, ctx.submitPost),
     // Only a product's customer: a client the team added has plans of its own, which choose their own days.
     client.product !== null ? daysCard(client, ctx) : null,
     client.product !== null ? autoPostingCard(client) : null,

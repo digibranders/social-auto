@@ -1372,6 +1372,7 @@ const clientsContext: ClientsContext = {
   postThumb: thumbnail,
   addChannel: openPicker,
   newPost: openNewPost,
+  submitPost: submitNewPost,
   addClient: openAddClient,
   removeClient: (client) => void removeClient(client),
   saveWebsite,
