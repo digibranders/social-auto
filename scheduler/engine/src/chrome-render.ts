@@ -110,3 +110,14 @@ export async function captureHtml(html: string, pngPath: string, deps: ChromeDep
     return size;
   });
 }
+
+
+/**
+ * Captures a page whose own script lays it out (sizes, colours, fitted text). Chrome can leave a stale tile when a page changes after its first paint, so the
+ * script runs first (measureHtml answers the page as it ends up), and that finished page, with the script taken out, is what is photographed.
+ */
+export async function captureSettled(html: string, pngPath: string, deps: ChromeDeps = {}): Promise<{ width: number; height: number }> {
+  const settled = await measureHtml(html, deps);
+  if (!/<body[\s>]/i.test(settled)) throw new ChromeError('Chrome did not give back the page');
+  return captureHtml(settled.replace(/<script\b[\s\S]*?<\/script>/gi, ''), pngPath, deps);
+}
