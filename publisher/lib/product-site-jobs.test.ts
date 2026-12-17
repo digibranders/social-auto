@@ -359,3 +359,44 @@ test('a plan can stop on an end day: endDate goes to the poster service with the
     }
   });
 });
+
+test('an online store is read with kind "store": it is sent to the engine as a store, never as a page, it does not take the carousel days, and it does not tie the customer to the store as her website', async () => {
+  await withProducts(async () => {
+    const engine = await fakeEngine();
+    try {
+      const brand = await workspace('store-1', true);
+      engine.carouselWeekly = true;
+      const made = await start('store-1', { kind: 'store', site: 'https://shop.example.net' });
+      assert.equal(made.status, 202, JSON.stringify(made.body));
+      assert.equal((made.body['job'] as { kind: string }).kind, 'write', 'a customer follows it like any batch being written');
+      const sent = engine.seen.find((s) => s.method === 'POST' && s.url === '/review/jobs')?.body;
+      assert.equal(sent?.['kind'], 'store');
+      assert.equal(sent?.['site'], 'https://shop.example.net');
+      assert.equal(sent?.['page'], undefined);
+      assert.equal(sent?.['weekdays'], undefined, 'the weekly carousel is for websites: a store keeps no Friday free');
+      assert.equal((await loadClients()).file.clients.find((c) => c.brand === brand)?.website, undefined, 'the store is not saved as her website');
+    } finally {
+      await engine.close();
+    }
+  });
+});
+
+test('a customer with a website can also read a store at another address, but a store cannot be read as one page, and only website or store are kinds', async () => {
+  await withProducts(async () => {
+    const engine = await fakeEngine();
+    try {
+      await workspace('store-2', true);
+      assert.equal((await start('store-2')).status, 202);
+      engine.jobs.length = 0;
+      assert.equal((await start('store-2', { kind: 'store', site: 'https://shop.example.net' })).status, 202, 'her website is acme.example.com; the store is elsewhere');
+      engine.jobs.length = 0;
+      expectError(await start('store-2', { kind: 'store', site: 'https://shop.example.net', page: true }), 400, 'INVALID_REQUEST', 'a store as one page');
+      expectError(await start('store-2', { kind: 'shop' }), 400, 'INVALID_REQUEST', 'an unknown kind');
+      engine.jobs.length = 0;
+      assert.equal((await start('store-2', { kind: 'website' })).status, 202, 'website is the usual kind, spelled out');
+      assert.equal(engine.seen.filter((s) => s.method === 'POST' && s.url === '/review/jobs').at(-1)?.body?.['kind'], 'copy');
+    } finally {
+      await engine.close();
+    }
+  });
+});

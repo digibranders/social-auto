@@ -169,7 +169,7 @@ export interface JobView {
   finishedAt?: string;
 }
 
-const JOB_KIND: Record<string, JobView['kind']> = { copy: 'write', draw: 'draw', redraw: 'draw', newnet: 'draw', network: 'network', carousel: 'carousel', carouseldraw: 'carousel', topic: 'topic', replace: 'replace' };
+const JOB_KIND: Record<string, JobView['kind']> = { copy: 'write', store: 'write', draw: 'draw', redraw: 'draw', newnet: 'draw', network: 'network', carousel: 'carousel', carouseldraw: 'carousel', topic: 'topic', replace: 'replace' };
 const CODE = /^[A-Z][A-Z_]{1,40}$/;
 const NETWORK_NAMES: readonly string[] = ['instagram', 'facebook', 'linkedin', 'google'];
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -611,9 +611,9 @@ export class WorkspaceEngine {
   }
 
   /** Starts reading a website and writing posts for it, under this workspace's brand. Asking twice for the same brand is one job (`created: false`). */
-  async startSiteJob(input: { site: string; networks: readonly string[]; page: boolean; weeks?: number; postsPerWeek?: number; weekdays?: readonly string[]; startDate?: string; endDate?: string; actor: string }): Promise<{ job: JobView; created: boolean }> {
+  async startSiteJob(input: { site: string; networks: readonly string[]; page: boolean; /** An online store: its products are read and posts are made from their photos and prices, with no AI. */ store?: boolean; weeks?: number; postsPerWeek?: number; weekdays?: readonly string[]; startDate?: string; endDate?: string; actor: string }): Promise<{ job: JobView; created: boolean }> {
     const answer = await this.call('POST', '/review/jobs', input.actor, {
-      kind: 'copy',
+      kind: input.store ? 'store' : 'copy',
       site: input.site,
       networks: input.networks,
       brand: this.brand,

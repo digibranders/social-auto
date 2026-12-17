@@ -55,7 +55,7 @@ export async function call(handler: Handler, path: string, init: { method?: stri
 export interface FakeJob {
   id: string;
   key: string;
-  kind: 'copy' | 'draw' | 'redraw' | 'network' | 'newnet' | 'carousel' | 'carouseldraw' | 'topic' | 'replace';
+  kind: 'copy' | 'store' | 'draw' | 'redraw' | 'network' | 'newnet' | 'carousel' | 'carouseldraw' | 'topic' | 'replace';
   /** For a carousel drawing job: which carousel. */
   carouselId?: string;
   brand: string;
@@ -261,7 +261,7 @@ export async function fakeEngine(): Promise<FakeEngine> {
           engine.topics.unshift({ brand, id: topicJob.topicId, jobId: topicJob.id, week: { from: mondayOfDay(day), to: new Date(Date.parse(`${mondayOfDay(day)}T00:00:00Z`) + 6 * 86_400_000).toISOString().slice(0, 10) }, goesOutOn: day, goesOutAt: '10:00', state: 'writing', createdAt: topicJob.createdAt, picturesToDraw: 0 });
           return send(202, { job: topicJob, created: true });
         }
-        const asked = body['kind'] === 'carousel' ? 'carousel' : 'copy';
+        const asked = body['kind'] === 'carousel' ? 'carousel' : body['kind'] === 'store' ? 'store' : 'copy';
         const standing = engine.jobs.find((j) => j.brand === brand && (j.state === 'queued' || j.state === 'running'));
         if (standing) return send(200, { job: standing, created: false });
         if (asked === 'carousel' && engine.carouselRefusal) return send(429, { error: engine.carouselRefusal.error, code: 'CAROUSEL_LIMIT_REACHED', restart: engine.carouselRefusal.restart });

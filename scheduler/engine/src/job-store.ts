@@ -15,7 +15,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import { LockError, syncDir, withFileLock } from './file-lock.ts';
 
-export type JobKind = 'copy' | 'draw' | 'carousel' | 'carouseldraw' | 'redraw' | 'network' | 'newnet' | 'topic' | 'replace';
+export type JobKind = 'copy' | 'draw' | 'carousel' | 'carouseldraw' | 'redraw' | 'network' | 'newnet' | 'topic' | 'replace' | 'store';
 export type JobState = 'queued' | 'running' | 'succeeded' | 'failed';
 
 export class JobError extends Error {
@@ -35,7 +35,7 @@ export interface JobSpec {
   by: string;
   /** Networks to write for (copy and carousel). */
   networks?: string[];
-  /** How many posts to write (copy only). */
+  /** How many posts to write (copy and store). */
   days?: number;
   /** The address is one page, not a whole website: only that page is read (copy only). */
   page?: boolean;
@@ -108,7 +108,7 @@ const LOG_LINE_CHARS = 300;
 export const scrub = (line: string): string => line.replace(/\b(sk|pk|rk)-[A-Za-z0-9_-]{10,}/g, '[key removed]').replace(/Bearer\s+[A-Za-z0-9._~+/=-]{10,}/gi, 'Bearer [removed]').slice(0, LOG_LINE_CHARS);
 
 export const keyOf = (spec: Pick<JobSpec, 'kind' | 'brand' | 'planFile' | 'postId' | 'network' | 'week' | 'postIds' | 'carouselId'>): string =>
-  spec.kind === 'carouseldraw' ? `carouseldraw:${spec.brand}:${spec.carouselId ?? ''}` : spec.kind === 'draw' ? `draw:${spec.brand}:${spec.planFile ?? ''}${spec.week ? `:${spec.week}` : ''}${spec.postIds && spec.postIds.length > 0 ? `:${createHash('sha1').update([...spec.postIds].sort().join(',')).digest('hex').slice(0, 10)}` : ''}` : spec.kind === 'network' ? `network:${spec.brand}:${spec.planFile ?? ''}:${spec.network ?? ''}` : spec.kind === 'newnet' ? `newnet:${spec.brand}:${spec.planFile ?? ''}:${spec.postId ?? ''}:${spec.network ?? ''}` : spec.kind === 'carousel' ? `carousel:${spec.brand}` : spec.kind === 'topic' ? `topic:${spec.brand}` : spec.kind === 'replace' ? `replace:${spec.brand}:${spec.planFile ?? ''}:${spec.postId ?? ''}` : spec.kind === 'redraw' ? `redraw:${spec.brand}:${spec.planFile ?? ''}:${spec.postId ?? ''}:${spec.network ?? ''}` : `copy:${spec.brand}`;
+  spec.kind === 'carouseldraw' ? `carouseldraw:${spec.brand}:${spec.carouselId ?? ''}` : spec.kind === 'draw' ? `draw:${spec.brand}:${spec.planFile ?? ''}${spec.week ? `:${spec.week}` : ''}${spec.postIds && spec.postIds.length > 0 ? `:${createHash('sha1').update([...spec.postIds].sort().join(',')).digest('hex').slice(0, 10)}` : ''}` : spec.kind === 'network' ? `network:${spec.brand}:${spec.planFile ?? ''}:${spec.network ?? ''}` : spec.kind === 'newnet' ? `newnet:${spec.brand}:${spec.planFile ?? ''}:${spec.postId ?? ''}:${spec.network ?? ''}` : spec.kind === 'carousel' ? `carousel:${spec.brand}` : spec.kind === 'topic' ? `topic:${spec.brand}` : spec.kind === 'store' ? `store:${spec.brand}` : spec.kind === 'replace' ? `replace:${spec.brand}:${spec.planFile ?? ''}:${spec.postId ?? ''}` : spec.kind === 'redraw' ? `redraw:${spec.brand}:${spec.planFile ?? ''}:${spec.postId ?? ''}:${spec.network ?? ''}` : `copy:${spec.brand}`;
 
 export class JobStore {
   /** Says whether nothing new may be made for a brand (its customer's paid period has ended); set by whoever owns the brands folder. */
