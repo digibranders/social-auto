@@ -36,6 +36,9 @@ export function engineArgs(job: Job): string[] {
     if (!job.planFile) throw new Error('a draw job needs the batch to draw');
     return ['src/autopilot.ts', '--site', job.site, '--brand', job.brand, '--draw-kept', job.planFile, ...(job.week ? ['--draw-week', job.week] : []), ...(job.postIds && job.postIds.length > 0 ? ['--draw-posts', job.postIds.join(',')] : []), ...(job.retry ? ['--redraw-missing'] : [])];
   }
+  if (job.kind === 'store') {
+    return ['src/store-job-cli.ts', '--site', job.site, '--brand', job.brand, '--networks', job.networks.join(','), ...(job.days ? ['--days', String(job.days)] : []), ...(job.weekdays && job.weekdays.length > 0 ? ['--weekdays', job.weekdays.join(',')] : []), ...(job.startDate ? ['--start', job.startDate] : []), ...(job.time ? ['--time', job.time] : [])];
+  }
   if (job.kind === 'replace') {
     if (!job.planFile || !job.postId) throw new Error('a replace job needs the batch and the dropped post');
     return ['src/autopilot.ts', '--site', job.site, '--brand', job.brand, '--copy-first', '--replace', job.planFile, '--replace-post', job.postId, ...(job.networks.length > 0 ? ['--networks', job.networks.join(',')] : [])];
@@ -125,7 +128,7 @@ export async function runJob(store: JobStore, job: Job, exec: Exec, hooks: RunHo
 async function runJobInner(store: JobStore, job: Job, exec: Exec, hooks: RunHooks): Promise<Job> {
   const tail: string[] = [];
   let step: number | undefined;
-  let planFileMade: string | undefined = job.kind !== 'copy' ? job.planFile : undefined;
+  let planFileMade: string | undefined = job.kind !== 'copy' && job.kind !== 'store' ? job.planFile : undefined;
   let weeks: { done: number; total: number } | undefined;
   let lastError: { code: string; message: string } | undefined;
   let networkResult: NetworkResult | undefined;
@@ -150,12 +153,12 @@ async function runJobInner(store: JobStore, job: Job, exec: Exec, hooks: RunHook
     const read = readLine(line, source);
     if (read.step !== undefined) step = read.step;
     if (read.weeks) weeks = read.weeks;
-    if (read.planFile && (job.kind === 'copy' || job.kind === 'carousel' || job.kind === 'carouseldraw' || job.kind === 'topic' || job.kind === 'replace')) planFileMade = read.planFile;
+    if (read.planFile && (job.kind === 'copy' || job.kind === 'store' || job.kind === 'carousel' || job.kind === 'carouseldraw' || job.kind === 'topic' || job.kind === 'replace')) planFileMade = read.planFile;
     if (read.error) lastError = read.error;
     // Progress is written at most once a second, however fast the engine talks.
     pending ??= setTimeout(flush, 1000);
   };
-  const { code, timedOut } = await exec(engineArgs(job), onLine, job.kind === 'copy' || job.kind === 'topic' || job.kind === 'replace' ? COPY_TIMEOUT_MS : DRAW_TIMEOUT_MS);
+  const { code, timedOut } = await exec(engineArgs(job), onLine, job.kind === 'copy' || job.kind === 'store' || job.kind === 'topic' || job.kind === 'replace' ? COPY_TIMEOUT_MS : DRAW_TIMEOUT_MS);
   if (pending) clearTimeout(pending);
   const base = { logTail: tail, ...(step !== undefined ? { step } : {}), ...(planFileMade ? { planFileMade } : {}), ...(weeks ? { weeksDone: weeks.done, weeksTotal: weeks.total } : {}), ...(code !== null ? { exitCode: code } : {}) };
   if (code === 0 && !timedOut) {

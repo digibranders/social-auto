@@ -370,6 +370,8 @@ export function autoApprove(brandDir: string, site: string, weekFiles: readonly 
     if (!wanted.has(basename(item.version.planFile))) continue;
     // A carousel is always approved by the owner, as a whole, in Review: the system's checks never approve one, not even for a client on automatic approval.
     if (item.version.carousel) { left += 1; continue; }
+    // A store post is the store's own photo and price, never checked by the system's AI checks: it is always approved by the customer.
+    if (item.version.createdBy === 'store') { left += 1; continue; }
     const at = dateOf(item.version.planFile, item.version.postId);
     if (at === undefined || !Number.isFinite(at) || at <= now.getTime()) { left += 1; continue; }
     try {

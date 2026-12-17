@@ -188,3 +188,33 @@ test('a draw that ends as failed, also by the time limit, is handed back so its 
     done();
   }
 });
+
+test('a store job runs the store program with the days, channels and start, and is its own job beside a website job of the same customer', () => {
+  const { s, done } = fresh();
+  try {
+    const store = s.enqueue(spec({ kind: 'store', site: 'https://shop.example.com', days: 8, weekdays: ['mon', 'thu'], startDate: '2026-12-21' })).job;
+    assert.deepEqual(engineArgs(store), ['src/store-job-cli.ts', '--site', 'https://shop.example.com', '--brand', 'acme', '--networks', 'instagram,linkedin', '--days', '8', '--weekdays', 'mon,thu', '--start', '2026-12-21']);
+    assert.equal(store.key, 'store:acme');
+    const again = s.enqueue(spec({ kind: 'store', site: 'https://shop.example.com' }));
+    assert.equal(again.created, false);
+    assert.equal(again.job.id, store.id);
+    const website = s.enqueue(spec());
+    assert.equal(website.created, true);
+  } finally {
+    done();
+  }
+});
+
+test('a finished store job remembers the plan file it made, like a written batch does', async () => {
+  const { s, done } = fresh();
+  try {
+    const job = s.enqueue(spec({ kind: 'store', site: 'https://shop.example.com' })).job;
+    const ended = await runJob(s, s.claim(5, 1) as Job, fake([['1/4 Reading the store…', 'out'], ['4/4 8 posts are ready for your approval (week-03.json)', 'out']]));
+    assert.equal(ended.state, 'succeeded');
+    assert.equal(ended.planFileMade, 'week-03.json');
+    assert.equal(ended.step, 4);
+    assert.equal(job.kind, 'store');
+  } finally {
+    done();
+  }
+});

@@ -2,7 +2,7 @@
  * Reading a customer's website and writing posts for it (the AI side). Called by a product's server with its own key; a product only reaches the jobs of
  * workspaces it created. The content engine does the work; this handler only starts it, under the workspace's own brand, and tells how it is going.
  *
- * POST /api/v1/site-jobs   {"externalId", "site": "acme.com", "networks"?: ["instagram", "linkedin"], "page"?: true}
+ * POST /api/v1/site-jobs   {"externalId", "site": "acme.com", "networks"?: ["instagram", "linkedin"], "page"?: true, "kind"?: "website" | "store"}
  *                          starts a batch of written posts (nothing is drawn or paid for yet). 202 with {"job", "created": true}; 200 with the job that is
  *                          already waiting or running when there is one ("created": false). The rhythm is fixed: 2 posts per network per week.
  * GET  /api/v1/site-jobs?externalId=...[&jobId=...]   the workspace's jobs, newest first, or one of them
@@ -64,6 +64,12 @@ export async function POST(request: Request): Promise<Response> {
     const engine = engineFor(product.id, workspace.brand);
     if (engine instanceof Response) return engine;
 
+    // "store": the address is an online store (its products, photos and prices are read), not a website to write from. Anything else is the usual website.
+    const asked = body['kind'];
+    if (asked !== undefined && asked !== 'website' && asked !== 'store') return apiError(400, 'INVALID_REQUEST', 'kind must be "website" or "store"');
+    const store = asked === 'store';
+    if (store && body['page'] !== undefined && body['page'] !== false) return apiError(400, 'INVALID_REQUEST', 'an online store is read whole, so page cannot be used with it');
+
     let site: string;
     try {
       site = normalizeWebsite(body['site']);
@@ -71,15 +77,16 @@ export async function POST(request: Request): Promise<Response> {
       if (error instanceof EditError) return apiError(400, 'INVALID_SITE', error.message);
       throw error;
     }
-    if (workspace.website !== undefined && hostOf(workspace.website) !== hostOf(site)) {
+    // A store may be at another address than the customer's website: it is never saved as her website.
+    if (!store && workspace.website !== undefined && hostOf(workspace.website) !== hostOf(site)) {
       return apiError(400, 'SITE_MISMATCH', `this customer already uses ${hostOf(workspace.website)}, so a different website cannot be used`);
     }
 
     const { file: channels } = await loadChannels();
     const connected = [...new Set(channelsFor(channels, workspace.brand).map((c) => c.platform))].filter(isNetwork);
-    const asked = body['networks'];
-    if (asked !== undefined && (!Array.isArray(asked) || asked.length === 0 || !asked.every(isNetwork))) return apiError(400, 'INVALID_NETWORKS', `networks must be a list of: ${NETWORKS.join(', ')}`);
-    const networks = [...new Set((asked as Network[] | undefined) ?? connected)];
+    const askedNetworks = body['networks'];
+    if (askedNetworks !== undefined && (!Array.isArray(askedNetworks) || askedNetworks.length === 0 || !askedNetworks.every(isNetwork))) return apiError(400, 'INVALID_NETWORKS', `networks must be a list of: ${NETWORKS.join(', ')}`);
+    const networks = [...new Set((askedNetworks as Network[] | undefined) ?? connected)];
     if (networks.length === 0) return apiError(400, 'CHANNEL_NOT_CONNECTED', 'connect at least one account first, or say which networks to write for');
     if (body['page'] !== undefined && typeof body['page'] !== 'boolean') return apiError(400, 'INVALID_REQUEST', 'page must be true or false');
     const whole = (value: unknown, fallback: number, max: number): number | null => (value === undefined ? fallback : typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= max ? value : null);
@@ -129,7 +136,7 @@ export async function POST(request: Request): Promise<Response> {
 
     // The weekly carousel takes the Friday of the week: with it on, and nothing said about the days or how many, a week is 3 single posts (Monday, Tuesday, Thursday) plus the
     // carousel. What the customer saved with PUT /api/v1/schedule, or the call itself, always wins; weeks already written do not change.
-    if (weekdays === undefined && body['postsPerWeek'] === undefined && (await engine.carouselWeekly(by).catch(() => false))) weekdays = [...WEEKLY_CAROUSEL_SINGLES];
+    if (!store && weekdays === undefined && body['postsPerWeek'] === undefined && (await engine.carouselWeekly(by).catch(() => false))) weekdays = [...WEEKLY_CAROUSEL_SINGLES];
 
     // A batch already waiting or running is returned as it is; otherwise the day and month limits apply.
     const jobs = await engine.listJobs(by);
@@ -145,13 +152,13 @@ export async function POST(request: Request): Promise<Response> {
 
     // The first website a customer gives is the one they keep. It is saved before the job starts, so two first calls cannot give one customer two websites.
     let bound = false;
-    if (workspace.website === undefined) {
+    if (!store && workspace.website === undefined) {
       const { file, etag } = await loadClients();
       await saveClients(setWebsite(file, workspace.brand, site), etag);
       bound = true;
     }
     try {
-      const made = await engine.startSiteJob({ site: readFrom, networks, page: body['page'] === true, weeks, postsPerWeek, ...(weekdays ? { weekdays } : {}), startDate, ...(endDate ? { endDate } : {}), actor: by });
+      const made = await engine.startSiteJob({ site: readFrom, networks, page: body['page'] === true, ...(store ? { store: true } : {}), weeks, postsPerWeek, ...(weekdays ? { weekdays } : {}), startDate, ...(endDate ? { endDate } : {}), actor: by });
       // The brand is the product's from its first job on: the poster service is told which networks are connected now, before anything is drawn.
       await syncConnected(engine, workspace.brand, by);
       return json(made.created ? 202 : 200, { job: made.job, created: made.created });
