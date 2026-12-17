@@ -13,7 +13,7 @@ import { parseWeekPlan, type PlannedPost } from './content.ts';
 import { registerManualRelease } from './manual-release.ts';
 import { composeVariant, isNetwork, type Network, type PostVariant } from './networks.ts';
 import { scheduleDates } from './planner.ts';
-import { caption, displayName, imageSize, largerPhoto, pickProducts, posterHtml } from './product-post.ts';
+import { caption, displayName, imageSize, largerPhoto, pickProducts, posterHtml, posterStyleFor } from './product-post.ts';
 import { ReviewStore } from './review-store.ts';
 import { DEFAULT_MIN_IMAGE, priceLabel, readStore, StoreError, type Get, type Product } from './store-products.ts';
 
@@ -85,7 +85,7 @@ export async function runStoreJob(input: StoreJobInput, deps: StoreJobDeps): Pro
       if (!photo || !size || Math.min(size.width, size.height) < DEFAULT_MIN_IMAGE) continue;
       const png = join(work, `post-${made.length + 1}.png`);
       const jpg = join(work, `post-${made.length + 1}.jpg`);
-      await deps.capture(posterHtml(product, `data:${photo.type.split(';')[0]!.trim()};base64,${photo.bytes.toString('base64')}`), png);
+      await deps.capture(posterHtml(product, `data:${photo.type.split(';')[0]!.trim()};base64,${photo.bytes.toString('base64')}`, posterStyleFor(made.length, size)), png);
       await deps.toJpeg(png, jpg);
       made.push({ product, name: displayName(product).name, price: priceLabel(product).text, text: caption(product), jpg });
     }

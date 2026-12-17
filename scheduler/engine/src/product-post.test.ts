@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { caption, displayName, imageSize, largerPhoto, pickProducts, posterHtml, priceParts } from './product-post.ts';
+import { caption, displayName, imageSize, largerPhoto, pickProducts, posterHtml, posterStyleFor, priceParts } from './product-post.ts';
 import type { Product } from './store-products.ts';
 
 const product = (extra: Partial<Product> = {}): Product => ({
@@ -60,11 +60,28 @@ test('a shop host that serves sizes by address is asked for the large copy', () 
   assert.equal(largerPhoto('https://shop.test/images/650w/a.jpg'), 'https://shop.test/images/650w/a.jpg');
 });
 
-test('the poster never puts words over the photo, keeps white words readable, and crops only a photo that loses almost nothing', () => {
+test('every poster style keeps words off the photo, readable, and crops only a photo that loses almost nothing', () => {
+  for (const style of ['arch', 'band', 'gallery', 'catalogue'] as const) {
+    const html = posterHtml(product(), 'data:image/png;base64,AAAA', style);
+    const frame = html.slice(html.indexOf('id="frame"'), html.indexOf('</div>', html.indexOf('id="frame"')));
+    assert.doesNotMatch(frame, /₹|600ml|Press/, style);
+    assert.match(html, /₹2,199/, style);
+    assert.match(html, /4\.5/, style);
+    assert.match(html, /kept>=\.96/, style);
+    assert.match(html, /objectFit='contain'/, style);
+  }
+});
+
+test('the poster script runs at once on load, without waiting for anything asynchronous', () => {
   const html = posterHtml(product(), 'data:image/png;base64,AAAA');
-  const arch = html.slice(html.indexOf('id="arch"'), html.indexOf('</div>', html.indexOf('id="arch"')));
-  assert.doesNotMatch(arch, /₹|600ml|Press/);
-  assert.match(html, /4\.5/);
-  assert.match(html, /kept>=\.96/);
-  assert.match(html, /objectFit='contain'/);
+  assert.doesNotMatch(html, /await|async/);
+  assert.match(html, /visibility:hidden/);
+  assert.match(html, /visibility='visible'/);
+});
+
+test('the four styles take turns, and a wide photo gets the gallery frame instead of the arch', () => {
+  const square = { width: 1000, height: 1000 };
+  assert.deepEqual([0, 1, 2, 3, 4].map((i) => posterStyleFor(i, square)), ['arch', 'band', 'gallery', 'catalogue', 'arch']);
+  assert.equal(posterStyleFor(0, { width: 2000, height: 1000 }), 'gallery');
+  assert.equal(posterStyleFor(0, null), 'arch');
 });

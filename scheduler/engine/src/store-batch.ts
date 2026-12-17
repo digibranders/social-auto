@@ -4,8 +4,8 @@
  */
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { captureHtml } from './chrome-render.ts';
-import { caption, imageSize, largerPhoto, pickProducts, posterHtml } from './product-post.ts';
+import { captureSettled } from './chrome-render.ts';
+import { caption, imageSize, largerPhoto, pickProducts, posterHtml, posterStyleFor } from './product-post.ts';
 import { safeFetchBytes, type SafeFetchOptions } from './safe-fetch.ts';
 import { checkProduct, DEFAULT_MIN_IMAGE, priceLabel, readProduct, readStore, StoreError, type Get, type Product, type Source } from './store-products.ts';
 
@@ -41,7 +41,7 @@ export function liveDeps(options: { local?: boolean; minImage?: number } = {}): 
   const fetchOptions = (url: string): SafeFetchOptions =>
     options.local && ['127.0.0.1', 'localhost'].includes(new URL(url).hostname) ? { fetchFn: fetch, resolve: async () => ['93.184.216.34'] } : {};
   const bytes: BatchDeps['bytes'] = (url) => safeFetchBytes(url, { ...fetchOptions(url), maxBytes: 15_000_000, accept: '*/*' });
-  return { bytes, get: async (url) => (await bytes(url)).bytes.toString('utf8'), capture: captureHtml, ...(options.minImage === undefined ? {} : { minImage: options.minImage }) };
+  return { bytes, get: async (url) => (await bytes(url)).bytes.toString('utf8'), capture: captureSettled, ...(options.minImage === undefined ? {} : { minImage: options.minImage }) };
 }
 
 export function artPrompt(product: Pick<Product, 'title' | 'category' | 'description'>): string {
@@ -99,8 +99,8 @@ const dataUrl = (bytes: Buffer, type: string): string => `data:${type};base64,${
 export async function renderPost(dir: string, id: string, deps: Pick<BatchDeps, 'capture'>): Promise<string> {
   const { post } = await postOf(dir, id);
   const file = join(dir, `post-${id}.png`);
-  const photo = dataUrl(await readFile(join(dir, post.photo)), post.photoType);
-  await deps.capture(posterHtml(post.product, photo), file);
+  const bytes = await readFile(join(dir, post.photo));
+  await deps.capture(posterHtml(post.product, dataUrl(bytes, post.photoType), posterStyleFor(Number(id) - 1, imageSize(bytes))), file);
   return file;
 }
 
