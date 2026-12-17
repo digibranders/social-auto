@@ -5,7 +5,7 @@
  */
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { captureHtml } from './chrome-render.ts';
+import { captureSettled } from './chrome-render.ts';
 import { pngToJpeg } from './png-to-jpeg.ts';
 import { liveDeps } from './store-batch.ts';
 import { runStoreJob, type StoreJobDeps } from './store-job.ts';
@@ -18,7 +18,7 @@ const live = liveDeps();
 const deps: StoreJobDeps = {
   get: live.get,
   bytes: live.bytes,
-  capture: captureHtml,
+  capture: captureSettled,
   // Chrome makes the JPEG too, so a server needs nothing besides the Chrome it already has.
   toJpeg: (png, jpg) => pngToJpeg(png, jpg),
 };

@@ -26,6 +26,8 @@ export function chromeArgs(profileDir: string, pngPath: string, pageUrl: string,
     '--headless=new',
     '--disable-gpu',
     '--hide-scrollbars',
+    // Every compositor stage finishes before the picture is taken, so a page that changed after its first paint never leaves a stale tile in it.
+    '--run-all-compositor-stages-before-draw',
     ...(env['CHROME_NO_SANDBOX'] === '1' ? ['--no-sandbox'] : []),
     `--user-data-dir=${profileDir}`,
     `--window-size=${size},${size}`,
