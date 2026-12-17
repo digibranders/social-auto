@@ -59,3 +59,12 @@ test('a shop host that serves sizes by address is asked for the large copy', () 
   assert.equal(largerPhoto('https://cdn11.bigcommerce.com/s-x/images/stencil/650w/products/1/2/a.jpg'), 'https://cdn11.bigcommerce.com/s-x/images/stencil/1280x1280/products/1/2/a.jpg');
   assert.equal(largerPhoto('https://shop.test/images/650w/a.jpg'), 'https://shop.test/images/650w/a.jpg');
 });
+
+test('the poster never puts words over the photo, keeps white words readable, and crops only a photo that loses almost nothing', () => {
+  const html = posterHtml(product(), 'data:image/png;base64,AAAA');
+  const arch = html.slice(html.indexOf('id="arch"'), html.indexOf('</div>', html.indexOf('id="arch"')));
+  assert.doesNotMatch(arch, /₹|600ml|Press/);
+  assert.match(html, /4\.5/);
+  assert.match(html, /kept>=\.96/);
+  assert.match(html, /objectFit='contain'/);
+});
