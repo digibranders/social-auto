@@ -39,6 +39,7 @@ import { summarizeClients, type ClientSummary } from './clients.ts';
 import { helpPage } from './help-page.ts';
 import { reviewPage, resetReview } from './review-page.ts';
 import { addClientForm } from './add-client.ts';
+import { rememberStoreLink } from './store-card.ts';
 import { clientOption, dropdown } from './dropdown.ts';
 import { makeDraggable, type DragRules } from './drag.ts';
 import { newPostForm } from './new-post.ts';
@@ -1131,7 +1132,7 @@ function openNewPost(brand: string | null, channel: string | null): void {
 }
 
 /** Adds a client, then opens its page so the channels can be connected. */
-async function submitNewClient(name: string, website: string, plan: Record<string, unknown> | null, requireAuthenticLogo: boolean): Promise<string | null> {
+async function submitNewClient(name: string, website: string, plan: Record<string, unknown> | null, requireAuthenticLogo: boolean, storeLink?: string): Promise<string | null> {
   try {
     const response = await fetch('/api/clients?action=add', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, ...(website ? { website } : {}), ...(website && plan ? { plan } : {}), ...(website && plan && requireAuthenticLogo ? { requireAuthenticLogo: true } : {}) }) });
     if (response.status === 401) {
@@ -1141,6 +1142,8 @@ async function submitNewClient(name: string, website: string, plan: Record<strin
     const answer = (await response.json().catch(() => null)) as Record<string, unknown> | null;
     if (!response.ok || typeof answer?.['brand'] !== 'string') return messageOf(answer) ?? `The server answered ${response.status}`;
     picker.close();
+    // A store address is not the client's website: it only fills in the Store products box on the client's page.
+    if (storeLink) rememberStoreLink(answer['brand'], storeLink);
     state.notice = { kind: 'ok', text: plan ? 'Client added. The posters are being made from the website; they will appear in Review for you to approve. Connect their channels next.' : 'Client added. Connect their channels next.' };
     await load();
     go({ page: 'client', brand: answer['brand'], tab: 'channels' });

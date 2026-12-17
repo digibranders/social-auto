@@ -44,6 +44,17 @@ async function asJpeg(url: string): Promise<File> {
   return new File([blob], 'product.jpg', { type: 'image/jpeg' });
 }
 
+const storeLinkKey = (brand: string): string => `store-link:${brand}`;
+
+/** Keeps the store address written in the Add a client window, to fill the Store products box on that client's page. */
+export function rememberStoreLink(brand: string, link: string): void {
+  try {
+    sessionStorage.setItem(storeLinkKey(brand), link);
+  } catch {
+    // Private browsing may refuse storage; the box is then simply empty.
+  }
+}
+
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 const tomorrow = (): string => {
@@ -111,6 +122,11 @@ export function storeCard(client: ClientSummary, submit: SubmitPost): HTMLElemen
 
 function buildStoreCard(client: ClientSummary, submit: SubmitPost): HTMLElement {
   const input = h('input', { type: 'text', class: 'text-input', 'aria-label': 'Store link', maxlength: '200', autocomplete: 'off', inputmode: 'url', placeholder: 'e.g. bluetokaicoffee.com', value: client.website ?? '' });
+  try {
+    input.value = sessionStorage.getItem(storeLinkKey(client.brand)) ?? '';
+  } catch {
+    input.value = '';
+  }
   const note = h('p', { class: 'muted', role: 'status' });
   const list = h('ul', { class: 'store-posts' });
   const draw = (batch: Batch | null): void => {
