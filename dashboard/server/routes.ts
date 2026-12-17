@@ -32,6 +32,7 @@ export const routes: Record<string, { method: string | string[]; load: () => Pro
   '/api/google/choose': { method: ['GET', 'POST'], load: () => import('../api/google/[step].js').then((m) => (request: Request) => (request.method === 'POST' ? m.POST(request) : m.GET(request))) },
   '/api/disconnect': { method: 'POST', load: () => import('../api/disconnect.js').then((m) => m.POST) },
   '/api/clients': { method: 'POST', load: () => import('../api/clients.js').then((m) => m.POST) },
+  '/api/store': { method: ['GET', 'POST'], load: () => import('../api/store.js').then((m) => (request: Request) => (request.method === 'POST' ? m.POST(request) : m.GET(request))) },
   '/api/manual': { method: 'POST', load: () => import('../api/manual.js').then((m) => m.POST) },
   '/api/pause': { method: 'POST', load: () => import('../api/pause.js').then((m) => m.POST) },
   '/api/edit': { method: 'POST', load: () => import('../api/edit.js').then((m) => m.POST) },

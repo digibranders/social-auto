@@ -7,7 +7,8 @@ import { button, h } from './ui.ts';
 export interface AddClientDeps {
   /** Resolves to an explanation when the client could not be added. */
   /** `plan` is what to post, where and for how long; null when the client is only being added. */
-  submit(name: string, website: string, plan: Record<string, unknown> | null, requireAuthenticLogo: boolean): Promise<string | null>;
+  /** `storeLink` is the store address when the client's posts are made from an online store; it is then not kept as the client's website. */
+  submit(name: string, website: string, plan: Record<string, unknown> | null, requireAuthenticLogo: boolean, storeLink?: string): Promise<string | null>;
   close(): void;
 }
 
@@ -125,6 +126,11 @@ export function addClientForm(deps: AddClientDeps): HTMLElement {
   const input = h('input', { id: 'client-name', type: 'text', class: 'text-input', 'aria-label': 'Client name', maxlength: '60', autocomplete: 'off', placeholder: 'e.g. Brand Basket' });
   const site = h('input', { id: 'client-website', type: 'text', class: 'text-input', 'aria-label': 'Client website', maxlength: '200', autocomplete: 'off', inputmode: 'url', placeholder: 'e.g. brandbasket.in' });
   const shown = h('p', { class: 'muted' });
+  // What the posts are made from: the client's own website (written posts) or its online store (the store's products and photos).
+  const kindWebsite = h('input', { id: 'client-kind-website', type: 'radio', name: 'client-kind', value: 'website', checked: 'checked' });
+  const kindStore = h('input', { id: 'client-kind-store', type: 'radio', name: 'client-kind', value: 'store' });
+  const siteLabel = h('label', { class: 'label', for: 'client-website' }, 'Website (optional)');
+  const siteNote = h('p', { class: 'muted' }, 'Posts are planned from this site. You can add or change it later on the client’s page.');
   input.addEventListener('input', () => {
     const label = previewLabel(input.value);
     shown.textContent = label ? `It will appear as “${label}”.` : '';
@@ -139,14 +145,19 @@ export function addClientForm(deps: AddClientDeps): HTMLElement {
     fields.element,
     h('label', { class: 'check-row', for: 'plan-logo-required' }, logoRequired, h('span', {}, 'Require the website\'s real logo on every poster (otherwise the brand name is written as text when no usable logo is found)')),
   );
-  const currentPlan = (): ReturnType<typeof readPlan> => fields.read(planOn.checked && site.value.trim() !== '');
+  const isStore = (): boolean => kindStore.checked;
+  const currentPlan = (): ReturnType<typeof readPlan> => fields.read(!isStore() && planOn.checked && site.value.trim() !== '');
   const refresh = (): void => {
-    planBox.hidden = site.value.trim() === '';
+    siteLabel.textContent = isStore() ? 'Store address (optional)' : 'Website (optional)';
+    siteNote.textContent = isStore() ? 'Posts are made from the store’s products: its own photo, name and price. After adding, open the client’s page and press “Make posts” under Store products.' : 'Posts are planned from this site. You can add or change it later on the client’s page.';
+    site.setAttribute('placeholder', isStore() ? 'e.g. bluetokaicoffee.com' : 'e.g. brandbasket.in');
+    site.setAttribute('aria-label', isStore() ? 'Client store address' : 'Client website');
+    planBox.hidden = isStore() || site.value.trim() === '';
     fields.element.hidden = !planOn.checked;
-    fields.refresh(planOn.checked && site.value.trim() !== '');
+    fields.refresh(!isStore() && planOn.checked && site.value.trim() !== '');
   };
   for (const control of [planOn, site, ...fields.controls]) control.addEventListener('input', refresh);
-  for (const control of [planOn, ...fields.controls]) control.addEventListener('change', refresh);
+  for (const control of [planOn, kindWebsite, kindStore, ...fields.controls]) control.addEventListener('change', refresh);
   refresh();
   const message = h('p', { class: 'form-message', role: 'status' });
   const save = button('Add client', 'btn btn-primary', () => {
@@ -165,7 +176,8 @@ export function addClientForm(deps: AddClientDeps): HTMLElement {
       save.disabled = false;
       return;
     }
-    void deps.submit(input.value, site.value.trim(), chosen.plan ? planPayload(chosen.plan) : null, Boolean(chosen.plan) && logoRequired.checked).then((problem) => {
+    const store = isStore();
+    void deps.submit(input.value, store ? '' : site.value.trim(), chosen.plan ? planPayload(chosen.plan) : null, Boolean(chosen.plan) && logoRequired.checked, store ? site.value.trim() : undefined).then((problem) => {
       if (!problem) return;
       message.textContent = problem;
       message.classList.add('is-error');
@@ -184,9 +196,14 @@ export function addClientForm(deps: AddClientDeps): HTMLElement {
     h('label', { class: 'label', for: 'client-name' }, 'Client name'),
     input,
     shown,
-    h('label', { class: 'label', for: 'client-website' }, 'Website (optional)'),
+    h('p', { class: 'label' }, 'What are the posts about'),
+    h('div', { class: 'check-grid' },
+      h('label', { class: 'check-row', for: 'client-kind-website' }, kindWebsite, h('span', {}, 'Website: posts written from its pages')),
+      h('label', { class: 'check-row', for: 'client-kind-store' }, kindStore, h('span', {}, 'Online store: posts made from its products')),
+    ),
+    siteLabel,
     site,
-    h('p', { class: 'muted' }, 'Posts are planned from this site. You can add or change it later on the client’s page.'),
+    siteNote,
     planBox,
     h('p', { class: 'muted' }, 'This makes the client’s folder so you can connect their channels and write posts by hand.'),
     h('div', { class: 'actions' }, save, button('Cancel', 'btn btn-quiet', deps.close)),
