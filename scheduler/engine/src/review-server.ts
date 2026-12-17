@@ -276,6 +276,8 @@ export function createReviewServer(options: ReviewServerOptions): Server {
     }
   };
   const storeOf = (versionId: string): ReviewStore => storeFor(versionId.split('.')[0] ?? '');
+  /** A plan file made by a store job: its pictures are the store's own photos, so nothing that needs the AI is done to it. */
+  const isStorePlan = (brand: string, planFile: string): boolean => { try { return storeFor(brand).list().some((i) => i.version.planFile === planFile && i.version.createdBy === 'store'); } catch { return false; } };
   const brands = (): string[] => readdirSync(root, { withFileTypes: true }).filter((d) => d.isDirectory() && BRAND.test(d.name)).map((d) => d.name);
 
   /** Today in India time (YYYY-MM-DD), by the clock this service was given. */
@@ -293,6 +295,8 @@ export function createReviewServer(options: ReviewServerOptions): Server {
     const v = item.version;
     const key = keyOf({ kind: 'redraw', brand: v.brand, planFile: v.planFile, postId: v.postId, ...(v.network ? { network: v.network } : {}) });
     const left = Math.max(0, redrawCap - brandJobs.filter((j) => j.key === key && countsAgainstCap(j)).length);
+    // A store post is the store's own photo with its real price: a new picture would be an AI drawing of the product, which is never made for it.
+    if (v.createdBy === 'store') return { canRedraw: false, redrawsLeft: 0 };
     return { canRedraw: REDRAWABLE.includes(item.status) && left > 0, redrawsLeft: left };
   };
   /** The day and time (India time) a post of a plan file is planned for, read from the plan file the pictures and the release come from. Cached by the file's modification time. */
@@ -471,9 +475,11 @@ export function createReviewServer(options: ReviewServerOptions): Server {
             const { job, created } = jobs.enqueue({ kind: 'topic', brand: topicBrand, site: topicSite, by, networks: topicFor, topicId, ...(topicDay ? { startDate: topicDay } : {}), ...(topicTime ? { time: topicTime } : {}) });
             return send(res, created ? 202 : 200, { job, created });
           }
-          if (body['kind'] !== 'copy') throw new ReviewError('INVALID', 'kind must be "copy", "carousel" or "topic" (drawing is asked for on the written batch)');
+          const fromStore = body['kind'] === 'store';
+          if (body['kind'] !== 'copy' && !fromStore) throw new ReviewError('INVALID', 'kind must be "copy", "store", "carousel" or "topic" (drawing is asked for on the written batch)');
           if (body['page'] !== undefined && typeof body['page'] !== 'boolean') throw new ReviewError('INVALID', 'page must be true or false');
-          const page = body['page'] === true;
+          // An online store is read whole (its product list), never as one page.
+          const page = !fromStore && body['page'] === true;
           const site = cleanSite(body['site'], { keepPath: page });
           // The brand is named by whoever owns it, never by the website: two customers with the same website are two brands. Our own staff's brands are named after the site.
           let jobBrand: string;
@@ -513,7 +519,7 @@ export function createReviewServer(options: ReviewServerOptions): Server {
               throw error;
             }
           }
-          const { job, created } = jobs.enqueue({ kind: 'copy', brand: jobBrand, site, by: scope.by(body['by']), networks: [...new Set(networks as string[])], days: spread.days, ...(page ? { page } : {}), ...(spread.weekdays ? { weekdays: spread.weekdays } : {}), ...(startDate ? { startDate } : {}), ...(time ? { time } : {}) });
+          const { job, created } = jobs.enqueue({ kind: fromStore ? 'store' : 'copy', brand: jobBrand, site, by: scope.by(body['by']), networks: [...new Set(networks as string[])], days: spread.days, ...(page ? { page } : {}), ...(spread.weekdays ? { weekdays: spread.weekdays } : {}), ...(startDate ? { startDate } : {}), ...(time ? { time } : {}) });
           return send(res, created ? 202 : 200, { job, created });
         }
         return send(res, 404, { error: 'Not found' });
@@ -632,6 +638,7 @@ export function createReviewServer(options: ReviewServerOptions): Server {
             replaceFor = replaceFor.filter((n) => connected.has(n));
             if (replaceFor.length === 0) throw new ReviewError('INVALID', 'none of the networks this post was written for is connected, so there is nothing to write');
           }
+          if (isStorePlan(brand, planFile)) throw new CopyStageError('CONFLICT', 'a post made from an online store cannot be replaced with a new topic');
           const { job, created } = jobs.enqueue({ kind: 'replace', brand, site: siteOf(brand), by: scope.by(body['by']), networks: replaceFor, planFile, postId });
           return send(res, created ? 202 : 200, { job, created });
         }
@@ -653,6 +660,7 @@ export function createReviewServer(options: ReviewServerOptions): Server {
           const body = await readJson(req);
           const network = body['network'];
           if (typeof network !== 'string' || !isNetwork(network)) throw new ReviewError('INVALID', `network must be one of ${NETWORKS.join(', ')}`);
+          if (isStorePlan(netBrand, netPlan)) throw new CopyStageError('CONFLICT', 'a batch made from an online store cannot get another channel yet');
           const batch = new CopyStage(join(root, netBrand), netBrand).get(netPlan);
           if (batch.closedAt) throw new CopyStageError('CLOSED', 'this batch was put away, so it cannot be changed');
           if (batch.posts.some((p) => p.captions?.[network] !== undefined)) throw new CopyStageError('CONFLICT', 'the batch already has that network');
@@ -1062,6 +1070,7 @@ export function createReviewServer(options: ReviewServerOptions): Server {
         const body = await readJson(req);
         const item = store.get(versionId);
         const v = item.version;
+        if (v.createdBy === 'store') throw new ReviewError('CONFLICT', 'this picture is the store\'s own photo, so it is not drawn again');
         if (item.status === 'approved') throw new ReviewError('CONFLICT', 'this poster is approved: withdraw it first, then it can be drawn again');
         if (item.status === 'superseded') throw new ReviewError('STALE', 'a newer picture of this post exists');
         const spec = { kind: 'redraw' as const, brand: v.brand, site: siteOf(v.brand), by: scope.by(body['by']), planFile: v.planFile, postId: v.postId, ...(v.network ? { network: v.network } : {}) };
