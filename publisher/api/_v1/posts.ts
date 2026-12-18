@@ -13,7 +13,10 @@
  *                                                   posts from then on, "<post>" for the networks on its own time and "<post>~<network>" for the one with a time of its own (with that network's
  *                                                   words and picture). Moving a network to the post's own moment puts it back on the post. A network that already sent the post cannot be moved.
  *                                                   Its words and pictures stay.
- * DELETE /api/v1/posts?externalId=...&postId=...    removes a post that has not gone out yet
+ * DELETE /api/v1/posts?externalId=...&postId=...    removes a post a product made. One that has not gone out is taken off the calendar; one that went out is also deleted on every network
+ *                                                   that allows it (Facebook, LinkedIn, Google). Answers {"ok":true,"results":[{"channel","platform","account","status":"removed"|"manual"|"failed","note"?}]}:
+ *                                                   "manual" is a network that cannot be deleted from outside (Instagram), so the customer deletes it there; it never blocks the removal.
+ *                                                   When a network refuses, the post is kept so it can be tried again: 503 with the same results and no "ok".
  */
 import type { ScheduledPost } from '../../lib/schedule.js';
 import { releasedSchedule } from '../../lib/customer-skip.js';
@@ -21,7 +24,8 @@ import { editPost } from '../../lib/editing.js';
 import { findWorkspace, isExternalId } from '../../lib/clients.js';
 import { apiError, errorResponse } from '../../lib/api-error.js';
 import { json } from '../../lib/http.js';
-import { removeNewPost, saveNewPost, updateNewPost } from '../../lib/manual-service.js';
+import { saveNewPost, updateNewPost } from '../../lib/manual-service.js';
+import { removePost } from '../../lib/unpublish.js';
 import { isManualId, toScheduled } from '../../lib/manual.js';
 import { isPlatform } from '../../lib/variants.js';
 import { applyOverrides, EditError, platformOfChannel, splitId } from '../../lib/overrides.js';
@@ -157,8 +161,12 @@ export async function DELETE(request: Request): Promise<Response> {
   const caller = await workspaceFor(request, params.get('externalId'));
   if (caller instanceof Response) return caller;
   try {
-    await removeNewPost(params.get('postId'), Date.now(), caller.brand);
-    return json(200, { ok: true });
+    const outcome = await removePost(params.get('postId'), Date.now(), caller.brand);
+    if (!outcome.gone) {
+      const failed = outcome.results.filter((r) => r.status === 'failed').map((r) => r.account);
+      return apiError(503, 'SERVICE_UNAVAILABLE', `the post could not be deleted on ${failed.join(', ')}. Nothing else was changed; try again.`, { results: outcome.results });
+    }
+    return json(200, { ok: true, results: outcome.results });
   } catch (error) {
     return failure(error, 'delete the post');
   }
