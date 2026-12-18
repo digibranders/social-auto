@@ -14,7 +14,7 @@ const SHORT_TOKEN = 'fake-short-user-token';
 const LONG_TOKEN = 'fake-long-user-token';
 const PAGE = { id: '111222333', name: 'Test Page', access_token: 'fake-page-token' };
 
-const posts: Array<{ page: string; url: string; caption: string }> = [];
+const posts: Array<{ id: string; postId: string; page: string; url: string; caption: string }> = [];
 
 async function form(req: IncomingMessage): Promise<URLSearchParams> {
   const chunks: Buffer[] = [];
@@ -62,8 +62,18 @@ createServer(async (req, res) => {
       const body = await form(req);
       if (body.get('access_token') !== PAGE.access_token) return refused(res, 'bad page token');
       if (!body.get('url') || !body.get('caption')) return refused(res, 'url and caption are required');
-      posts.push({ page: photos[1] as string, url: body.get('url') as string, caption: body.get('caption') as string });
-      return send(res, 200, { id: `photo${posts.length}`, post_id: `${photos[1]}_${posts.length}` });
+      const number = posts.length + 1;
+      posts.push({ id: `photo${number}`, postId: `${photos[1]}_${number}`, page: photos[1] as string, url: body.get('url') as string, caption: body.get('caption') as string });
+      return send(res, 200, { id: `photo${number}`, post_id: `${photos[1]}_${number}` });
+    }
+    const removal = /^\/([\w]+)$/.exec(url.pathname);
+    if (req.method === 'DELETE' && removal) {
+      const body = await form(req);
+      if (body.get('access_token') !== PAGE.access_token) return refused(res, 'bad page token');
+      const at = posts.findIndex((post) => post.id === removal[1] || post.postId === removal[1]);
+      if (at < 0) return refused(res, 'no such post');
+      posts.splice(at, 1);
+      return send(res, 200, { success: true });
     }
     const object = /^\/([\w]+)$/.exec(url.pathname);
     if (req.method === 'GET' && object) {

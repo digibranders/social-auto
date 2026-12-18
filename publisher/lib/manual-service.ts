@@ -60,7 +60,13 @@ export async function removeNewPost(id: unknown, now: number, brand?: string): P
   if (!post || (brand !== undefined && post.brand !== brand)) throw new EditError('no such post', 404, 'POST_NOT_FOUND');
   if (!isEditable(toScheduled(post), now)) throw new EditError('this post is already due or sent, so it can no longer be deleted', 409, 'POST_NOT_EDITABLE');
 
-  const remaining = file.posts.filter((p) => p.id !== id);
+  await dropManualPost(post, file.posts, etag);
+}
+
+/** Takes a hand-made post out of the list and tidies up after it: its edits, and any picture no other post uses. */
+export async function dropManualPost(post: ManualPost, all: readonly ManualPost[], etag: string | null): Promise<void> {
+  const id = post.id;
+  const remaining = all.filter((p) => p.id !== id);
   await saveManual({ posts: remaining }, etag);
   // Tidy up after the post is gone; a failure here only leaves an unused file behind. A picture another post still uses stays.
   const { overrides, etag: overridesEtag } = await loadOverrides();
