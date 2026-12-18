@@ -218,11 +218,18 @@ function parseReview(value: unknown): CreativeReview {
   return { regions, ...(Object.keys(markBoxes).length > 0 ? { markBoxes } : {}), marks, relevance: score('relevance'), composition: score('composition'), readableSmall: raw.readableSmall, textOverImportantArt: raw.textOverImportantArt, people, notes: typeof raw.notes === 'string' ? raw.notes.slice(0, 300) : '' };
 }
 
+/** Who makes a reading: the OpenAI vision model, or (when switched on) Claude, so that the second and the targeted third reading come from another model family. */
+export function readerFor(ai: AiConfig, reading: number): 'openai' | 'claude' {
+  const mode = ai.claudeRoles?.review ?? 'off';
+  return mode === 'all' || (mode === 'second' && reading >= 2) ? 'claude' : 'openai';
+}
+
 /** One vision request that transcribes and describes the poster. The decision is not made here (see judgeCreative). A model does not read the same picture the same way every time, so a poster is read more than once and must pass every reading. */
 export async function reviewCreative(ai: AiConfig, imagePath: string, message: string, fetchFn?: typeof fetch, reading = 1, allowed: readonly string[] = [], extraImages: readonly string[] = []): Promise<CreativeReview> {
   const bytes = await readFile(imagePath);
   return chatJson({
     ai,
+    ...(readerFor(ai, reading) === 'claude' ? { provider: 'claude' as const } : {}),
     ...(fetchFn ? { fetchFn } : {}),
     system: REVIEW_SYSTEM.replace('{MESSAGE}', message.replace(/"/g, "'")).replace('{ALLOWED}', allowed.length > 0 ? allowed.map((a) => `"${a.replace(/"/g, "'")}"`).join(', ') : 'none'),
     user: extraImages.length > 0 ? `Inspect this poster (independent reading ${reading}). The first picture is the whole poster; the next is an enlarged crop of one part of it, to help you read small or faint writing. Transcribe everything you can see in the crop as well as in the whole poster, including faint or partial writing, and report the boxes for the whole poster.` : `Inspect this poster (independent reading ${reading}).`,

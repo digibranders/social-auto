@@ -166,6 +166,7 @@ const userMessage = (input: DirectorInput, posts: readonly BatchPost[], keep: re
 export async function inventConcepts(input: DirectorInput, posts: readonly BatchPost[], keep: readonly CreativeConcept[] = [], problems: readonly string[] = []): Promise<CreativeConcept[]> {
   return chatJson({
     ai: input.ai,
+    ...(input.ai.claudeRoles?.director ? { provider: 'claude' as const } : {}),
     ...(input.fetchFn ? { fetchFn: input.fetchFn } : {}),
     system: DIRECTOR_SYSTEM.replace('PEOPLE_CAP', String(input.peopleCap)),
     user: userMessage(input, posts, keep, problems),

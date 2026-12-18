@@ -2,6 +2,7 @@ import { writeFile } from 'node:fs/promises';
 import { generateImage as generatePollinationsImage, ImageGenerationError, resolveImageModel } from './pollinations.ts';
 import { flatImageCost, UsageTally, costOf, type FallbackFrom } from './usage.ts';
 import { BudgetError, type PaidLedger } from './paid-ledger.ts';
+import { claudeConfigFromEnv, ClaudeError, type ClaudeConfig } from './claude.ts';
 
 /**
  * Which AI service writes the text and draws the pictures, and with what settings. OpenAI is the main provider when
@@ -31,6 +32,19 @@ export interface AiConfig {
   usage: UsageTally;
   /** When set, every OpenAI call is reserved against the budget caps before it is sent and recorded after (see paid-ledger.ts). */
   ledger?: PaidLedger;
+  /** Claude, when ANTHROPIC_API_KEY is set. It does only the jobs named in `claudeRoles`. */
+  claude?: ClaudeConfig | null;
+  claudeRoles?: ClaudeRoles;
+}
+
+/**
+ * Which jobs Claude does, so that another model family looks at the work and not only the one that made it. Everything is off unless it is switched on.
+ * `review`: "second" gives Claude the second reading of each finished poster and the targeted third; "all" gives it every reading.
+ * `director`: Claude invents the picture concepts instead of the OpenAI text model.
+ */
+export interface ClaudeRoles {
+  review: 'off' | 'second' | 'all';
+  director: boolean;
 }
 
 export class AiConfigError extends Error {
@@ -62,6 +76,20 @@ export function aiConfigFromEnv(env: Env): AiConfig {
   const limit = env['OPENAI_MAX_IMAGES_PER_RUN'] ? Number(env['OPENAI_MAX_IMAGES_PER_RUN']) : 40;
   if (!Number.isInteger(limit) || limit < 1) throw new AiConfigError('OPENAI_MAX_IMAGES_PER_RUN must be a whole number of at least 1');
 
+  let claude: ClaudeConfig | null;
+  try {
+    claude = claudeConfigFromEnv(env);
+  } catch (error) {
+    if (error instanceof ClaudeError) throw new AiConfigError(error.message);
+    throw error;
+  }
+  const review = env['CLAUDE_REVIEW'] || 'off';
+  if (review !== 'off' && review !== 'second' && review !== 'all') throw new AiConfigError('CLAUDE_REVIEW must be "off", "second" or "all"');
+  const director = env['CLAUDE_DIRECTOR'] || 'off';
+  if (director !== 'off' && director !== 'on') throw new AiConfigError('CLAUDE_DIRECTOR must be "on" or "off"');
+  if ((review !== 'off' || director === 'on') && !claude) throw new AiConfigError('CLAUDE_REVIEW and CLAUDE_DIRECTOR need ANTHROPIC_API_KEY (and ANTHROPIC_WORKSPACE_ID for a key that is not tied to a workspace)');
+  if ((review !== 'off' || director === 'on') && primary !== 'openai') throw new AiConfigError('CLAUDE_REVIEW and CLAUDE_DIRECTOR work beside OpenAI, which draws the pictures');
+
   const other = primary === 'openai' ? pollinationsKey : openaiKey;
   const allowed = env['AI_FALLBACK'];
   if (allowed !== undefined && allowed !== '' && allowed !== 'on' && allowed !== 'off') throw new AiConfigError('AI_FALLBACK must be "on" or "off"');
@@ -79,6 +107,8 @@ export function aiConfigFromEnv(env: Env): AiConfig {
     maxOpenAiImages: limit,
     pollinationsImageModel: resolveImageModel(undefined, env),
     usage: new UsageTally(),
+    claude,
+    claudeRoles: { review, director: director === 'on' },
   };
 }
 
