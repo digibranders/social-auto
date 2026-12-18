@@ -34,6 +34,7 @@ export const BRANDING_REASONS = [
   'UNVERIFIED_PROVENANCE',
   'ICON_NOT_CONFIRMED',
   'LOGO_COMPOSITOR_UNAVAILABLE',
+  'LOGO_OFF',
 ] as const;
 export type BrandingReason = (typeof BRANDING_REASONS)[number];
 
@@ -51,6 +52,7 @@ export const BRANDING_REASON_TEXT: Readonly<Record<BrandingReason, string>> = {
   UNVERIFIED_PROVENANCE: 'It could not be shown that this picture is the business\'s own logo.',
   ICON_NOT_CONFIRMED: 'The site icon was not confirmed to be the same mark as the logo.',
   LOGO_COMPOSITOR_UNAVAILABLE: 'The real logo cannot be placed on posters yet, and this client requires one.',
+  LOGO_OFF: 'Posters carry no logo: the logo is switched off.',
 };
 
 export type LogoFileKind = 'png' | 'jpeg' | 'webp' | 'svg';
@@ -233,7 +235,12 @@ export interface BrandingInput {
   requireAuthenticLogo: boolean;
   /** Whether the code that places a real logo on a finished poster exists and is switched on. */
   compositorReady: boolean;
+  /** Only an explicit `false` leaves the logo off: posters then carry none, whatever the site has (a client that requires one still gets it). Left out, the logo is used as before. */
+  logoOnPosters?: boolean;
 }
+
+/** Whether posters carry the site's real logo. They do not unless POSTER_LOGO=on (a client that requires the logo has it either way). */
+export const posterLogoOn = (env: Readonly<Record<string, string | undefined>>): boolean => env['POSTER_LOGO'] === 'on';
 
 /** The logo file inside the brand's folder, never outside it (a profile naming a path elsewhere is not followed). */
 function fileInside(brandDir: string, relative: string): string | null {
@@ -266,6 +273,8 @@ function provenanceOf(source: NonNullable<Brand['logoSource']>): { trusted: true
  */
 export function resolveBranding(input: BrandingInput): BrandingDecision {
   const { brand, brandDir } = input;
+  // The logo is switched off: nothing is looked for, frozen or drawn around. A client that requires the real logo is the one exception.
+  if (input.logoOnPosters === false && !input.requireAuthenticLogo) return { intendedMode: 'text_only_fallback', appliedMode: 'text_only', status: 'resolved', reasonCode: 'LOGO_OFF', reason: BRANDING_REASON_TEXT.LOGO_OFF };
   const source = brand.logoSource;
   const fallback = (reasonCode: BrandingReason): BrandingDecision => unusable(input, reasonCode);
 

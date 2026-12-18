@@ -10,7 +10,7 @@ import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { aiConfigFromEnv } from './ai.ts';
 import { slugFromSite } from './analyze.ts';
-import { COMPOSITOR_READY, assertMayDraw, freezeLogo, logoPathFor, resolveBranding } from './branding.ts';
+import { COMPOSITOR_READY, assertMayDraw, freezeLogo, logoPathFor, posterLogoOn, resolveBranding } from './branding.ts';
 import { drawCarousel, planCarouselTopic, runCarousel } from './carousel-run.ts';
 import { parseBrand, readJson } from './content.ts';
 import { isCustomerFact } from './customer-facts.ts';
@@ -66,7 +66,7 @@ async function main(): Promise<void> {
   const facts = applyReview(loaded.facts.filter((f) => f.status === 'usable' && !isCustomerFact(f)), await loadReview(brandDir)).facts;
 
   // The real logo goes on the last slide only. A client that requires it is stopped before anything is bought when it cannot be had.
-  const brandingInput = { brand, brandDir, requireAuthenticLogo: values['require-logo'], compositorReady: COMPOSITOR_READY };
+  const brandingInput = { brand, brandDir, requireAuthenticLogo: values['require-logo'], compositorReady: COMPOSITOR_READY, logoOnPosters: posterLogoOn(process.env) };
   const decided = resolveBranding(brandingInput);
   assertMayDraw(decided);
   const branding = freezeLogo(brandDir, decided, logoPathFor(brandingInput, decided));
