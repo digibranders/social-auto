@@ -2,6 +2,7 @@ import { redact, textCandidates, type AiConfig, type TextCandidate } from './ai.
 import { costOf, RATES, type FallbackFrom } from './usage.ts';
 import { BudgetError } from './paid-ledger.ts';
 import { UNTRUSTED_DATA_RULE } from './instruction-guard.ts';
+import { askClaude, ClaudeError, type ClaudeBlock, type ClaudeTurn } from './claude.ts';
 
 const REQUEST_TIMEOUT_MS = 180_000;
 
@@ -26,6 +27,8 @@ export interface ChatJsonOptions<T> {
   retryDelaysMs?: readonly number[];
   /** How many answers may be asked for from one provider, each corrected with what was wrong with the last (default 2). */
   attempts?: number;
+  /** Ask Claude instead of OpenAI (it must be configured, see ai.ts). Claude is never a backup for OpenAI and OpenAI is never a backup for Claude: a failure is an error. */
+  provider?: 'claude';
 }
 
 type ContentPart = { type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } };
@@ -98,6 +101,51 @@ async function complete(candidate: TextCandidate, messages: ChatMessage[], fetch
   return content;
 }
 
+/** An OpenAI-shaped message turned into Claude's: the system text is separate, and a picture given as a data URL becomes a base64 block. */
+function toClaude(messages: readonly ChatMessage[]): { system: string; turns: ClaudeTurn[] } {
+  const system = messages.filter((m) => m.role === 'system').map((m) => (typeof m.content === 'string' ? m.content : '')).join('\n\n');
+  const turns = messages
+    .filter((m) => m.role !== 'system')
+    .map((m): ClaudeTurn => ({
+      role: m.role === 'assistant' ? 'assistant' : 'user',
+      content: typeof m.content === 'string' ? [{ type: 'text', text: m.content }] : m.content.map((part): ClaudeBlock => {
+        if (part.type === 'text') return { type: 'text', text: part.text };
+        const match = /^data:([^;,]+);base64,(.+)$/s.exec(part.image_url.url);
+        if (!match) throw new LlmError('Claude can only be shown pictures given as base64 data');
+        return { type: 'image', source: { type: 'base64', media_type: match[1] as string, data: match[2] as string } };
+      }),
+    }));
+  return { system, turns };
+}
+
+/** One Claude call, reserved on the same spending ledger as an OpenAI call and recorded in the same usage tally. */
+async function completeClaude(messages: ChatMessage[], fetchFn: typeof fetch, ai: AiConfig): Promise<string> {
+  const claude = ai.claude;
+  if (!claude) throw new LlmError('Claude is not configured (ANTHROPIC_API_KEY)');
+  const ledger = ai.ledger;
+  const pictures = messages.some((m) => typeof m.content !== 'string' && m.content.some((p) => p.type === 'image_url'));
+  const callId = ledger?.reserve({ operation: pictures ? 'vision' : 'text', model: claude.model, ...(ai.usage.post !== null ? { postId: ai.usage.post } : {}), requestKey: JSON.stringify(messages), maxCostUsd: maxTextCallUsd(claude.model, messages) });
+  if (ledger && callId) ledger.markInFlight(callId);
+  const { system, turns } = toClaude(messages);
+  const who = `Claude ${claude.model}`;
+  let answer;
+  try {
+    answer = await askClaude(claude, { system, content: [], turns, maxTokens: MAX_OUTPUT_TOKENS }, fetchFn);
+  } catch (error) {
+    if (error instanceof ClaudeError && error.status !== undefined) {
+      if (ledger && callId) ledger.fail(callId, `status ${error.status}`);
+      throw new LlmError(`${who} returned ${error.status}: ${error.message.slice(0, 300)}`);
+    }
+    // Sent, but no answer was read: it may have been accepted, so it is never sent again on its own.
+    if (ledger && callId) ledger.markUnknown(callId, error instanceof Error ? error.message : String(error));
+    throw error;
+  }
+  if (ledger && callId) ledger.complete(callId, { actualCostUsd: answer.costUsd, inputTokens: answer.inputTokens, outputTokens: answer.outputTokens });
+  if (!answer.text) throw new LlmError(`${who} returned an empty response`);
+  ai.usage.add({ kind: 'text', model: claude.model, inputTokens: answer.inputTokens, outputTokens: answer.outputTokens });
+  return answer.text;
+}
+
 function extractJson(content: string): unknown {
   const start = content.indexOf('{');
   const end = content.lastIndexOf('}');
@@ -113,7 +161,11 @@ export async function chatJson<T>(options: ChatJsonOptions<T>): Promise<T> {
   const failures: string[] = [];
   const fetchFn = options.fetchFn ?? fetch;
   const images = options.images ?? [];
-  const candidates = textCandidates(options.ai).filter((candidate) => images.length === 0 || candidate.label === 'OpenAI');
+  const viaClaude = options.provider === 'claude';
+  if (viaClaude && !options.ai.claude) throw new LlmError('Claude is not configured (ANTHROPIC_API_KEY)');
+  const candidates = viaClaude
+    ? [{ label: 'OpenAI' as const, endpoint: '', apiKey: '', model: (options.ai.claude as { model: string }).model }]
+    : textCandidates(options.ai).filter((candidate) => images.length === 0 || candidate.label === 'OpenAI');
   const first = candidates[0];
   if (!first) throw new LlmError(images.length > 0 ? 'Reading pictures needs OpenAI, which is not configured' : 'No text model is configured');
   for (const candidate of candidates) {
@@ -131,7 +183,7 @@ export async function chatJson<T>(options: ChatJsonOptions<T>): Promise<T> {
         // not paid for and is not blocked as a repeat). An answer that never arrived (a dropped connection) is never sent again on its own.
         for (let retry = 0; ; retry += 1) {
           try {
-            content = await complete(candidate, messages, fetchFn, options.ai, standingIn ? { requested: `${first.label} ${first.model}`, reason: lastFailure ?? 'unknown' } : undefined);
+            content = viaClaude ? await completeClaude(messages, fetchFn, options.ai) : await complete(candidate, messages, fetchFn, options.ai, standingIn ? { requested: `${first.label} ${first.model}`, reason: lastFailure ?? 'unknown' } : undefined);
             break;
           } catch (error) {
             const delay = (options.retryDelaysMs ?? [1_000, 4_000])[retry];
