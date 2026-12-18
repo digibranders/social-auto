@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { finishConnect } from './connect-result.ts';
+import { finishConnect, viaPage } from './connect-result.ts';
 
 const request = new Request('http://localhost:4010/api/facebook-callback');
 
@@ -52,4 +52,29 @@ test('a client whose Instagram or Facebook connection failed is told which Meta 
   // LinkedIn and Google have no Meta screens, so their wording is unchanged.
   const linkedin = await finishConnect({ request, platform: 'linkedin', outcome: 'failed', clearCookie: 'c=' }).text();
   assert.doesNotMatch(linkedin, /Meta/);
+});
+
+test('a redirect to a product after a form post becomes a page that moves on, keeping the cookies', async () => {
+  const redirect = finishConnect({ request: new Request('https://dash.example/api/google/choose', { method: 'POST' }), platform: 'google', outcome: 'connected', clearCookie: 'pick=; Max-Age=0', extraCookies: ['done=1; Path=/'], returnUrl: 'https://app.brandbasket.in/social?x=1&y="2"' });
+  assert.equal(redirect.status, 302);
+  const page = viaPage(redirect);
+  assert.equal(page.status, 200);
+  assert.equal(page.headers.get('location'), null);
+  assert.equal(page.headers.get('content-type'), 'text/html; charset=utf-8');
+  assert.deepEqual(page.headers.getSetCookie(), ['pick=; Max-Age=0', 'done=1; Path=/']);
+  const html = await page.text();
+  assert.match(html, /<meta http-equiv="refresh" content="0;url=https:\/\/app\.brandbasket\.in\/social\?x=1&amp;y=%222%22&amp;social=connected&amp;channel=google"/);
+  assert.match(html, /<a href="https:\/\/app\.brandbasket\.in\/social\?x=1&amp;y=%222%22&amp;social=connected&amp;channel=google">continue here<\/a>/);
+  assert.doesNotMatch(html, /<script/);
+});
+
+test('only a redirect to a web address is turned into a page; everything else is left as it was', async () => {
+  const plain = new Response('nope', { status: 403 });
+  assert.equal(viaPage(plain), plain);
+  const noWhere = new Response(null, { status: 302 });
+  assert.equal(viaPage(noWhere), noWhere);
+  const script = new Response(null, { status: 302, headers: { Location: 'javascript:alert(1)' } });
+  assert.equal(viaPage(script), script);
+  const relative = new Response(null, { status: 302, headers: { Location: '/relative' } });
+  assert.equal(viaPage(relative), relative);
 });
