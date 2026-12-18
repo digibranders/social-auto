@@ -40,7 +40,7 @@ import { CrawlError } from './crawl.ts';
 import { assertPublishingEnabled, PublishingDisabledError } from './publishing-switch.ts';
 import { makeCreatives } from './ai-creative-pipeline.ts';
 import { modelReviewDeps, ordinaryChecks } from './copy-review.ts';
-import { COMPOSITOR_READY, assertMayDraw, freezeLogo, logoPathFor, resolveBranding, type BrandingDecision } from './branding.ts';
+import { COMPOSITOR_READY, assertMayDraw, freezeLogo, logoPathFor, posterLogoOn, resolveBranding, type BrandingDecision } from './branding.ts';
 import { registerForReview } from './review-register.ts';
 import { displayFact } from './evidence.ts';
 import { checkBrandIdentity, checkEvidence, checkLanguage, PreflightError } from './site-preflight.ts';
@@ -351,7 +351,7 @@ async function main(): Promise<void> {
   // How the posters will be branded is settled here, before anything is bought: a client that requires the website's real logo is stopped when it cannot be had.
   let branding: BrandingDecision | undefined;
   if (route === 'ai' && !values['plan-only']) {
-    const brandingInput = { brand, brandDir, requireAuthenticLogo: values['require-logo'], compositorReady: COMPOSITOR_READY };
+    const brandingInput = { brand, brandDir, requireAuthenticLogo: values['require-logo'], compositorReady: COMPOSITOR_READY, logoOnPosters: posterLogoOn(process.env) };
     const decided = resolveBranding(brandingInput);
     assertMayDraw(decided);
     branding = freezeLogo(brandDir, decided, logoPathFor(brandingInput, decided));
