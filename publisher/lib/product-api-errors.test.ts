@@ -240,11 +240,10 @@ test('editing, deleting and sending a post that is not there, is on its way or h
     await savePosted({ ...again.log, [postedKey(postId, channelId)]: { remoteId: 'li-1', permalink: 'https://example.test/p/1', postedAt: new Date().toISOString() } }, again.etag);
     expectError(await send(postId), 409, 'POST_ALREADY_SENT', 'send a post that has gone out');
 
-    // Sending dates a post now, so a post that has gone out (or whose time has come) is no longer editable or removable.
+    // Sending dates a post now, so a post that has gone out (or whose time has come) is no longer editable. Removing one that went out also deletes it on the networks (unpublish.test.ts).
     const manual = await loadManual();
     await saveManual({ ...manual.file, posts: manual.file.posts.map((p) => (p.id === postId ? { ...p, date: new Date(Date.now() - 3600_000).toISOString().replace('Z', '+00:00') } : p)) }, manual.etag);
     expectError(await edit(postId, { caption: 'too late' }), 409, 'POST_NOT_EDITABLE', 'edit a post that has gone out');
-    expectError(await remove(postId), 409, 'POST_NOT_EDITABLE', 'delete a post that has gone out');
     const final = await loadPosted();
     const cleared = { ...final.log };
     delete cleared[postedKey(postId, channelId)];
