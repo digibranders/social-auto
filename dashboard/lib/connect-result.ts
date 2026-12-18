@@ -94,3 +94,48 @@ export function finishConnect(options: {
   headers.set('Content-Type', 'text/html; charset=utf-8');
   return new Response(html, { status: outcome === 'connected' || outcome === 'denied' ? 200 : 400, headers });
 }
+
+const escapeHtml = (text: string): string => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+
+/**
+ * A redirect answered to a plain form post, turned into a small page that moves the person on. Every page of this site is sent with `form-action 'self'`, and
+ * Chrome applies that rule to where a form post is sent on to: a redirect from a form post to another site (a product's own address) is blocked, with a
+ * "Sending form data ... violates form-action" error, and the person is left on the form. A page that moves on by itself is not a form submission, so it is not
+ * stopped. The cookies the redirect carried are kept; any answer that is not a redirect to a web address is returned as it was.
+ */
+export function viaPage(response: Response): Response {
+  const to = response.headers.get('Location');
+  if (response.status < 300 || response.status >= 400 || !to) return response;
+  let target: URL;
+  try {
+    target = new URL(to);
+  } catch {
+    return response;
+  }
+  if (target.protocol !== 'https:' && target.protocol !== 'http:') return response;
+  const address = escapeHtml(target.toString());
+  const headers = new Headers(response.headers);
+  headers.delete('Location');
+  headers.set('Content-Type', 'text/html; charset=utf-8');
+  headers.set('Cache-Control', 'no-store');
+  const page = `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex, nofollow" />
+    <meta name="color-scheme" content="light dark" />
+    <meta http-equiv="refresh" content="0;url=${address}" />
+    <title>Taking you back</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body class="login-page">
+    <main class="login">
+      <h1>Taking you back</h1>
+      <p class="muted">One moment. If nothing happens, <a href="${address}">continue here</a>.</p>
+    </main>
+  </body>
+</html>
+`;
+  return new Response(page, { status: 200, headers });
+}

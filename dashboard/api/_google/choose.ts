@@ -6,7 +6,7 @@
  */
 import { guardFor } from '../../lib/connect-guard.js';
 import { describeError } from '../../lib/http.js';
-import { finishConnect, type Outcome } from '../../lib/connect-result.js';
+import { finishConnect, viaPage, type Outcome } from '../../lib/connect-result.js';
 import { chooserPage } from '../../lib/google-choose.js';
 import { clearedPickCookie, DONE_COOKIE, doneCookie, parseDoneCookie, parsePickCookie, PICK_COOKIE } from '../../lib/google-flow.js';
 import { askPublisher, parseChoices } from '../../lib/google-publisher.js';
@@ -45,7 +45,12 @@ export async function GET(request: Request): Promise<Response> {
   }
 }
 
+/** The listing was pressed on a plain form: where it sends the person on (a product's page is another site) has to be a page, not a redirect (see viaPage). */
 export async function POST(request: Request): Promise<Response> {
+  return viaPage(await save(request));
+}
+
+async function save(request: Request): Promise<Response> {
   if (!isSameOriginForm(request)) return html(403, 'Request not allowed');
   const pending = waiting(request);
   if (!pending) return expired(request);
