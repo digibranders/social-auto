@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { BrandingError, assertMayDraw, freezeLogo, inspectLogoFile, logoFileProblem, logoPathFor, resolveBranding, svgIsSafe, type BrandingInput } from './branding.ts';
+import { BrandingError, assertMayDraw, freezeLogo, inspectLogoFile, logoFileProblem, logoPathFor, posterLogoOn, resolveBranding, svgIsSafe, type BrandingInput } from './branding.ts';
 import type { Brand } from './content.ts';
 
 const png = (width: number, height: number, alpha = true): Buffer => {
@@ -198,4 +198,39 @@ test('deciding writes nothing; freezing keeps a copy of the logo under its own h
   } finally {
     w.done();
   }
+});
+
+test('posters carry no logo when the logo is switched off, however good the site\'s logo is, and nothing is frozen or drawn around one', () => {
+  const w = workspace();
+  try {
+    w.put('assets/logo.svg', svg());
+    const off = resolveBranding(input(w.dir, { compositorReady: true, logoOnPosters: false }));
+    assert.deepEqual([off.intendedMode, off.appliedMode, off.status, off.reasonCode], ['text_only_fallback', 'text_only', 'resolved', 'LOGO_OFF']);
+    assert.match(off.reason ?? '', /no logo/i);
+    assert.equal(off.logoAssetSha256, undefined, 'no logo file is recorded');
+    assert.doesNotThrow(() => assertMayDraw(off));
+    assert.equal(logoPathFor(input(w.dir), off), null, 'there is no logo file to freeze');
+    // Left unsaid, the logo is used as before (existing callers keep their behaviour); only an explicit off removes it.
+    assert.equal(resolveBranding(input(w.dir, { compositorReady: true })).status, 'applied');
+  } finally {
+    w.done();
+  }
+});
+
+test('a client that requires the real logo gets it even when posters carry no logo by default', () => {
+  const w = workspace();
+  try {
+    w.put('assets/logo.svg', svg());
+    const required = resolveBranding(input(w.dir, { compositorReady: true, logoOnPosters: false, requireAuthenticLogo: true }));
+    assert.deepEqual([required.appliedMode, required.status], ['authentic_logo', 'applied']);
+  } finally {
+    w.done();
+  }
+});
+
+test('the logo is off by default and only POSTER_LOGO=on turns it on', () => {
+  assert.equal(posterLogoOn({}), false);
+  assert.equal(posterLogoOn({ POSTER_LOGO: 'off' }), false);
+  assert.equal(posterLogoOn({ POSTER_LOGO: 'yes' }), false, 'only the exact word "on" counts');
+  assert.equal(posterLogoOn({ POSTER_LOGO: 'on' }), true);
 });
