@@ -17,6 +17,9 @@ export const RATES: Readonly<Record<string, { in: number; out: number }>> = {
   'gpt-image-2': { in: 5, out: 30 },
   'gpt-image-2.5-flare': { in: 5, out: 30 },
   'gpt-image-2.5-sunburst': { in: 5, out: 30 },
+  'claude-haiku-5-5': { in: 0.1, out: 0.5 },
+  'claude-sonnet-5-5': { in: 2, out: 10 },
+  'claude-opus-5-5': { in: 4, out: 20 },
 };
 
 /** OpenAI's approximate cost of one 1024x1024 picture (GPT Image 2 family) when the reply has no token counts. */
