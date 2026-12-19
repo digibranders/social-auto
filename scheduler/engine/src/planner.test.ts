@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { aiConfigFromEnv } from './ai.ts';
 import type { Brand } from './content.ts';
 import type { Concept, ConceptRecord } from './concepts.ts';
-import { conceptRecordOf, InsufficientConceptsError, planWeek } from './planner.ts';
+import { conceptRecordOf, InsufficientConceptsError, planWeek, recomposeCaption, splitClosing, validateDraft } from './planner.ts';
 
 const brand = {
   name: 'Acme Dental', handleUrl: 'acme.com', offer: 'Family dental care in town', audience: 'Families', tone: 'Warm', proofPoints: ['Free first visit for new patients'],
@@ -301,7 +301,8 @@ test('the writer is told to open a caption with what the headline promises, neve
   const { prompts } = await plan(3);
   assert.match(prompts[0] ?? '', /opens with what the headline promises/);
   assert.match(prompts[0] ?? '', /never say the headline again/);
-  assert.match(prompts[0] ?? '', /quote its wording, figures and meaning unchanged/);
+  assert.match(prompts[0] ?? '', /keep its figures and meaning unchanged/);
+  assert.match(prompts[0] ?? '', /Never describe the fact, its wording, the statement or the post/);
 });
 
 test('one correction names every post that failed and what each failed, not only the first', async () => {
@@ -329,4 +330,50 @@ test('the claim checks are not loosened: a post that still fails on the third tr
   assert.ok(result.posts.length > 0 && result.posts.length < 7, String(result.posts.length));
   assert.ok(result.posts.every((p) => p.pillar !== 'proof' && p.pillar !== 'education'));
   assert.ok(result.insufficientConcepts?.reasons.some((r) => /must be built on this proof point/.test(r)), JSON.stringify(result.insufficientConcepts));
+});
+
+test('the closing line is cut off exactly where it starts, so no letter of it is ever lost', () => {
+  const cta = 'Explore our services at digibranders.com (link in bio)';
+  // The writer left a full stop after the closing line: the old cut came out one letter late ("xplore ...").
+  const caption = `A partnership with us is for staying ahead of the curve.\n\n${cta}.`;
+  const { body, tail } = splitClosing(caption, [cta]);
+  assert.equal(body, 'A partnership with us is for staying ahead of the curve.');
+  assert.equal(tail, `${cta}.`);
+  assert.equal(recomposeCaption('A new body.', tail), `A new body.\n\n${cta}.`);
+});
+
+test('a closing line that is only the address is cut whole, with the first words kept', () => {
+  const caption = 'Seamlessly integrate with the tools you already use.\n\nVisit alsonotify.com.';
+  const { body, tail } = splitClosing(caption, ['Visit alsonotify.com']);
+  assert.equal(body, 'Seamlessly integrate with the tools you already use.');
+  assert.equal(tail, 'Visit alsonotify.com.');
+});
+
+test('the body keeps every word and paragraph as written, only the end is trimmed', () => {
+  const cta = 'Visit acme.test (link in bio)';
+  const caption = `First  paragraph with  two spaces.\n\n\nSecond paragraph.   \n\n${cta}`;
+  const { body, tail } = splitClosing(caption, [cta]);
+  assert.equal(body, 'First  paragraph with  two spaces.\n\n\nSecond paragraph.');
+  assert.equal(tail, cta);
+});
+
+test('without the engine\'s closing line there is no tail, and the whole caption is the body', () => {
+  assert.deepEqual(splitClosing('Just words.', ['Visit acme.test']), { body: 'Just words.', tail: '' });
+});
+
+test('the engine\'s own "(link in bio)" line is the tail even when the call to action is worded differently', () => {
+  const { body, tail } = splitClosing('Words here.\n\nSee more at acme.test (link in bio)', ['Visit acme.test']);
+  assert.equal(body, 'Words here.');
+  assert.equal(tail, 'See more at acme.test (link in bio)');
+});
+
+test('a call to action named in the middle of the words is not taken for the closing line', () => {
+  const caption = 'Visit acme.test today, it is easy, and we will help you.\n\nMore words follow.';
+  assert.deepEqual(splitClosing(caption, ['Visit acme.test']), { body: caption, tail: '' });
+});
+
+test('a caption that talks about its own wording is sent back to the writer with the sentence named', () => {
+  const draft = { headline: 'Does your site work on every phone?', subline: 'Built for every screen', caption: 'Does your site work on every phone? We build pages that fit every screen. This post keeps to one verified statement. Talk to us about your website today.', hashtags: [], visual: 'a phone standing on a clean desk', visualLink: 'the page fits the phone', painPoint: 'sites that break on phones' };
+  assert.throws(() => validateDraft(draft as never, 1), /talks about the post or its wording.*This post keeps to one verified statement/);
+  assert.doesNotThrow(() => validateDraft({ ...draft, caption: 'Does your site work on every phone? We build pages that fit every screen. Talk to us about your website today.' } as never, 1));
 });

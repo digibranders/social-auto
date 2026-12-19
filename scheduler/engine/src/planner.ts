@@ -5,6 +5,7 @@ import { parseWeekPlan, type Brand, type LayoutName, type PlannedPost, type Week
 import { assertCopySupported } from './copy-gate.ts';
 import { NETWORK_RULES } from './networks.ts';
 import { checkCopyQuality, ownWordCount } from './copy-quality.ts';
+import { MAX_QUESTIONS, metaCommentary, questionCount, repeatsHeadline } from './caption-text.ts';
 import { brandPrefixProblem, planQualifierProblem } from './headline-rules.ts';
 import { candidateCount, selectBest, type Candidate } from './candidate-selection.ts';
 import { reviewCandidates, type ReviewDeps, type ReviewOutcome } from './copy-review.ts';
@@ -61,7 +62,7 @@ export function scheduleDates({ startDate, time, utcOffset, count, weekdays }: P
 const WRITE_TRIES = 3;
 
 /** What the writer is told about a caption and a proof point, in the first request and again in a top-up. It states the checks; it loosens none of them. */
-export const CAPTION_RULES = 'Write each caption so it opens with what the headline promises and then adds one different detail: never say the headline again in other words, never repeat the hook, and never say the same thing twice in two sentences. When a post is built on a proof point or a fact, quote its wording, figures and meaning unchanged, in the headline, subline or caption, rather than rephrasing it.';
+export const CAPTION_RULES = 'Write each caption so it opens with what the headline promises and then adds one different detail: never say the headline again in other words, never repeat the hook, and never say the same thing twice in two sentences. When a post is built on a proof point or a fact, keep its figures and meaning unchanged and use its own words where you can, but say it as the business speaking to its customer. Never describe the fact, its wording, the statement or the post (no "this post...", "the stated fact...", "the wording...", "it does not add..."), and never add a sentence about what the caption leaves out.';
 
 const SYSTEM_PROMPT = `You are a senior social media copywriter and art director for businesses of every size.
 You write Instagram posts that each address one real customer pain point and show how the brand solves it.
@@ -208,6 +209,31 @@ export function recomposeCaption(body: string, tail: string): string {
   return closing === '' ? body : `${body.replace(/\s+$/, '')}\n\n${closing}`;
 }
 
+/**
+ * A caption split into its own words and the engine's closing line (the brand's call to action, "(link in bio)" and all), cut exactly where the closing line starts:
+ * both parts are slices of the caption itself, so no letter of either is ever lost or repeated. (The earlier cut sliced the caption at the length of a CLEANED copy,
+ * which could be longer than the words really were: the closing line came back as "xplore our services..." or "ify.com".) The closing line is found as the last place the
+ * call to action stands with nothing but punctuation after it; failing that, as a last line that ends in "(link in bio)". With neither, there is no tail.
+ */
+export function splitClosing(caption: string, callsToAction: readonly string[]): { body: string; tail: string } {
+  const wanted = callsToAction.map((c) => c.trim()).filter((c) => c !== '').flatMap((c) => [c, c.replace(/\s*\([^)]*\)\s*$/, '').trim()]).filter((c) => c !== '');
+  let at = -1;
+  for (const text of wanted) {
+    const found = caption.lastIndexOf(text);
+    // Only a call to action that really closes the caption counts: what follows it is nothing but punctuation and space.
+    if (found > at && /^[\s.!?…]*$/.test(caption.slice(found + text.length))) at = found;
+  }
+  if (at < 0) {
+    const lines = caption.split('\n');
+    for (let i = lines.length - 1; i >= 0; i -= 1) {
+      if ((lines[i] as string).trim() === '') continue;
+      if (/\(link in bio\)[\s.!?…]*$/i.test(lines[i] as string)) at = lines.slice(0, i).join('\n').length + (i > 0 ? 1 : 0);
+      break;
+    }
+  }
+  return at < 0 ? { body: caption.trim(), tail: '' } : { body: caption.slice(0, at).replace(/\s+$/, ''), tail: caption.slice(at) };
+}
+
 export function withoutCta(caption: string, cta: string): string {
   const text = cta.trim();
   if (text === '') return caption;
@@ -260,6 +286,11 @@ export function validateDraft(draft: DraftPost, position: number, brandName?: st
   }
   const weak = checkCopyQuality({ headline: draft.headline, caption: draft.caption });
   if (weak) throw new Error(`post ${position} failed the writing check: ${weak}`);
+  // A caption speaks to the customer; it never describes its own wording, its facts or "this post". Asked for again with the sentence named.
+  const questions = typeof draft.caption === 'string' ? questionCount(draft.caption) : 0;
+  if (questions > MAX_QUESTIONS) throw new Error(`post ${position} caption asks ${questions} questions; ask at most ${MAX_QUESTIONS} and answer them with what the facts say`);
+  const selfTalk = typeof draft.caption === 'string' ? metaCommentary(draft.caption) : null;
+  if (selfTalk) throw new Error(`post ${position} caption talks about the post or its wording instead of speaking to the reader ("${selfTalk.slice(0, 140)}"): remove that sentence and write only what the business says to its customer`);
   // The word range of the caption (the post's own words, without hashtags or the closing line): asked for while a correction is still possible. The last try accepts what it gets, so a plan never fails over length.
   if (options.captionWords !== undefined && typeof draft.caption === 'string') {
     const count = ownWordCount(draft.caption);
@@ -543,16 +574,10 @@ export async function planWeek(options: {
   let candidateReport: PlannedWeek['candidateReport'];
   if (oversample && options.candidates && posts.length > 0) {
     const byId = new Map(offerable.map((f) => [f.id, f]));
+    // The words and the closing line of each candidate, both exact slices of its caption (see splitClosing); the inline mentions of the call to action are taken out of the words only.
     const split = (p: PlannedPost): { body: string; tail: string } => {
-      let body = withoutCta(withoutCta(p.caption, brand.callToAction), p.cta?.text ?? '');
-      // The engine's own call-to-action line ("Visit example.com (link in bio)") is not a claim of the post, whichever call to action produced it.
-      const lines = body.split('\n');
-      for (let i = lines.length - 1; i >= 0; i--) {
-        if (lines[i]?.trim() === '') continue;
-        if (/\(link in bio\)\s*$/.test(lines[i] as string)) body = lines.slice(0, i).join('\n').replace(/\s+$/, '');
-        break;
-      }
-      return { body, tail: p.caption.slice(body.length) };
+      const { body, tail } = splitClosing(p.caption, [p.cta?.text ?? '', brand.callToAction]);
+      return { body: withoutCta(withoutCta(body, brand.callToAction), p.cta?.text ?? ''), tail };
     };
     const outcomes = await reviewCandidates(
       posts.map((p) => ({ id: p.id, draft: { headline: p.headline, subline: p.subline, caption: split(p).body }, facts: (p.factIds ?? []).flatMap((id) => byId.get(id) ?? []) })),
@@ -562,6 +587,12 @@ export async function planWeek(options: {
     posts.forEach((p, i) => {
       const o = outcomes[i] as ReviewOutcome;
       if (o.status === 'dropped') { dropped.push(`${p.id}: ${o.reasons.join('; ')} [headline: "${p.headline}"]`); return; }
+      // A caption must still have words of its own after the review: one that is only the closing line is no post (a site's button text can come out that way). Shorter than the range asked for is the writer's own check, earlier.
+      const bodyNow = o.rewritten ? o.draft.caption : split(p).body;
+      // The review's own rewrite is not held to the writer's rules, so the same two are applied to what it returns: nothing that talks about the post, nothing that only repeats the headline.
+      const rewriteSelfTalk = o.rewritten ? metaCommentary(bodyNow) : null;
+      if (rewriteSelfTalk) { dropped.push(`${p.id}: its caption talks about the post instead of speaking to the reader ("${rewriteSelfTalk.slice(0, 100)}") [headline: "${p.headline}"]`); return; }
+      if (repeatsHeadline(bodyNow, o.rewritten ? o.draft.headline : p.headline)) { dropped.push(`${p.id}: its caption adds nothing to the headline once the closing line is taken away [headline: "${p.headline}"]`); return; }
       const rewritten = o.rewritten ? { headline: o.draft.headline, subline: o.draft.subline, caption: recomposeCaption(o.draft.caption, split(p).tail) } : {};
       survivors.push({ ...p, ...rewritten, evidenceChecks: [...(p.evidenceChecks ?? []).filter((c) => c !== 'semantic_support_unverified'), o.rewritten ? 'semantic_support_rewritten_once' : 'semantic_support_structured_verdict'] });
     });
