@@ -83,7 +83,7 @@ export const COMPOSITION_BY_NETWORK: Record<Network, string> = {
   instagram: 'The strongest, most direct picture of the idea: one clear subject, close and bold, the kind of image that stops a scroll.',
   facebook: 'A warmer, wider view: the idea shown in its everyday setting, with people or a place around it, and a different camera angle from the Instagram picture.',
   linkedin: 'A calm, professional view for a business reader: the idea at work in a real setting, composed for a wide frame, with room to breathe.',
-  google: 'A plain, factual view for someone searching nearby: the product or service shown simply and honestly, a different scene from the social pictures.',
+  google: 'A clear, specific picture for someone searching nearby: the product or service shown in one concrete, believable scene with real objects in a real setting, never a generic stock office or floating icons, a different scene from the social pictures.',
 };
 
 /** The length worth aiming for, in words for the writer, e.g. "about 100 to 300 characters". */

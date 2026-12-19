@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { captionTarget } from './planner.ts';
-import { captionRulesView, composeVariant, NETWORK_RULES, NETWORKS, pictureGroups, recommendedLengthText, SQUARE_SHAPE, variantTexts, type PostVariants } from './networks.ts';
+import { captionRulesView, COMPOSITION_BY_NETWORK, composeVariant, NETWORK_RULES, NETWORKS, pictureGroups, recommendedLengthText, SQUARE_SHAPE, variantTexts, type PostVariants } from './networks.ts';
 
 const v = (caption: string, hashtags: string[] = []) => ({ caption, hashtags });
 
@@ -60,4 +60,10 @@ test('the main caption, which is Instagram\'s, is asked for inside Instagram\'s 
   const words = NETWORK_RULES.instagram.words as { min: number; max: number };
   assert.deepEqual(words, { min: 80, max: 120 });
   for (const facts of [1, 2, 3]) assert.equal(captionTarget(facts), '80 to 120 words');
+});
+
+test('the Google picture is asked for a concrete, believable scene, not a plain stock one', () => {
+  assert.doesNotMatch(COMPOSITION_BY_NETWORK.google, /plain|simply/i);
+  assert.match(COMPOSITION_BY_NETWORK.google, /concrete/i);
+  assert.match(COMPOSITION_BY_NETWORK.google, /different scene from the social pictures/);
 });
