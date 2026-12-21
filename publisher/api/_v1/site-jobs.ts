@@ -64,6 +64,17 @@ export async function POST(request: Request): Promise<Response> {
     const engine = engineFor(product.id, workspace.brand);
     if (engine instanceof Response) return engine;
 
+    // "person": posts written in the first person from the customer's own saved setup (see /api/v1/person); LinkedIn only, no website involved.
+    if (body['kind'] === 'person') {
+      const count = body['count'];
+      if (count !== undefined && !(typeof count === 'number' && Number.isInteger(count) && count >= 1 && count <= 5)) return apiError(400, 'INVALID_REQUEST', 'count must be a whole number from 1 to 5');
+      const day = body['startDate'];
+      if (day !== undefined && (typeof day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(day))) return apiError(400, 'INVALID_REQUEST', 'startDate must be a day like 2026-12-07');
+      const personBy = engineActor(product.id, request.headers.has('x-social-actor') ? actorOf(request) : null);
+      const made = await engine.startPerson({ actor: personBy, ...(typeof count === 'number' ? { count } : {}), ...(typeof day === 'string' ? { startDate: day } : {}) });
+      return json(made.created ? 202 : 200, { job: made.job, created: made.created });
+    }
+
     // "store": the address is an online store (its products, photos and prices are read), not a website to write from. Anything else is the usual website.
     const asked = body['kind'];
     if (asked !== undefined && asked !== 'website' && asked !== 'store') return apiError(400, 'INVALID_REQUEST', 'kind must be "website" or "store"');

@@ -26,6 +26,8 @@ export interface SignupResult {
   wabaId: string;
   /** The PIN the number was registered with, when this call registered it: the caller must keep it (encrypted), Meta asks for it to move or re-register the number. */
   pin?: string;
+  /** Meta says the number is also in use on the WhatsApp Business app (coexistence). Only known when no PIN was given. */
+  onBizApp?: true;
 }
 
 /** Six random digits, leading zeros kept. */
@@ -84,10 +86,26 @@ export async function completeSignup(input: SignupInput, env: NodeJS.ProcessEnv 
   // A PIN given by the caller is used as before. With none, the number is registered only when Meta says it is not connected yet (a connected number needs no
   // registration, and registering it again with a PIN of ours could be refused), and the PIN made here is handed back to be kept.
   let used = pin;
+  let onBizApp = false;
   if (used === null) {
-    const state = await graph('read number', `/${phoneNumberId}?fields=status`, { method: 'GET' }, token);
-    if (state['status'] !== 'CONNECTED') used = newPin();
+    const state = await graph('read number', `/${phoneNumberId}?fields=status,is_on_biz_app`, { method: 'GET' }, token);
+    onBizApp = state['is_on_biz_app'] === true;
+    if (state['status'] !== 'CONNECTED' && !onBizApp) used = newPin();
   }
   if (used !== null) await graph('register number', `/${phoneNumberId}/register`, { method: 'POST', body: JSON.stringify({ messaging_product: 'whatsapp', pin: used }) }, token);
-  return { token, phoneNumberId, wabaId, ...(used !== null ? { pin: used } : {}) };
+  return { token, phoneNumberId, wabaId, ...(used !== null ? { pin: used } : {}), ...(onBizApp ? { onBizApp: true as const } : {}) };
+}
+
+/**
+ * A number connected through the WhatsApp Business app: asks Meta to send the chat history the owner agreed to share on the phone. Meta allows this once, within 24 hours
+ * of connecting, and answers with `history` webhooks (or an error when the owner declined). Best effort: a refusal here never undoes the connection.
+ */
+export async function requestHistorySync(token: string, phoneNumberId: string): Promise<boolean> {
+  try {
+    await graph('request chat history', `/${phoneNumberId}/smb_app_data`, { method: 'POST', body: JSON.stringify({ messaging_product: 'whatsapp', sync_type: 'history' }) }, token);
+    return true;
+  } catch (error) {
+    console.error(`whatsapp: chat history was not requested for ${phoneNumberId}: ${error instanceof Error ? error.message : String(error)}`);
+    return false;
+  }
 }

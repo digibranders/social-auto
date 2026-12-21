@@ -164,9 +164,30 @@ export interface StatusUpdate {
   errorCode?: number;
 }
 
+/** A message that is not new to the business: shared chat history, or one the owner typed on the phone. It is kept in the chat, and starts no automation. */
+export interface SyncedMessage {
+  id: string;
+  direction: MessageDirection;
+  contact: string;
+  type: string;
+  text: string;
+  at: string;
+  phoneNumberId: string;
+  status?: DeliveryStatus;
+}
+
+/** The owner edited or deleted one of their own messages on the phone: the kept message's words change. */
+export interface MessageEdit {
+  id: string;
+  text: string;
+}
+
 export interface WebhookEvents {
   messages: IncomingMessage[];
   statuses: StatusUpdate[];
+  /** Shared chat history and messages typed on the phone (a number connected through the WhatsApp Business app). */
+  synced?: SyncedMessage[];
+  edits?: MessageEdit[];
 }
 
 const isoFromSeconds = (value: unknown, fallback: number): string => {
@@ -200,6 +221,73 @@ function adOf(referral: unknown): { fromAd?: true; adId?: string } {
   return { fromAd: true, ...(typeof id === 'string' && /^\d{1,30}$/.test(id) ? { adId: id } : {}) };
 }
 
+const digitsOf = (value: unknown): string => (typeof value === 'string' ? value.replace(/\D/g, '') : '');
+
+/** Meta's word for a shared message's state, as ours. */
+const HISTORY_STATUS: Record<string, DeliveryStatus> = { SENT: 'sent', DELIVERED: 'delivered', READ: 'read', PLAYED: 'read', ERROR: 'failed' };
+
+/** Messages the owner sent from the WhatsApp Business app or a linked device (smb_message_echoes), and their edits and deletions. */
+function readEchoes(value: Record<string, unknown>, phoneNumberId: string, now: number, events: WebhookEvents): void {
+  for (const raw of asArray(value['message_echoes'])) {
+    if (!isRecord(raw)) continue;
+    const id = asString(raw['id']);
+    const type = asString(raw['type']);
+    if (!id || !type) continue;
+    if (type === 'revoke' && isRecord(raw['revoke'])) {
+      const original = asString(raw['revoke']['original_message_id']);
+      if (original) (events.edits ??= []).push({ id: original, text: '[message deleted]' });
+      continue;
+    }
+    if (type === 'edit' && isRecord(raw['edit'])) {
+      const original = asString(raw['edit']['original_message_id']);
+      const inner = isRecord(raw['edit']['message']) ? raw['edit']['message'] : null;
+      const innerType = inner ? asString(inner['type']) : null;
+      if (original && inner && innerType) (events.edits ??= []).push({ id: original, text: textOf(inner, innerType).slice(0, MAX_TEXT_LENGTH) });
+      continue;
+    }
+    const contact = digitsOf(raw['to']) || asString(raw['to_user_id']) || '';
+    if (!CONTACT.test(contact)) continue;
+    (events.synced ??= []).push({ id, direction: 'out', contact, type, text: textOf(raw, type).slice(0, MAX_TEXT_LENGTH), at: isoFromSeconds(raw['timestamp'], now), phoneNumberId, status: 'sent' });
+  }
+}
+
+/** Chat history the owner chose to share (history). A decline arrives as an error and gives nothing. */
+function readHistory(value: Record<string, unknown>, phoneNumberId: string, now: number, events: WebhookEvents): void {
+  const businessNumber = digitsOf(isRecord(value['metadata']) ? value['metadata']['display_phone_number'] : null);
+  for (const chunk of asArray(value['history'])) {
+    if (!isRecord(chunk)) continue;
+    for (const thread of asArray(chunk['threads'])) {
+      if (!isRecord(thread)) continue;
+      const context = isRecord(thread['context']) ? thread['context'] : {};
+      const threadContact = digitsOf(thread['id']) || digitsOf(context['wa_id']) || asString(context['user_id']) || '';
+      for (const raw of asArray(thread['messages'])) {
+        if (!isRecord(raw)) continue;
+        const id = asString(raw['id']);
+        const type = asString(raw['type']);
+        if (!id || !type) continue;
+        const fromUser = asString(raw['from_user_id']);
+        const fromNumber = digitsOf(raw['from']);
+        if (typeof raw['from'] === 'string' && fromNumber === '' && fromUser === null) continue;
+        const outgoing = fromUser === null && businessNumber !== '' && fromNumber === businessNumber;
+        const contact = outgoing ? threadContact : fromNumber || fromUser || threadContact;
+        if (!CONTACT.test(contact)) continue;
+        const state = isRecord(raw['history_context']) ? asString(raw['history_context']['status']) : null;
+        const status = outgoing && state ? HISTORY_STATUS[state] : undefined;
+        (events.synced ??= []).push({
+          id,
+          direction: outgoing ? 'out' : 'in',
+          contact,
+          type,
+          text: (type === 'media_placeholder' ? '[media]' : textOf(raw, type)).slice(0, MAX_TEXT_LENGTH),
+          at: isoFromSeconds(raw['timestamp'], now),
+          phoneNumberId,
+          ...(status ? { status } : {}),
+        });
+      }
+    }
+  }
+}
+
 /** Everything useful in one webhook post. Anything that is not a WhatsApp messages post gives nothing. */
 export function parseWhatsAppWebhook(payload: unknown, now: number): WebhookEvents {
   const events: WebhookEvents = { messages: [], statuses: [] };
@@ -207,10 +295,19 @@ export function parseWhatsAppWebhook(payload: unknown, now: number): WebhookEven
   for (const entry of asArray(payload['entry'])) {
     if (!isRecord(entry)) continue;
     for (const change of asArray(entry['changes'])) {
-      if (!isRecord(change) || change['field'] !== 'messages' || !isRecord(change['value'])) continue;
+      if (!isRecord(change) || !isRecord(change['value'])) continue;
       const value = change['value'];
       const phoneNumberId = asString(isRecord(value['metadata']) ? value['metadata']['phone_number_id'] : null);
       if (!phoneNumberId) continue;
+      if (change['field'] === 'smb_message_echoes') {
+        readEchoes(value, phoneNumberId, now, events);
+        continue;
+      }
+      if (change['field'] === 'history') {
+        readHistory(value, phoneNumberId, now, events);
+        continue;
+      }
+      if (change['field'] !== 'messages') continue;
 
       const names = new Map<string, string>();
       for (const contact of asArray(value['contacts'])) {
@@ -309,7 +406,19 @@ export function applyEvents(file: WhatsAppFile, events: WebhookEvents): Applied 
     });
     added++;
   }
+  for (const event of events.synced ?? []) {
+    if (known.has(event.id)) continue;
+    known.add(event.id);
+    fresh.push({ id: event.id, direction: event.direction, contact: event.contact, type: event.type, text: event.text, at: event.at, phoneNumberId: event.phoneNumberId, ...(event.status ? { status: event.status } : {}) });
+    added++;
+  }
+  const edits = new Map((events.edits ?? []).map((edit) => [edit.id, edit.text]));
   const messages = file.messages.map((message) => {
+    const edited = edits.get(message.id);
+    if (edited !== undefined && edited !== message.text) {
+      updated++;
+      message = { ...message, text: edited };
+    }
     if (message.direction !== 'out') return message;
     let next = message;
     for (const update of events.statuses) {
