@@ -262,6 +262,38 @@ test('connecting a number with no PIN typed: a number Meta has not connected yet
   });
 });
 
+test('connecting a WhatsApp Business app number asks Meta for the shared chat history once, registers nothing, and a refusal by Meta does not undo the connection', async () => {
+  await withWhatsApp(async () => {
+    await workspace('shop-1');
+    process.env['FACEBOOK_APP_ID'] = '1094196823444051';
+    process.env['FACEBOOK_APP_SECRET'] = 'app-secret';
+    process.env['WHATSAPP_SIGNUP_CONFIG_ID'] = '555666777888';
+    const good = { externalId: 'shop-1', action: 'connect', code: 'AQBxyz1234567890', phoneNumberId: '123123123', wabaId: '321321321' };
+    for (const refused of [false, true]) {
+      sentTo = [];
+      const meta = mock.method(globalThis, 'fetch', async (input: string | URL | Request, init?: RequestInit) => {
+        const url = String(input);
+        sentTo.push({ url, body: init?.body ? JSON.parse(String(init.body)) : null });
+        if (url.includes('/oauth/access_token')) return Response.json({ access_token: 'CUSTOMER-TOKEN' });
+        if (url.includes('?fields=status')) return Response.json({ id: '123123123', status: 'CONNECTED', is_on_biz_app: true });
+        if (url.endsWith('/smb_app_data') && refused) return Response.json({ error: { message: 'too late', code: 100 } }, { status: 400 });
+        return Response.json({ success: true });
+      });
+      try {
+        const connected = await post(good);
+        assert.deepEqual([connected.status, connected.body['connected'], connected.body['historyRequested']], [200, true, !refused], JSON.stringify(connected.body));
+      } finally {
+        meta.mock.restore();
+      }
+      assert.equal(sentTo.some((c) => /\/register$/.test(c.url)), false, 'a connected Business app number is not registered');
+      const sync = sentTo.filter((c) => c.url.endsWith('/123123123/smb_app_data'));
+      assert.equal(sync.length, 1);
+      assert.deepEqual(sync[0]?.body, { messaging_product: 'whatsapp', sync_type: 'history' });
+      await post({ externalId: 'shop-1', action: 'disconnect' });
+    }
+  });
+});
+
 test('connecting is refused when it is not set up on the server, and a failure at Meta is a plain WHATSAPP_CONNECT_FAILED with no secret in it', async () => {
   await withWhatsApp(async () => {
     await workspace('shop-1');

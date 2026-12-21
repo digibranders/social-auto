@@ -30,7 +30,7 @@ import { CrmError, DEFAULT_TIMEZONE, optOutWordsOf, sequenceReport, type Workspa
 import { linkClicks } from '../../lib/whatsapp-click-store.js';
 import { trackedButtons } from '../../lib/whatsapp-template-shape.js';
 import { ApiKeyError, createApiKey, developersView, revokeApiKey } from '../../lib/whatsapp-developers.js';
-import { completeSignup, SignupError, signupSettings } from '../../lib/whatsapp-signup.js';
+import { completeSignup, requestHistorySync, SignupError, signupSettings } from '../../lib/whatsapp-signup.js';
 import { isTokenError, TOKEN_EXPIRED_MESSAGE } from '../../lib/whatsapp.js';
 import { uploadTemplateFile, type TemplateFileUse } from '../_crm/template-media.js';
 import { CRM_ACTION_NAMES, GET as crmGet, POST as crmPost } from '../whatsapp-crm.js';
@@ -301,7 +301,10 @@ export async function POST(request: Request): Promise<Response> {
         return apiError(502, 'WHATSAPP_CONNECT_FAILED', 'Meta did not complete the connection. Ask her to start it again.');
       }
       const saved = await chatPost(internalPost('/api/whatsapp', { action: 'setNumber', brand, phoneNumberId: done.phoneNumberId, wabaId: done.wabaId, token: done.token, ...(done.pin ? { pin: done.pin } : {}) }));
-      return saved.ok ? Response.json({ connected: true }) : await refusal(saved);
+      if (!saved.ok) return await refusal(saved);
+      // A WhatsApp Business app number: ask Meta for the history the owner chose to share. Meta allows it once, within 24 hours; the answer arrives as webhooks.
+      const historyRequested = done.onBizApp ? await requestHistorySync(done.token, done.phoneNumberId) : false;
+      return Response.json({ connected: true, ...(done.onBizApp ? { historyRequested } : {}) });
     }
     if (action === 'disconnect') {
       const answer = await chatPost(internalPost('/api/whatsapp', { action: 'removeNumber', brand }));

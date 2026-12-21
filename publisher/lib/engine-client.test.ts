@@ -23,7 +23,7 @@ async function fakeEngine(answer: (seen: Seen) => { status: number; body: unknow
     req.on('data', (c: Buffer) => chunks.push(c));
     req.on('end', () => {
       const text = Buffer.concat(chunks).toString('utf8');
-      const entry: Seen = { method: req.method ?? '', url: req.url ?? '', authorization: req.headers['authorization'], brand: req.headers['x-brand'] as string | undefined, actor: req.headers['x-actor'] as string | undefined, body: text ? (JSON.parse(text) as Record<string, unknown>) : null };
+      const entry: Seen = { method: req.method ?? '', url: req.url ?? '', authorization: req.headers['authorization'], brand: req.headers['x-brand'] as string | undefined, actor: req.headers['x-actor'] as string | undefined, body: text && req.headers['content-type'] !== 'application/octet-stream' ? (JSON.parse(text) as Record<string, unknown>) : null };
       seen.push(entry);
       const reply = answer(entry);
       setTimeout(() => {
@@ -137,4 +137,33 @@ test('a brand that is not a safe name, or a product with no secret, is refused w
   const config: EngineConfig = { url: 'http://127.0.0.1:1', productSecrets: { brandbasket: SECRET } };
   for (const bad of ['', 'Shop One', '../x', 'a'.repeat(64), '-x']) assert.throws(() => new WorkspaceEngine(config, 'brandbasket', bad), /brand/, JSON.stringify(bad));
   assert.throws(() => new WorkspaceEngine(config, 'otherapp', 'shop-one-aaaaaa'), /no secret/);
+});
+
+test('the personal brand calls: setup and decisions are sent as JSON, the resume as raw bytes, a person job is shown as a written batch, and the engine\'s plain sentence for a refusal reaches the customer', async () => {
+  const engine = await fakeEngine((seen) => {
+    if (seen.method === 'POST' && seen.url === '/review/person') return seen.body?.['consent'] === true ? { status: 200, body: { setUp: true, hasMaterial: false, facts: [], leftOut: {} } } : { status: 400, body: { error: 'confirm that this material is yours to use' } };
+    if (seen.method === 'PUT') return { status: 200, body: { setUp: true, hasMaterial: true, facts: [{ id: 'f1', section: 'skills', text: 'Go, Python', state: 'ready' }], leftOut: { contact: 1 } } };
+    if (seen.url === '/review/person/facts') return { status: 200, body: { setUp: true, facts: [] } };
+    if (seen.url === '/review/jobs') return { status: 202, body: { job: job({ kind: 'person', brand: 'asha-aaaaaa', networks: ['linkedin'], state: 'queued', step: undefined }), created: true } };
+    return { status: 200, body: { setUp: false } };
+  });
+  try {
+    const asha = new WorkspaceEngine(engine.config, 'brandbasket', 'asha-aaaaaa');
+    assert.deepEqual(await asha.personView('brandbasket:u1'), { setUp: false });
+    await assert.rejects(asha.personSave('brandbasket:u1', { name: 'Asha', role: 'Engineer' }), (error: unknown) => error instanceof EngineError && error.status === 400 && /yours to use/.test(error.message));
+    const saved = await asha.personSave('brandbasket:u1', { name: 'Asha', role: 'Engineer', consent: true });
+    assert.equal(saved['setUp'], true);
+    const up = await asha.personMaterial('brandbasket:u1', 'resume.pdf', new Uint8Array([1, 2, 3]));
+    assert.deepEqual((up['leftOut'] as Record<string, number>)['contact'], 1);
+    const put = engine.seen.find((s) => s.method === 'PUT') as Seen;
+    assert.equal(put.url, '/review/person/material?name=resume.pdf');
+    await asha.personFact('brandbasket:u1', 'f1', 'confirm');
+    assert.deepEqual(engine.seen.at(-1)?.body, { factId: 'f1', decision: 'confirm' });
+    const made = await asha.startPerson({ actor: 'brandbasket:u1', count: 3 });
+    assert.deepEqual(engine.seen.at(-1)?.body, { kind: 'person', brand: 'asha-aaaaaa', count: 3 });
+    assert.equal(made.job.kind, 'write');
+    assert.equal(made.created, true);
+  } finally {
+    await engine.close();
+  }
 });

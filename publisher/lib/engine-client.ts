@@ -169,7 +169,7 @@ export interface JobView {
   finishedAt?: string;
 }
 
-const JOB_KIND: Record<string, JobView['kind']> = { copy: 'write', store: 'write', draw: 'draw', redraw: 'draw', newnet: 'draw', network: 'network', carousel: 'carousel', carouseldraw: 'carousel', topic: 'topic', replace: 'replace' };
+const JOB_KIND: Record<string, JobView['kind']> = { copy: 'write', store: 'write', person: 'write', draw: 'draw', redraw: 'draw', newnet: 'draw', network: 'network', carousel: 'carousel', carouseldraw: 'carousel', topic: 'topic', replace: 'replace' };
 const CODE = /^[A-Z][A-Z_]{1,40}$/;
 const NETWORK_NAMES: readonly string[] = ['instagram', 'facebook', 'linkedin', 'google'];
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -866,6 +866,41 @@ export class WorkspaceEngine {
     return { job: made, created: isObject(answer) && answer['created'] === true };
   }
 
+  /** A person's own setup as the engine keeps it (no private text): `{ setUp: false }` or the profile, the lines taken from the resume with where each stands, and what was left out. */
+  async personView(actor: string): Promise<Record<string, unknown>> {
+    const answer = await this.call('GET', '/review/person', actor);
+    if (!isObject(answer)) throw unavailable();
+    return answer;
+  }
+
+  async personSave(actor: string, body: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const answer = await this.call('POST', '/review/person', actor, body);
+    if (!isObject(answer)) throw unavailable();
+    return answer;
+  }
+
+  /** The resume as the customer's own file: the engine reads it to text, keeps only cleaned lines and throws the file away. */
+  async personMaterial(actor: string, name: string, bytes: Uint8Array): Promise<Record<string, unknown>> {
+    const response = await this.request('PUT', `/review/person/material?name=${encodeURIComponent(name)}`, actor, undefined, bytes);
+    const answer: unknown = await response.json().catch(() => null);
+    if (!isObject(answer)) throw unavailable();
+    return answer;
+  }
+
+  async personFact(actor: string, factId: string, decision: 'confirm' | 'remove'): Promise<Record<string, unknown>> {
+    const answer = await this.call('POST', '/review/person/facts', actor, { factId, decision });
+    if (!isObject(answer)) throw unavailable();
+    return answer;
+  }
+
+  /** Asks for posts written in the first person from the person's own lines, for LinkedIn. One run at a time (`created: false` when one is already running). */
+  async startPerson(input: { count?: number; startDate?: string; actor: string }): Promise<{ job: JobView; created: boolean }> {
+    const answer = await this.call('POST', '/review/jobs', input.actor, { kind: 'person', brand: this.brand, ...(input.count ? { count: input.count } : {}), ...(input.startDate ? { startDate: input.startDate } : {}) });
+    const made = this.own(isObject(answer) ? answer['job'] : undefined);
+    if (!made) throw unavailable();
+    return { job: made, created: isObject(answer) && answer['created'] === true };
+  }
+
   /** The topics this customer asked for, newest first (the last ten). */
   async listTopicRequests(actor: string): Promise<TopicRequestView[]> {
     const answer = await this.call('GET', '/review/topic-requests', actor);
@@ -1035,14 +1070,14 @@ export class WorkspaceEngine {
   }
 
   /** One call to the engine; an answer that is not a success is turned into an error that is safe to show. */
-  private async request(method: 'GET' | 'POST' | 'PUT', path: string, actor: string, body?: Record<string, unknown>): Promise<Response> {
+  private async request(method: 'GET' | 'POST' | 'PUT', path: string, actor: string, body?: Record<string, unknown>, raw?: Uint8Array): Promise<Response> {
     const send = this.config.fetch ?? fetch;
     let response: Response;
     try {
       response = await send(`${this.config.url}${path}`, {
         method,
-        headers: { Authorization: `Bearer ${this.secret}`, 'X-Brand': this.brand, 'X-Actor': actor, 'Content-Type': 'application/json' },
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        headers: { Authorization: `Bearer ${this.secret}`, 'X-Brand': this.brand, 'X-Actor': actor, ...(raw === undefined ? { 'Content-Type': 'application/json' } : { 'Content-Type': 'application/octet-stream' }) },
+        ...(raw !== undefined ? { body: raw as unknown as BodyInit } : body === undefined ? {} : { body: JSON.stringify(body) }),
         signal: AbortSignal.timeout(this.config.timeoutMs ?? DEFAULT_TIMEOUT_MS),
       });
     } catch {
@@ -1074,6 +1109,9 @@ export class WorkspaceEngine {
       const restart = typeof answer['restart'] === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(answer['restart']) ? answer['restart'] : undefined;
       throw new EngineError(429, restart ? `A week may have 3 new topics written. You can ask again from ${restart}.` : 'A week may have 3 new topics written. You can ask again next week.', 'refused', 'REPLACE_LIMIT_REACHED', undefined, restart);
     }
+    // The personal-brand routes answer with plain sentences the engine writes itself ("say your name", "use a PDF, a Word or a text file"): they are the customer's to read.
+    if (response.status === 400 && path.startsWith('/review/person') && isObject(answer) && typeof answer['error'] === 'string') throw new EngineError(400, answer['error'].slice(0, 300), 'refused', 'INVALID');
+    if (response.status === 400 && path === '/review/jobs' && isObject(answer) && typeof answer['error'] === 'string' && /personal brand|resume|lines/i.test(answer['error'])) throw new EngineError(400, answer['error'].slice(0, 300), 'refused', 'INVALID');
     // A topic text that cannot be used: a fixed code and our own fixed sentence for it, never the engine's words.
     if (response.status === 400 && isObject(answer) && typeof answer['reason'] === 'string' && TEXT_REASONS[answer['reason']] !== undefined) {
       throw new EngineError(400, TEXT_REASONS[answer['reason']] as string, 'refused', 'INVALID', undefined, undefined, answer['reason']);
