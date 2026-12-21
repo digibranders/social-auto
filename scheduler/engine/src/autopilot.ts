@@ -396,8 +396,9 @@ async function main(): Promise<void> {
     // Draws the given posts with the picture model and queues what is accepted for the owner's poster review. Nothing is scheduled or published.
     const drawPosters = async (finalPlan: WeekPlan, planFile: string, onlyNetwork?: Network): Promise<{ queued: number; stoppedBy?: string; outcomes: Map<string, { status: string; reason?: string }> }> => {
       if (values['dry-run'] && !values['allow-paid-ai']) throw new Error('fully AI posters make paid picture and vision calls: with --dry-run they need --allow-paid-ai');
-      // The creative director is off unless it is switched on (CREATIVE_DIRECTOR_ENABLED=true): until it has had a live evaluation, each poster is drawn on its own.
-      const directorEnabled = process.env['CREATIVE_DIRECTOR_ENABLED'] === 'true';
+      // The creative director plans the whole batch together (each poster's picture, props and its own lettering, no two alike) and is on by default.
+      // CREATIVE_DIRECTOR_ENABLED=false draws each poster on its own, as before. Placeholder pictures (local testing) call no model at all, so the director stays off for them.
+      const directorEnabled = process.env['CREATIVE_DIRECTOR_ENABLED'] !== 'false' && !placeholderEnabled(process.env);
       if (placeholderEnabled(process.env)) console.log('    PLACEHOLDER PICTURES: no picture model is called; these are plain stand-ins for local testing, never for a real customer.');
       console.log(`3/4 Drawing the posters with the picture model (no template; creative director ${directorEnabled ? 'ON' : 'off'})…`);
       const factText = (id: string): string | undefined => { const fact = loaded?.facts.find((f) => f.id === id); return fact ? displayFact(fact) : undefined; };
