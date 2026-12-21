@@ -6,7 +6,7 @@ import { GET as whatsappGet, POST as whatsappPost } from '../api/_v1/whatsapp.ts
 import { POST as workspacesPost } from '../api/_v1/workspaces.ts';
 import { call, CHANNEL_KEY, KEY, OTHER_KEY, withProducts } from '../dev/product-test-kit.ts';
 import { encrypt } from './crypto.ts';
-import { loadWhatsApp, saveWhatsApp, saveWhatsAppNumbers } from './store.ts';
+import { loadWhatsApp, loadWhatsAppNumbers, saveWhatsApp, saveWhatsAppNumbers } from './store.ts';
 import { setTemplateStatus } from './whatsapp-crm.ts';
 import { keepSent } from './whatsapp-keep.ts';
 import { applyEvents, parseWhatsAppWebhook, TOKEN_EXPIRED_MESSAGE } from './whatsapp.ts';
@@ -225,6 +225,40 @@ test('connecting her number: the popup values are checked, the code is swapped f
     const gone = await post({ externalId: 'shop-1', action: 'disconnect' });
     assert.deepEqual([gone.status, gone.body['connected']], [200, false]);
     assert.equal((await get('externalId=shop-1')).body['connected'], false);
+  });
+});
+
+test('connecting a number with no PIN typed: a number Meta has not connected yet is registered with a PIN made here and kept encrypted; a connected number is not registered', async () => {
+  await withWhatsApp(async () => {
+    await workspace('shop-1');
+    process.env['FACEBOOK_APP_ID'] = '1094196823444051';
+    process.env['FACEBOOK_APP_SECRET'] = 'app-secret';
+    process.env['WHATSAPP_SIGNUP_CONFIG_ID'] = '555666777888';
+    const good = { externalId: 'shop-1', action: 'connect', code: 'AQBxyz1234567890', phoneNumberId: '123123123', wabaId: '321321321' };
+    for (const [status, registered] of [['PENDING', true], ['CONNECTED', false]] as const) {
+      sentTo = [];
+      const meta = mock.method(globalThis, 'fetch', async (input: string | URL | Request, init?: RequestInit) => {
+        const url = String(input);
+        sentTo.push({ url, body: init?.body ? JSON.parse(String(init.body)) : null });
+        if (url.includes('/oauth/access_token')) return Response.json({ access_token: 'CUSTOMER-TOKEN' });
+        if (url.includes('?fields=status')) return Response.json({ id: '123123123', status });
+        return Response.json({ success: true });
+      });
+      try {
+        const connected = await post(good);
+        assert.deepEqual([connected.status, connected.body['connected']], [200, true], JSON.stringify(connected.body));
+      } finally {
+        meta.mock.restore();
+      }
+      const register = sentTo.find((c) => /\/123123123\/register$/.test(c.url));
+      assert.equal(register !== undefined, registered, `status ${status}`);
+      if (register) {
+        assert.match(String((register.body as { pin?: string }).pin), /^\d{6}$/);
+        const stored = (await loadWhatsAppNumbers()).file.numbers[0];
+        assert.ok(stored?.pin && stored.pin !== (register.body as { pin?: string }).pin, 'the PIN is kept encrypted');
+      }
+      await post({ externalId: 'shop-1', action: 'disconnect' });
+    }
   });
 });
 

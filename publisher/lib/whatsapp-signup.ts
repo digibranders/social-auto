@@ -5,6 +5,7 @@
  *
  * Nothing here keeps anything: it returns the token and the ids, and the caller saves them (encrypted) against the customer.
  */
+import { randomInt } from 'node:crypto';
 import { whatsappGraph, WhatsAppApiError } from './whatsapp.js';
 
 const DIGITS = /^\d{5,25}$/;
@@ -15,7 +16,7 @@ export interface SignupInput {
   code: unknown;
   phoneNumberId: unknown;
   wabaId: unknown;
-  /** The six digits the customer chose for the number, only for a number that is registered now. */
+  /** Six digits the caller chose for the number. Left out, a number that still has to be registered gets a PIN made here (see `SignupResult.pin`). */
   pin?: unknown;
 }
 
@@ -23,7 +24,12 @@ export interface SignupResult {
   token: string;
   phoneNumberId: string;
   wabaId: string;
+  /** The PIN the number was registered with, when this call registered it: the caller must keep it (encrypted), Meta asks for it to move or re-register the number. */
+  pin?: string;
 }
+
+/** Six random digits, leading zeros kept. */
+export const newPin = (): string => String(randomInt(0, 1_000_000)).padStart(6, '0');
 
 export class SignupError extends Error {
   readonly status: number;
@@ -75,6 +81,13 @@ export async function completeSignup(input: SignupInput, env: NodeJS.ProcessEnv 
   if (!token) throw new SignupError('Meta did not give an access token for that code. Start the connection again.', 502);
 
   await graph('subscribe app', `/${wabaId}/subscribed_apps`, { method: 'POST' }, token);
-  if (pin !== null) await graph('register number', `/${phoneNumberId}/register`, { method: 'POST', body: JSON.stringify({ messaging_product: 'whatsapp', pin }) }, token);
-  return { token, phoneNumberId, wabaId };
+  // A PIN given by the caller is used as before. With none, the number is registered only when Meta says it is not connected yet (a connected number needs no
+  // registration, and registering it again with a PIN of ours could be refused), and the PIN made here is handed back to be kept.
+  let used = pin;
+  if (used === null) {
+    const state = await graph('read number', `/${phoneNumberId}?fields=status`, { method: 'GET' }, token);
+    if (state['status'] !== 'CONNECTED') used = newPin();
+  }
+  if (used !== null) await graph('register number', `/${phoneNumberId}/register`, { method: 'POST', body: JSON.stringify({ messaging_product: 'whatsapp', pin: used }) }, token);
+  return { token, phoneNumberId, wabaId, ...(used !== null ? { pin: used } : {}) };
 }

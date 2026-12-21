@@ -300,7 +300,7 @@ export async function POST(request: Request): Promise<Response> {
         console.error(`whatsapp connect failed for ${brand}: ${error instanceof Error ? error.message : String(error)}`);
         return apiError(502, 'WHATSAPP_CONNECT_FAILED', 'Meta did not complete the connection. Ask her to start it again.');
       }
-      const saved = await chatPost(internalPost('/api/whatsapp', { action: 'setNumber', brand, phoneNumberId: done.phoneNumberId, wabaId: done.wabaId, token: done.token }));
+      const saved = await chatPost(internalPost('/api/whatsapp', { action: 'setNumber', brand, phoneNumberId: done.phoneNumberId, wabaId: done.wabaId, token: done.token, ...(done.pin ? { pin: done.pin } : {}) }));
       return saved.ok ? Response.json({ connected: true }) : await refusal(saved);
     }
     if (action === 'disconnect') {
