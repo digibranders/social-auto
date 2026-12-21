@@ -34,7 +34,7 @@ if (values.approve || values.reject) {
 const reviewed = applyReview(loaded.facts.filter((f) => f.status === 'usable'), review);
 console.log(`Posts will be written from: ${reviewed.mode === 'approved_only' ? `${reviewed.approved} approved facts only` : 'every usable fact (nothing approved yet)'}; ${reviewed.rejected} rejected.`);
 if (values.list !== undefined) {
-  for (const fact of shortlist(reviewed.facts, [], Number(values.list) || 25)) {
+  for (const fact of shortlist(reviewed.facts.filter((f) => f.derivedFrom === undefined), [], Number(values.list) || 25)) {
     const mark = review.decisions[fact.id]?.decision === 'approved' ? '[approved]' : '';
     console.log(`${fact.id}  ${fact.category.padEnd(15)} ${fact.source.pageRole.padEnd(10)} ${displayFact(fact).slice(0, 140)} ${mark}`);
   }

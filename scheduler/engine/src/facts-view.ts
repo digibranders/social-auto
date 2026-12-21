@@ -35,7 +35,7 @@ export interface FactsResponse {
 const MAX_FACTS = 80;
 export const FACT_ID = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,80}$/;
 
-const shown = (f: EvidenceFact): boolean => !isCustomerFact(f) && f.intent === 'claim' && f.attribution === 'brand' && (f.status === 'usable' || f.proofHold !== undefined);
+const shown = (f: EvidenceFact): boolean => f.derivedFrom === undefined && !isCustomerFact(f) && f.intent === 'claim' && f.attribution === 'brand' && (f.status === 'usable' || f.proofHold !== undefined);
 
 export async function factsView(brandDir: string, brand: string): Promise<FactsResponse> {
   const loaded = await loadFacts(brandDir);

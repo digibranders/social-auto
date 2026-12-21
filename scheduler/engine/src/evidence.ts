@@ -68,6 +68,10 @@ export interface EvidenceFact {
   language: string;
   status: FactStatus;
   reasonCodes: ReasonCode[];
+  /** For a fact made from a list sentence (service-list.ts): the one item of the sentence this post is about, an exact piece of `text`. */
+  focus?: string;
+  /** The id of the saved fact a derived fact was made from. Derived facts are never saved. */
+  derivedFrom?: string;
   /** Why the proof-claim hold kept this fact from the automatic flow (see proof-hold.ts), when it did. */
   proofHold?: { code: ProofHoldCode; reason: string };
   capturedAt: string;

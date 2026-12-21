@@ -61,7 +61,7 @@ import { redrawAlike } from './look-alike-check.ts';
 import { classifyNotDrawn, NOT_DRAWN_REASON } from './not-drawn.ts';
 import { drawableFactIds, DRAW_FACT_MAX_AGE_DAYS, postsWithOutdatedFacts } from './fact-recheck.ts';
 import { weeklyLimitFromEnv } from './picture-limit.ts';
-import { composeVariant, isNetwork, NETWORK_RULES, NETWORKS, pictureGroups, variantTexts, type Network, type PostVariants } from './networks.ts';
+import { composeVariant, isNetwork, NETWORK_RULES, NETWORKS, pictureGroups, restrictToConnected, variantTexts, type Network, type PostVariants } from './networks.ts';
 import { writeNetworkCaptions } from './network-captions.ts';
 import { headlineGateFromEnv, judgeHeadlines, scoreHeadlines } from './headline-gate.ts';
 import { acquireTenantLock, artDirectPlan, assertArtAllowed, loadArtSettings, readArtHistory, writeFileAtomic, type ArtHistoryEntry, type ArtTenantSettings } from './art-pipeline.ts';
@@ -406,7 +406,9 @@ async function main(): Promise<void> {
       // the editorial check of the headlines is made once (in the first run), and a post it dropped is not drawn again for another network.
       // No picture is bought for a network the customer has no account for (when the product API has told us which are connected).
       const connected = readConnected(brandDir);
-      const groups = pictureGroups(finalPlan.posts).filter((g) => (onlyNetwork === undefined || g.networks.includes(onlyNetwork)) && (connected === null || g.networks.length === 0 || g.networks.every((n) => connected.has(n))));
+      // A topic the customer asked for herself, written for several networks, is drawn once and the one picture goes to all of them.
+      const topicPosts = new Set(finalPlan.posts.filter((p) => (p.factIds ?? []).some((id) => { const f = loaded?.facts.find((x) => x.id === id); return f !== undefined && isCustomerFact(f); })).map((p) => p.id));
+      const groups = restrictToConnected(pictureGroups(finalPlan.posts, { shared: topicPosts }).filter((g) => onlyNetwork === undefined || g.networks.includes(onlyNetwork)), connected);
       // One picture per post per network: the brand's monthly picture limit is checked for the whole draw before the first one is bought.
       ai.ledger?.assertPicturesFit(groups.reduce((sum, g) => sum + g.postIds.length, 0));
       // The same draw, channel by channel, against the week's limit for a product's customer: refused whole, naming the channel that has no room.

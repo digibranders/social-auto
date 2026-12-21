@@ -82,11 +82,11 @@ export function captionTarget(factCount: number): string {
 }
 
 /** The pillar of each post in the order the model must write them, and the proof point a proof post is built on. */
-function assignmentLines(assignments: readonly PostPlan[], facts: ReadonlyArray<readonly EvidenceFact[]> = []): string {
+export function assignmentLines(assignments: readonly PostPlan[], facts: ReadonlyArray<readonly EvidenceFact[]> = []): string {
   if (assignments.length === 0) return '';
   const lines = assignments.map((a, i) => {
     const mine = facts[i] ?? [];
-    const factLines = mine.map((f, n) => (n === 0 ? ` Main fact (the one message of this post): "${displayFact(f)}"` : ` Supporting detail (it may qualify or explain the main fact; it is never a second message): \"${displayFact(f)}\"`));
+    const factLines = mine.map((f, n) => (n === 0 ? ` Main fact (the one message of this post): "${displayFact(f)}"${f.focus === undefined ? '' : ` This post is about one item of that sentence only: "${f.focus}". Name that one service and say what it is for, without mentioning the others. The headline may be a short question; the caption is written as plain statements with no question mark in it, at the usual length.`}` : ` Supporting detail (it may qualify or explain the main fact; it is never a second message): \"${displayFact(f)}\"`));
     const allowed = mine.length > 0 ? ` Facts you may use for this post, in the website's exact words (use no other figure, price, plan, trial or term; write one proposition, and say nothing that is not in these facts):${factLines.join('')}.` : '';
     const target = mine.length > 0 ? ` Caption length for this post: ${captionTarget(mine.length)}; say each fact once and add no claim that is not in the facts; do not repeat a point to fill space.` : '';
     const moves = mine.length > 0 ? eligibleMoves(mine) : [];
@@ -411,7 +411,9 @@ export async function planWeek(options: {
   const eligibleFacts = Number.isFinite(strong) ? strong : offerable.length;
   const wanted = oversample ? candidateCount(dates.length, eligibleFacts, { ...(options.candidates?.factor !== undefined ? { factor: options.candidates.factor } : {}) }) : dates.length;
   const workDates = wanted <= dates.length ? dates.slice(0, wanted) : [...dates, ...Array.from({ length: wanted - dates.length }, (_, i) => dates[i % dates.length] as string)];
-  const proofTexts = evidenceMode ? rankedFacts.map(displayFact) : brand.proofPoints;
+  // A post anchored on a proof point must carry the point's own words; the services made from one list sentence (service-list.ts) each name one item of it, so they are not
+  // proof points. They lead posts that need no anchor, and the sentence itself stays a proof point.
+  const proofTexts = evidenceMode ? rankedFacts.filter((f) => f.focus === undefined).map(displayFact) : brand.proofPoints;
   const pillarEvidence = evidenceMode ? { proofPoints: proofTexts, offer: rankedFacts.some((f) => f.category === 'commercial_term' || f.category === 'offer') ? 'evidence facts' : '', ...(brand.identity ? { identity: brand.identity } : {}) } : brand;
   const assignments = assignWeek({
     brand: pillarEvidence,
@@ -596,7 +598,7 @@ export async function planWeek(options: {
       const rewritten = o.rewritten ? { headline: o.draft.headline, subline: o.draft.subline, caption: recomposeCaption(o.draft.caption, split(p).tail) } : {};
       survivors.push({ ...p, ...rewritten, evidenceChecks: [...(p.evidenceChecks ?? []).filter((c) => c !== 'semantic_support_unverified'), o.rewritten ? 'semantic_support_rewritten_once' : 'semantic_support_structured_verdict'] });
     });
-    const candidatesOut: Candidate[] = survivors.map((p) => ({ id: p.id, factId: (p.factIds ?? [''])[0] as string, headline: p.headline.replace(/\|/g, ''), proposition: p.painPoint, ...(worth?.[(p.factIds ?? [''])[0] as string] !== undefined ? { worth: worth?.[(p.factIds ?? [''])[0] as string] as number } : {}) }));
+    const candidatesOut: Candidate[] = survivors.map((p) => ({ id: p.id, factId: (p.factIds ?? [''])[0] as string, headline: p.headline.replace(/\|/g, ''), proposition: p.painPoint, ...(offerable.find((f) => f.id === (p.factIds ?? [''])[0])?.focus !== undefined ? { focus: offerable.find((f) => f.id === (p.factIds ?? [''])[0])?.focus as string } : {}), ...(worth?.[(p.factIds ?? [''])[0] as string] !== undefined ? { worth: worth?.[(p.factIds ?? [''])[0] as string] as number } : {}) }));
     const choice = selectBest(candidatesOut, dates.length, { recent: [...(options.recentHeadlines ?? []), ...recentConcepts.map((c) => `${c.headline} ${c.concept.message}`)] });
     const keepIds = choice.selected.map((c) => c.id);
     // The chosen posts take the real days in order, and their ids follow the days, so nothing downstream sees the candidates that were not chosen.

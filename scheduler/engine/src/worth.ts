@@ -42,7 +42,7 @@ export async function scoreFacts(facts: readonly EvidenceFact[], known: Readonly
   for (let i = 0; i < missing.length; i += size) {
     const batch = missing.slice(i, i + size);
     try {
-      const verdicts = await judge(batch.map((f) => ({ key: f.id, text: displayFact(f), context: f.source.context })));
+      const verdicts = await judge(batch.map((f) => ({ key: f.id, text: f.focus === undefined ? displayFact(f) : `${displayFact(f)} (a post would be about one item of this sentence: ${f.focus})`, context: f.source.context })));
       for (const v of verdicts) if (batch.some((f) => f.id === v.key)) { scores[v.key] = toScore(v); judged += 1; }
     } catch (error) {
       return { scores, judged, failure: error instanceof Error ? error.message : String(error) };

@@ -470,7 +470,18 @@ export function createReviewServer(options: ReviewServerOptions): Server {
               const sameWords = typeof body['text'] === 'string' ? plainly(body['text']) : null;
               const kept = readStatements(topicDir);
               const repeat = sameWords === null ? undefined : thisWeek.find((j) => kept.some((st) => st.id === j.topicId && plainly(st.text) === sameWords));
-              if (repeat) return send(res, 200, { job: repeat, created: false });
+              if (repeat) {
+                // The same words asked for another channel are the same topic: once it is written, that channel's own words are added to it (add-network), and its picture is the
+                // one the topic already has, never a new one. Asked while the topic is still being written, it stays the same request, as before.
+                const have = new Set<string>([...repeat.networks, ...jobs.list({ brand: topicBrand }).filter((j) => j.kind === 'network' && j.planFile === repeat.planFileMade && j.state !== 'failed').map((j) => j.network ?? '')]);
+                const extra = topicFor.filter((n) => !have.has(n));
+                if (extra.length > 0 && repeat.state === 'succeeded' && typeof repeat.planFileMade === 'string') {
+                  const by = scope.by(body['by']);
+                  const added = extra.map((network) => jobs.enqueue({ kind: 'network', brand: topicBrand, site: topicSite, by, planFile: repeat.planFileMade as string, network }).job);
+                  return send(res, 202, { job: repeat, created: false, networksAdded: extra, networkJobs: added });
+                }
+                return send(res, 200, { job: repeat, created: false });
+              }
               if (thisWeek.length > 0 && !productLimitsOff()) {
                 const restart = new Date(Date.parse(`${week}T00:00:00Z`) + 7 * 86_400_000).toISOString().slice(0, 10);
                 return send(res, 429, { error: `You have already added a topic for the week of ${week}. You can add another from ${restart}.`, code: 'TOPIC_LIMIT_REACHED', restart });
