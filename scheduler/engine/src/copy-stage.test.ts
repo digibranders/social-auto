@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { CopyStage, CopyStageError } from './copy-stage.ts';
@@ -109,6 +109,34 @@ test('advice about a weak headline is kept with the post and does not decide any
     assert.equal(batch.posts[0]?.advice, 'weak headline: it tells the reader nothing specific');
     assert.equal(batch.posts[1]?.advice, undefined);
     assert.deepEqual(batch.posts.map((p) => p.state), ['pending', 'pending']);
+  } finally {
+    done();
+  }
+});
+
+test('ending the writing of a batch that was never made leaves no file behind, so the next try is not broken by it', () => {
+  const { stage: s, dir, done } = stage();
+  try {
+    s.finishWriting('week-01.json');
+    assert.equal(existsSync(join(dir, 'copy-first', 'week-01.json')), false, 'no file is made for a batch that does not exist');
+    assert.deepEqual(s.list(), []);
+    const opened = s.open('week-01.json', posts);
+    assert.equal(opened.posts.length, 2, 'the batch can still be opened afterwards');
+  } finally {
+    done();
+  }
+});
+
+test('a batch file left holding only the text "undefined" counts as no batch: it is skipped when listing, and the batch can be opened over it', () => {
+  const { stage: s, dir, done } = stage();
+  try {
+    s.open('week-02.json', posts);
+    mkdirSync(join(dir, 'copy-first'), { recursive: true });
+    writeFileSync(join(dir, 'copy-first', 'week-01.json'), 'undefined\n');
+    assert.deepEqual(s.list().map((b) => b.planFile), ['week-02.json'], 'the broken file is skipped, not an error');
+    assert.equal(code(() => s.get('week-01.json')), 'NOT_FOUND');
+    assert.equal(s.open('week-01.json', posts).posts.length, 2, 'it can be opened over');
+    assert.equal(JSON.parse(readFileSync(join(dir, 'copy-first', 'week-01.json'), 'utf8')).planFile, 'week-01.json');
   } finally {
     done();
   }

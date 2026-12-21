@@ -150,10 +150,17 @@ export class CopyStage {
     return join(this.dir, planFile);
   }
 
+  /** The batch in a file, or undefined when there is none. A file holding only the text "undefined" (left by an older bug) counts as no batch, so it never blocks the customer. */
+  private load(file: string): CopyBatch | undefined {
+    if (!existsSync(file)) return undefined;
+    const text = readFileSync(file, 'utf8');
+    return text.trim() === '' || text.trim() === 'undefined' ? undefined : (JSON.parse(text) as CopyBatch);
+  }
+
   private read(planFile: string): CopyBatch {
-    const file = this.fileOf(planFile);
-    if (!existsSync(file)) throw new CopyStageError('NOT_FOUND', 'no copy batch for that plan');
-    return JSON.parse(readFileSync(file, 'utf8')) as CopyBatch;
+    const batch = this.load(this.fileOf(planFile));
+    if (!batch) throw new CopyStageError('NOT_FOUND', 'no copy batch for that plan');
+    return batch;
   }
 
   private change<T>(planFile: string, work: (batch: CopyBatch | undefined) => { batch: CopyBatch; result: T }): T {
@@ -161,8 +168,10 @@ export class CopyStage {
     mkdirSync(this.dir, { recursive: true });
     try {
       return withFileLock(`${file}.lock`, (owns) => {
-        const current = existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as CopyBatch) : undefined;
+        const current = this.load(file);
         const { batch, result } = work(current);
+        // Nothing to save when there is no batch (ending the writing of one that was never made): writing it would leave the text "undefined" in the file and break every later read.
+        if ((batch as CopyBatch | undefined) === undefined) return result;
         if (!owns()) throw new CopyStageError('LOCKED', 'this process no longer holds the lock, so nothing was written');
         const temp = `${file}.${process.pid}.tmp`;
         writeFileSync(temp, `${JSON.stringify(batch, null, 2)}\n`, { flag: 'w' });
@@ -222,7 +231,7 @@ export class CopyStage {
 
   list(): CopyBatch[] {
     if (!existsSync(this.dir)) return [];
-    return readdirSync(this.dir).filter((n) => PLAN_FILE.test(n)).sort().map((n) => this.read(n));
+    return readdirSync(this.dir).filter((n) => PLAN_FILE.test(n)).sort().flatMap((n) => this.load(this.fileOf(n)) ?? []);
   }
 
   get(planFile: string): CopyBatch {
