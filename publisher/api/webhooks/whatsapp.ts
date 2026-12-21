@@ -63,7 +63,7 @@ export async function POST(request: Request): Promise<Response> {
     // A template's review result: kept for the client that owns the business account. A failure is logged, not retried by Meta, because the "Check Meta's answers" button reads the same truth.
     await applyTemplateUpdates(templateUpdates, (await loadWhatsAppNumbers()).file).catch((error: unknown) => console.error(`whatsapp webhook: template update failed: ${describeError(error)}`));
   }
-  if (events.messages.length === 0 && events.statuses.length === 0) return json(200, { ok: true, processed: 0 });
+  if (events.messages.length === 0 && events.statuses.length === 0 && (events.synced?.length ?? 0) === 0 && (events.edits?.length ?? 0) === 0) return json(200, { ok: true, processed: 0 });
   if (!storeConfigured()) {
     console.error('whatsapp webhook: storage is not set up, so the post was not kept');
     return json(500, { error: 'storage is not set up' });
