@@ -87,6 +87,13 @@ test('a poster with an optional supporting line must carry it once', () => {
   assert.ok(judgeCreative(withSub, review(['Answers from your own docs', 'OyeChats', 'oyechats.com'])).defects.some((d) => d.kind === 'missing_text' && d.text === 'the supporting line'));
 });
 
+test('the supporting line is asked for at a readable size, much smaller than the headline but never tiny', () => {
+  const colors = { background: '#FFFFFF', ink: '#111111', accent: '#6B3FD4' };
+  const prompt = buildCreativePrompt({ ...manifest, subline: 'Set up in minutes' }, { fact: 'f', colors });
+  assert.match(prompt, /SUPPORTING LINE: "Set up in minutes", set clearly under or beside the headline/);
+  assert.match(prompt, /at least 3 percent of the poster's height/);
+});
+
 test('the prompt names every allowed text, forbids the rest, and carries a correction when given one', () => {
   const colors = { background: '#FFFFFF', ink: '#111111', accent: '#6B3FD4' };
   const prompt = buildCreativePrompt(manifest, { fact: 'OyeChats answers from your own documents.', colors });

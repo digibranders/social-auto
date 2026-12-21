@@ -79,7 +79,7 @@ export function buildCreativePrompt(manifest: TextManifest, context: CreativeCon
   let number = 0;
   const texts = [
     `${++number}. HEADLINE: "${manifest.headline}"`,
-    ...(manifest.subline ? [`${++number}. SUPPORTING LINE: "${manifest.subline}"`] : []),
+    ...(manifest.subline ? [`${++number}. SUPPORTING LINE: "${manifest.subline}", set clearly under or beside the headline in a lighter weight and much smaller than the headline, but never tiny: its letters at least 3 percent of the poster's height tall (about 30 pixels on a 1024 pixel poster), on a calm area of the picture, in a colour that stands out from what is behind it`] : []),
     ...(nameShown ? [`${++number}. BRAND NAME: "${manifest.brandName}", as a clear sign-off in bold or semibold lettering, its letters at least 4 percent of the poster's height tall (about 40 pixels on a 1024 pixel poster), smaller than the headline but never small, with strong contrast against what is directly behind it, placed wherever it fits the composition naturally${manifest.headline.toLowerCase().includes(manifest.brandName.toLowerCase()) ? ' (it may be left out if the headline already names the brand)' : ''}.`] : []),
     ...(manifest.domain !== '' ? [`${++number}. WEB ADDRESS: "${manifest.domain}", ${nameShown ? 'set at the same size and weight as the brand name, next to or directly beneath it, as part of the same sign-off' : 'clearly legible and not tiny: its letters are at least about 3 percent of the poster\'s height, with strong contrast'}.`] : []),
   ];
