@@ -34,7 +34,7 @@ export const defaultHeadlineGate: HeadlineGateConfig = { minTotal: 3 };
 const SYSTEM = `You are a strict advertising editor. For each item you get a poster headline and the fact it was written from. Judge only the headline as a stranger would meet it in a social feed, without the fact beside it.
 informative (0 to 2): what does a reader learn from the headline alone? 0 nothing: filler, a vague promise, or a list of nouns ("services for businesses of all sizes", "everything you need"). 1 something true but general. 2 something specific and useful: a concrete capability, number, condition or answer.
 natural (0 to 2): does it read like copy a person would write? 0 stilted, awkward or ungrammatical ("unique website, made together"), 1 acceptable, 2 natural and clear on its own.
-Do not judge whether it is true, do not rewrite it, do not suggest other headlines, and do not penalise a question headline that sets up a specific answer. Give one short reason. Return JSON only: {"scores":[{"id":"...","informative":0,"natural":0,"reason":"..."}]}`;
+Do not judge whether it is true, do not rewrite it, do not suggest other headlines, and do not penalise a question headline that sets up a specific answer. A short pain line followed by a question ("Spending on ads. Can't see what works?") is ordinary advertising copy: judge it natural when it names something specific. Give one short reason. Return JSON only: {"scores":[{"id":"...","informative":0,"natural":0,"reason":"..."}]}`;
 
 function parseScores(value: unknown, ids: readonly string[]): HeadlineScore[] {
   const list = (value as { scores?: unknown }).scores;
@@ -60,7 +60,26 @@ export async function scoreHeadlines(ai: AiConfig, items: readonly HeadlineItem[
     ...(fetchFn ? { fetchFn } : {}),
     system: SYSTEM,
     user: `Items:\n${JSON.stringify(items.map((i) => ({ id: i.id, headline: i.headline, fact: i.fact })), null, 2)}`,
-    parse: (value) => parseScores(value, ids),
+    parse: (value) => relaxQuestions(items, parseScores(value, ids)),
+  });
+}
+
+/** A short question, ending in a question mark: the form owners' pain points are written in ("Can't see what works?"). */
+export function isQuestionHeadline(headline: string): boolean {
+  const text = headline.replace(/\s+/g, ' ').trim();
+  return /[?？]$/.test(text) && text.split(' ').length <= 14;
+}
+
+/**
+ * The judge reads a short pain line with a question as "clipped phrasing" even when it is specific, and a good headline of that form was dropped before any picture.
+ * A question headline the judge found specific (informative 2) and no worse than stilted (natural 0) is counted as acceptable (natural 1); a vague one is still dropped
+ * because its informative score cannot reach the threshold. Statements are not touched.
+ */
+function relaxQuestions(items: readonly HeadlineItem[], scores: HeadlineScore[]): HeadlineScore[] {
+  return scores.map((score) => {
+    const item = items.find((i) => i.id === score.id);
+    if (!item || !isQuestionHeadline(item.headline) || score.informative < 2 || score.natural !== 0) return score;
+    return { ...score, natural: 1, reason: `${score.reason} (a specific question reads as natural pain-point copy)`.trim() };
   });
 }
 
