@@ -21,6 +21,8 @@ export interface NumberEntry {
   wabaId?: string;
   /** The access token, encrypted. Absent when the number uses the server's own token. */
   token?: string;
+  /** The six-digit PIN the number was registered with, encrypted. Never shown on a screen or in a list. */
+  pin?: string;
 }
 
 export interface NumbersFile {
@@ -59,7 +61,8 @@ export function parseNumbersFile(raw: unknown): NumbersFile {
     const wabaId = text(entry['wabaId']);
     if (wabaId && !WABA_ID.test(wabaId)) throw new Error(`${where}: wabaId is not valid`);
     const token = text(entry['token']);
-    return { brand, phoneNumberId, ...(wabaId ? { wabaId } : {}), ...(token ? { token } : {}) };
+    const pin = text(entry['pin']);
+    return { brand, phoneNumberId, ...(wabaId ? { wabaId } : {}), ...(token ? { token } : {}), ...(pin ? { pin } : {}) };
   });
   return { numbers };
 }
@@ -72,6 +75,8 @@ export interface NumberInput {
   phoneNumberId: unknown;
   wabaId?: unknown;
   token?: unknown;
+  /** Six digits; kept encrypted. Left out, the PIN already saved for the same number stays. */
+  pin?: unknown;
 }
 
 /**
@@ -89,16 +94,20 @@ export function setNumber(file: NumbersFile, input: NumberInput, key: Buffer): N
   if (input.token !== undefined && input.token !== null && input.token !== '' && (rawToken === null || /\s/.test(rawToken) || rawToken.length > MAX_TOKEN_LENGTH)) {
     throw new NumbersError('That access token does not look right: it is one long string with no spaces.');
   }
+  const rawPin = input.pin === undefined || input.pin === null || input.pin === '' ? null : text(input.pin);
+  if (input.pin !== undefined && input.pin !== null && input.pin !== '' && (rawPin === null || !/^\d{6}$/.test(rawPin))) throw new NumbersError('The PIN is six digits.');
   const holder = brandOfNumber(file, phoneNumberId);
   if (holder !== null && holder !== brand) throw new NumbersError(`That number already belongs to the client "${holder}". Remove it there first.`, 409);
 
   const previous = numberOfBrand(file, brand);
   const keepToken = rawToken === null && previous?.phoneNumberId === phoneNumberId ? previous.token : undefined;
+  const keepPin = rawPin === null && previous?.phoneNumberId === phoneNumberId ? previous.pin : undefined;
   const entry: NumberEntry = {
     brand,
     phoneNumberId,
     ...(wabaId ? { wabaId } : previous?.phoneNumberId === phoneNumberId && previous.wabaId && input.wabaId === undefined ? { wabaId: previous.wabaId } : {}),
     ...(rawToken ? { token: encrypt(rawToken, key) } : keepToken ? { token: keepToken } : {}),
+    ...(rawPin ? { pin: encrypt(rawPin, key) } : keepPin ? { pin: keepPin } : {}),
   };
   return { numbers: [...file.numbers.filter((n) => n.brand !== brand), entry] };
 }

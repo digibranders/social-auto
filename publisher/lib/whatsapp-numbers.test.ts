@@ -88,3 +88,16 @@ test('messages are split by the number they arrived on, and moving a number move
   assert.deepEqual(scopeMessages(all, moved, 'fynix').messages.map((m) => m.id), ['c']);
   assert.deepEqual(scopeMessages(all, moved, UNASSIGNED).messages.map((m) => m.id), ['a']);
 });
+
+test('a PIN is kept encrypted, stays when the same number is saved again, is six digits, and never shows in the list', () => {
+  const first = setNumber(EMPTY_NUMBERS, { brand: 'fynix', phoneNumberId: '111222333', token: 'EAAB-token', pin: '048213' }, key);
+  const saved = first.numbers[0];
+  assert.ok(saved?.pin && !saved.pin.includes('048213'));
+  assert.equal(decrypt(saved.pin, key), '048213');
+  const again = setNumber(first, { brand: 'fynix', phoneNumberId: '111222333', token: 'EAAB-new' }, key);
+  assert.equal(again.numbers[0]?.pin, saved.pin, 'the PIN stays with the same number');
+  const moved = setNumber(first, { brand: 'fynix', phoneNumberId: '999888777', token: 'EAAB-new' }, key);
+  assert.equal(moved.numbers[0]?.pin, undefined, 'a different number has no PIN');
+  assert.throws(() => setNumber(EMPTY_NUMBERS, { brand: 'fynix', phoneNumberId: '111222333', pin: '12' }, key), /six digits/);
+  assert.doesNotMatch(JSON.stringify(publicNumbers(first)), /pin|048213/i);
+});
