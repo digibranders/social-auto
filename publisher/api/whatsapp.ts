@@ -329,7 +329,7 @@ async function changeNumber(action: 'setNumber' | 'removeNumber', body: Record<s
         const changed =
           action === 'removeNumber'
             ? removeNumber(file, scope.brand)
-            : setNumber(file, { brand: scope.brand, phoneNumberId: body['phoneNumberId'], wabaId: body['wabaId'], token: body['token'] }, parseKeyFor(body['token']));
+            : setNumber(file, { brand: scope.brand, phoneNumberId: body['phoneNumberId'], wabaId: body['wabaId'], token: body['token'], pin: body['pin'] }, parseKeyFor(body['token'] || body['pin']));
         try {
           await saveWhatsAppNumbers(changed, etag);
           return;
