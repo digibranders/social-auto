@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -12,6 +12,10 @@ import { CopyStage } from './copy-stage.ts';
 import { customerFactsOf, saveStatement } from './customer-facts.ts';
 import { ProductBrands } from './product-brands.ts';
 import { ReviewStore } from './review-store.ts';
+import { chromePath } from './platform.ts';
+
+// The placeholder pictures are rendered by Chrome: without it (as on the CI runner) these tests are skipped, like the other Chrome tests.
+const real = { skip: existsSync(chromePath(process.env, process.platform)) ? false : 'Chrome is not installed' };
 
 const brandJson = {
   name: 'Acme', website: 'https://acme.example', handleUrl: 'acme.example', offer: 'Project tracking software for small teams', audience: 'Small teams', tone: 'Warm',
@@ -54,7 +58,7 @@ function stageKept(dir: string, plan: string, posts: Array<{ id: string }>): voi
   for (const p of posts) stage.decide(plan, p.id, 'kept', 'u1');
 }
 
-test('a customer topic for Instagram and LinkedIn gets one picture that both versions show', async () => {
+test('a customer topic for Instagram and LinkedIn gets one picture that both versions show', real, async () => {
   const s = workspace(['instagram', 'linkedin']);
   try {
     const posts = [s.post('topic-1', true)];
@@ -71,7 +75,7 @@ test('a customer topic for Instagram and LinkedIn gets one picture that both ver
   }
 });
 
-test('a planned post for the same two networks still gets a picture of its own for each', async () => {
+test('a planned post for the same two networks still gets a picture of its own for each', real, async () => {
   const s = workspace(['instagram', 'linkedin']);
   try {
     const posts = [s.post('planned-1', false)];
@@ -86,7 +90,7 @@ test('a planned post for the same two networks still gets a picture of its own f
   }
 });
 
-test('when only one of the topic\'s networks is connected, the topic is drawn once for that one', async () => {
+test('when only one of the topic\'s networks is connected, the topic is drawn once for that one', real, async () => {
   const s = workspace(['linkedin']);
   try {
     const posts = [s.post('topic-1', true)];
