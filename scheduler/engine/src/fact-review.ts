@@ -27,16 +27,18 @@ export function applyReview(facts: readonly EvidenceFact[], review: ReviewFile |
   const decisions = review?.decisions ?? {};
   const approvedIds = new Set(Object.entries(decisions).filter(([, d]) => d.decision === 'approved').map(([id]) => id));
   const rejectedIds = new Set(Object.entries(decisions).filter(([, d]) => d.decision === 'rejected').map(([id]) => id));
-  const notRejected = facts.filter((f) => !rejectedIds.has(f.id));
+  // A fact made from a list sentence (service-list.ts) follows the owner's decision about the sentence it came from.
+  const parentOf = (f: EvidenceFact): string => f.derivedFrom ?? f.id;
+  const notRejected = facts.filter((f) => !rejectedIds.has(f.id) && !rejectedIds.has(parentOf(f)));
   if (approvedIds.size === 0) return { facts: notRejected, mode: 'all_usable', approved: 0, rejected: rejectedIds.size };
-  return { facts: notRejected.filter((f) => approvedIds.has(f.id)), mode: 'approved_only', approved: approvedIds.size, rejected: rejectedIds.size };
+  return { facts: notRejected.filter((f) => approvedIds.has(f.id) || approvedIds.has(parentOf(f))), mode: 'approved_only', approved: approvedIds.size, rejected: rejectedIds.size };
 }
 
 /** Records a decision for facts named by id or by a unique id prefix. Unknown or ambiguous names are an error and nothing is recorded. */
 export function decide(review: ReviewFile, facts: readonly EvidenceFact[], names: readonly string[], decision: Decision, now: Date): ReviewFile {
   const chosen: EvidenceFact[] = [];
   for (const name of names) {
-    const hits = facts.filter((f) => f.id === name || (name.length >= 4 && f.id.startsWith(name)));
+    const hits = facts.filter((f) => f.derivedFrom === undefined && (f.id === name || (name.length >= 4 && f.id.startsWith(name))));
     if (hits.length === 0) throw new Error(`no fact has the id "${name}"`);
     const exact = hits.find((f) => f.id === name);
     if (hits.length > 1 && !exact) throw new Error(`"${name}" matches ${hits.length} facts; give more of the id`);

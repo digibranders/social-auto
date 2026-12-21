@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { aiConfigFromEnv } from './ai.ts';
-import { defaultHeadlineGate, headlineGateFromEnv, judgeHeadlines, scoreHeadlines, type HeadlineScore } from './headline-gate.ts';
+import { defaultHeadlineGate, headlineGateFromEnv, isQuestionHeadline, judgeHeadlines, scoreHeadlines, type HeadlineScore } from './headline-gate.ts';
 import { makeCreatives } from './ai-creative-pipeline.ts';
 import type { CreativeReview } from './ai-creative.ts';
 import type { Brand, PlannedPost } from './content.ts';
@@ -127,4 +127,31 @@ test('a spending cap that stops the check stops the run before anything is drawn
   assert.deepEqual(report.results.map((r) => r.status), ['budget_stopped', 'budget_stopped']);
   assert.match(report.stoppedBy ?? '', /RUN_BUDGET/);
   assert.equal(drawn.length, 0);
+});
+
+test('a specific owner-pain question is not dropped as clipped phrasing, while a vague or statement headline is judged as before', async () => {
+  const ai = aiConfigFromEnv({ OPENAI_API_KEY: 'sk-test-key-1234', AI_PROVIDER: 'openai' });
+  const answer = (scores: unknown): typeof fetch => async () =>
+    new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ scores }) } }], usage: { prompt_tokens: 10, completion_tokens: 5 } }), { status: 200 });
+  const items = [
+    { id: 'pain', headline: "Spending on ads. Can't see what works?", fact: 'Google ads' },
+    { id: 'vague', headline: 'Want more for your business?', fact: 'services' },
+    { id: 'clipped-statement', headline: 'Ads. Spending. Unclear.', fact: 'Google ads' },
+  ];
+  const scores = await scoreHeadlines(ai, items, answer([
+    { id: 'pain', informative: 2, natural: 0, reason: 'clipped phrasing' },
+    { id: 'vague', informative: 1, natural: 0, reason: 'filler' },
+    { id: 'clipped-statement', informative: 2, natural: 0, reason: 'clipped phrasing' },
+  ]));
+  const verdicts = judgeHeadlines(scores);
+  assert.deepEqual(verdicts.map((v) => [v.id, v.keep]), [['pain', true], ['vague', false], ['clipped-statement', false]]);
+  assert.match(scores[0]?.reason ?? '', /question/, 'the change is recorded in the reason');
+});
+
+test('what makes a headline a question the gate may relax for', () => {
+  assert.equal(isQuestionHeadline("Spending on ads. Can't see what works?"), true);
+  assert.equal(isQuestionHeadline('Does your website fall apart on a phone?  '), true);
+  assert.equal(isQuestionHeadline('Does your site work?'), true);
+  assert.equal(isQuestionHeadline('Effective ad management'), false);
+  assert.equal(isQuestionHeadline('Why wait? Our team builds websites for every business that wants to grow online and keep customers coming back every week?'), false, 'a long run of words is not a short pain line');
 });

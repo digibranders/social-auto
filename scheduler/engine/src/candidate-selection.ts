@@ -26,6 +26,8 @@ export interface Candidate {
   proposition: string;
   /** The fact's poster-worthiness total, 0 to 6; absent when it was not judged. */
   worth?: number;
+  /** Set when the post is about one service of a stated list (service-list.ts): the item it names. */
+  focus?: string;
 }
 
 const clamp01 = (n: number): number => Math.max(0, Math.min(1, n));
@@ -46,10 +48,12 @@ export function noveltyScore(candidate: Pick<Candidate, 'headline' | 'propositio
 }
 
 export const SCORE_WEIGHTS = { worth: 0.55, novelty: 0.35, length: 0.1 } as const;
+/** A post about a service the site states is the clearest start a business post has, so it is preferred over an equally scored general one. */
+export const SERVICE_BONUS = 0.1;
 
 export function scoreCandidate(candidate: Candidate, recent: readonly string[]): number {
   const worth = candidate.worth === undefined ? 0.5 : clamp01(candidate.worth / 6);
-  return SCORE_WEIGHTS.worth * worth + SCORE_WEIGHTS.novelty * noveltyScore(candidate, recent) + SCORE_WEIGHTS.length * headlineLengthScore(candidate.headline);
+  return SCORE_WEIGHTS.worth * worth + SCORE_WEIGHTS.novelty * noveltyScore(candidate, recent) + SCORE_WEIGHTS.length * headlineLengthScore(candidate.headline) + (candidate.focus === undefined ? 0 : SERVICE_BONUS);
 }
 
 export interface Selection {
@@ -74,7 +78,9 @@ export function selectBest(candidates: readonly Candidate[], count: number, opti
   const remaining = [...candidates].sort((a, b) => (scores[b.id] as number) - (scores[a.id] as number) || a.factId.localeCompare(b.factId) || a.id.localeCompare(b.id));
   const selected: Candidate[] = [];
   const skipped: Selection['skipped'] = [];
-  const overlapWithChosen = (c: Candidate): number => selected.reduce((max, s) => Math.max(max, wordOverlap(`${c.headline} ${c.proposition}`, `${s.headline} ${s.proposition}`, defaultSimilarityConfig)), 0);
+  // Two posts about different services of one list may share words ("... website development", "... software development"): that is not a repeated proposition.
+  const sameIdea = (c: Candidate, s: Candidate): boolean => !(c.focus !== undefined && s.focus !== undefined && c.focus !== s.focus);
+  const overlapWithChosen = (c: Candidate): number => selected.filter((s) => sameIdea(c, s)).reduce((max, s) => Math.max(max, wordOverlap(`${c.headline} ${c.proposition}`, `${s.headline} ${s.proposition}`, defaultSimilarityConfig)), 0);
   while (selected.length < count && remaining.length > 0) {
     // Candidates that break a rule are set aside first.
     for (let i = remaining.length - 1; i >= 0; i--) {

@@ -616,6 +616,32 @@ test('a customer\'s topic over HTTP: it always gets a day, the same words again 
   }
 });
 
+test('the same topic words asked again for another channel, once the topic is written, add that channel to the topic; a channel it already has changes nothing', async () => {
+  const s = await start();
+  try {
+    writeFileSync(join(s.root, 'brands', 'bb-acme', 'facts.json'), JSON.stringify({ version: 1, builtAt: '2026-11-01T00:00:00Z', site: 'https://acme.example', facts: [], conflicts: [], snapshots: [], coverage: { pages: 0, structured: 0, flatText: 0, usable: 0, needsReview: 0, excluded: 0, notes: [] } }));
+    const text = 'Diwali special: 20% off all thalis until 2 Nov.';
+    const ask = (networks: string[]): Promise<Response> => s.call('/review/jobs', { kind: 'topic', site: 'acme.example', brand: 'bb-acme', networks, text });
+    const first = await ask(['instagram']);
+    const { job } = (await first.json()) as { job: { id: string } };
+    const early = await ask(['instagram', 'facebook']);
+    assert.equal(early.status, 200, 'still being written: the same request, as before');
+    assert.equal(s.jobs.list({ brand: 'bb-acme' }).filter((j) => j.kind === 'network').length, 0);
+    s.jobs.update(job.id, { state: 'succeeded', planFileMade: 'week-02.json' });
+    const again = await ask(['instagram', 'facebook']);
+    assert.equal(again.status, 202);
+    const body = (await again.json()) as { created: boolean; networksAdded: string[]; job: { id: string } };
+    assert.deepEqual([body.created, body.networksAdded, body.job.id], [false, ['facebook'], job.id]);
+    const queued = s.jobs.list({ brand: 'bb-acme' }).filter((j) => j.kind === 'network');
+    assert.deepEqual(queued.map((j) => [j.planFile, j.network]), [['week-02.json', 'facebook']]);
+    const third = await ask(['instagram', 'facebook']);
+    assert.equal(third.status, 200, 'facebook is already on its way: nothing more is queued');
+    assert.equal(s.jobs.list({ brand: 'bb-acme' }).filter((j) => j.kind === 'network').length, 1);
+  } finally {
+    await s.done();
+  }
+});
+
 // ---- a dropped topic gives a new one
 
 import { MAX_REPLACEMENTS_PER_WEEK, replaceProblem } from './copy-stage.ts';
