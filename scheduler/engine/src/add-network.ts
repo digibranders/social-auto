@@ -13,7 +13,8 @@ import { addPlatformToRelease } from './manual-release.ts';
 import type { CaptionPost, CaptionReport } from './network-captions.ts';
 import { composeVariant, NETWORK_RULES, type Network, type PostVariant, type PostVariants } from './networks.ts';
 import type { PlanPlatform } from './posting-plan.ts';
-import { ReviewStore } from './review-store.ts';
+import { isCustomerFact } from './customer-facts.ts';
+import { ReviewStore, type PostVersion } from './review-store.ts';
 
 interface RawPost { id?: unknown; headline?: unknown; caption?: unknown; hashtags?: unknown; factIds?: unknown; variants?: Record<string, PostVariant> }
 
@@ -80,9 +81,38 @@ export async function addNetworkToBatch(input: { brandDir: string; brand: string
     // Each network gets a picture of its own: a topic already drawn needs one drawn for the new network, never a copy of another network's picture. A topic of a week
     // not drawn yet has no pictures to match (the network is drawn with the rest of its week), and one whose day has passed can no longer be posted.
     const day = batch.posts.find((p) => p.postId === post.id)?.date;
-    if (drawn && versions.some((i) => i.version.postId === post.id) && (day === undefined || day >= today)) topic.needsDraw = true;
+    const own = versions.filter((i) => i.version.postId === post.id);
+    if (drawn && own.length > 0 && (day === undefined || day >= today)) {
+      // A topic the customer asked for herself is drawn once: the new network shows the picture the topic already has, so nothing is drawn or bought for it. Any other topic
+      // gets a picture of its own for the network.
+      const source = own.find((i) => i.version.validation.accepted)?.version;
+      const mine = Array.isArray(post.factIds) ? post.factIds.some((id) => { const fact = input.facts.find((f) => f.id === id); return fact?.source?.url !== undefined && isCustomerFact(fact); }) : false;
+      if (mine && source !== undefined) topic.versionIds = [sharePicture(store, brandDir, source, network, composeVariant(variant)).versionId];
+      else topic.needsDraw = true;
+    }
     result.topics.push(topic);
   }
   return result;
 }
 
+/** A review version for another network that shows the very picture an existing version shows (same file, same bytes, nothing drawn, nothing bought). */
+export function sharePicture(store: ReviewStore, brandDir: string, source: PostVersion, network: string, caption: string): PostVersion {
+  return store.addVersion({
+    postId: source.postId,
+    planFile: source.planFile,
+    network,
+    ...(source.width !== undefined ? { width: source.width } : {}),
+    ...(source.height !== undefined ? { height: source.height } : {}),
+    headline: source.headline,
+    caption,
+    ctaUrl: source.ctaUrl,
+    factIds: source.factIds,
+    evidence: source.evidence,
+    imagePath: join(brandDir, source.imageFile),
+    validation: source.validation,
+    attempts: 0,
+    costUsd: 0,
+    ...(source.branding ? { branding: source.branding } : {}),
+    createdBy: 'system:shared-picture',
+  });
+}

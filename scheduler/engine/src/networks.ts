@@ -61,21 +61,45 @@ export const SQUARE_SHAPE: PictureShape = { shape: 'square', width: 1024, height
  * written for Instagram, Facebook, Google and LinkedIn needs four. The square and portrait pictures come first, in network order, and the wide one for LinkedIn last.
  * A post without network captions needs one square picture, drawn for no network in particular.
  */
-export function pictureGroups(posts: ReadonlyArray<{ id: string; variants?: PostVariants }>): Array<{ shape: PictureShape; networks: Network[]; postIds: string[] }> {
+export function pictureGroups(posts: ReadonlyArray<{ id: string; variants?: PostVariants }>, options: { shared?: ReadonlySet<string> } = {}): Array<{ shape: PictureShape; networks: Network[]; postIds: string[] }> {
   const plain = new Set<string>();
   const byNetwork = new Map<Network, Set<string>>();
+  // A post the customer asked for herself is drawn once, and that one picture goes to every network it is written for.
+  const sharedBy = new Map<string, { networks: Network[]; postIds: string[] }>();
   for (const post of posts) {
     const own = NETWORKS.filter((n) => post.variants?.[n] !== undefined);
+    if (own.length > 1 && options.shared?.has(post.id)) {
+      const key = own.join(',');
+      const group = sharedBy.get(key) ?? { networks: own, postIds: [] };
+      group.postIds.push(post.id);
+      sharedBy.set(key, group);
+      continue;
+    }
     if (own.length === 0) plain.add(post.id);
     for (const network of own) byNetwork.set(network, (byNetwork.get(network) ?? new Set<string>()).add(post.id));
   }
   const groups: Array<{ shape: PictureShape; networks: Network[]; postIds: string[] }> = [];
   if (plain.size > 0) groups.push({ shape: SQUARE_SHAPE, networks: [], postIds: [...plain] });
+  // The square picture suits every network (it is within each one's accepted shapes), so it is the one the shared posts are drawn in.
+  for (const group of sharedBy.values()) groups.push({ shape: SQUARE_SHAPE, networks: group.networks, postIds: group.postIds });
   const asked = NETWORKS.filter((n) => byNetwork.has(n));
   for (const network of [...asked.filter((n) => NETWORK_RULES[n].picture.shape !== 'wide'), ...asked.filter((n) => NETWORK_RULES[n].picture.shape === 'wide')]) {
     groups.push({ shape: NETWORK_RULES[network].picture, networks: [network], postIds: [...(byNetwork.get(network) as Set<string>)] });
   }
   return groups;
+}
+
+/**
+ * Keeps only the networks the customer has connected. A group for one network that is not connected is dropped (nothing is bought for it); a shared group loses just the
+ * networks that are not connected and is dropped only when none is left. With no list of connected networks (null) nothing is removed.
+ */
+export function restrictToConnected<G extends { networks: Network[] }>(groups: readonly G[], connected: ReadonlySet<string> | null): G[] {
+  if (connected === null) return [...groups];
+  return groups.flatMap((g) => {
+    if (g.networks.length === 0) return [g];
+    const kept = g.networks.filter((n) => connected.has(n));
+    return kept.length === 0 ? [] : [{ ...g, networks: kept }];
+  });
 }
 
 /** What each network's picture is asked to look like, so the pictures of one topic differ from each other (the facts, the headline and the look stay the same). */

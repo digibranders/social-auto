@@ -4,6 +4,7 @@
  * and the result is written to `facts.json` next to the brand profile. Reading applies freshness, so an old commercial fact is held rather
  * than used as current. None of this may stop a profile run: failures are reported and the brand stays on legacy coverage.
  */
+import { expandServiceLists } from './service-list.ts';
 import { mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { writeFileAtomic } from './art-pipeline.ts';
@@ -97,5 +98,7 @@ export async function loadFacts(brandDir: string, options: { now?: Date; maxAgeD
   // What the customer said herself is part of her facts, kept apart from the website's (the website is read again without losing it). The saved site file itself is not changed.
   const now = options.now ?? new Date();
   const maxAgeDays = options.maxAgeDays ?? DEFAULT_FACT_MAX_AGE_DAYS;
-  return { facts: [...applyFreshness(file.facts, now, maxAgeDays), ...applyFreshness(customerFactsOf(brandDir), now, maxAgeDays)], file };
+  // A sentence that lists the business's services also gives one derived fact per service (service-list.ts), after freshness so each carries the sentence's status.
+  const site = applyFreshness(file.facts, now, maxAgeDays);
+  return { facts: [...site, ...expandServiceLists(site), ...applyFreshness(customerFactsOf(brandDir), now, maxAgeDays)], file };
 }

@@ -67,3 +67,25 @@ test('the Google picture is asked for a concrete, believable scene, not a plain 
   assert.match(COMPOSITION_BY_NETWORK.google, /concrete/i);
   assert.match(COMPOSITION_BY_NETWORK.google, /different scene from the social pictures/);
 });
+
+import { restrictToConnected } from './networks.ts';
+
+test('a post the customer asked for herself is drawn once for all its networks; other posts keep a picture per network', () => {
+  const v = { caption: 'c', hashtags: [] };
+  const own = { id: 'topic', variants: { instagram: v, linkedin: v } };
+  const planned = { id: 'planned', variants: { instagram: v, linkedin: v } };
+  const groups = pictureGroups([own, planned], { shared: new Set(['topic']) });
+  assert.deepEqual(groups.map((g) => [g.networks.join('+'), g.shape.shape, g.postIds.join(',')]), [['instagram+linkedin', 'square', 'topic'], ['instagram', 'portrait', 'planned'], ['linkedin', 'wide', 'planned']]);
+  assert.deepEqual(pictureGroups([{ id: 'one', variants: { instagram: v } }], { shared: new Set(['one']) }).map((g) => g.networks), [['instagram']], 'one network needs no sharing');
+});
+
+test('a shared group loses only the networks that are not connected, and a single-network group is dropped as before', () => {
+  const groups = [
+    { networks: ['instagram', 'linkedin'] as Array<'instagram' | 'linkedin'>, shape: SQUARE_SHAPE, postIds: ['t'] },
+    { networks: ['linkedin'] as Array<'instagram' | 'linkedin'>, shape: SQUARE_SHAPE, postIds: ['p'] },
+    { networks: [] as Array<'instagram' | 'linkedin'>, shape: SQUARE_SHAPE, postIds: ['plain'] },
+  ];
+  assert.deepEqual(restrictToConnected(groups, new Set(['instagram'])).map((g) => [g.networks.join('+'), g.postIds[0]]), [['instagram', 't'], ['', 'plain']]);
+  assert.equal(restrictToConnected(groups, null).length, 3);
+  assert.equal(restrictToConnected(groups, new Set()).length, 1, 'nothing connected: only the unplaced picture remains');
+});

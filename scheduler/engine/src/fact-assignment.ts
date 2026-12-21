@@ -4,7 +4,7 @@
  * only facts that are usable and state a claim of the brand itself are ever offered.
  */
 import { displayFact, type EvidenceFact } from './evidence.ts';
-import { isPageFurniture } from './fact-boilerplate.ts';
+import { isLabelNotMessage, isPageFurniture } from './fact-boilerplate.ts';
 
 /** Facts a post may be written from: usable, the brand's own claim, one fact per wording and scope. */
 export function offerableFacts(facts: readonly EvidenceFact[]): EvidenceFact[] {
@@ -13,7 +13,9 @@ export function offerableFacts(facts: readonly EvidenceFact[]): EvidenceFact[] {
   for (const fact of facts) {
     if (fact.status !== 'usable' || fact.intent !== 'claim' || fact.attribution !== 'brand') continue;
     if (isPageFurniture(displayFact(fact))) continue;
-    const key = displayFact(fact).toLowerCase();
+    if ((fact.category === 'capability' || fact.category === 'process') && isLabelNotMessage(fact.text)) continue;
+    // Facts made from one list sentence share its words, so the item each is about is part of what makes it a different fact.
+    const key = `${displayFact(fact).toLowerCase()}|${fact.focus?.toLowerCase() ?? ''}`;
     if (seen.has(key)) continue;
     seen.add(key);
     out.push(fact);
@@ -36,6 +38,9 @@ export function rankFacts(facts: readonly EvidenceFact[], recentFactIds: readonl
     if (ta !== tb) return ta - tb;
     const [ua, ub] = [lastUsed(a.fact.id), lastUsed(b.fact.id)];
     if (ua !== ub) return ua - ub;
+    // One service of a stated list is the clearest start a post can have, whatever page the list is on.
+    const [sa, sb] = [a.fact.focus !== undefined ? 0 : 1, b.fact.focus !== undefined ? 0 : 1];
+    if (sa !== sb) return sa - sb;
     // Marketing pages say what the brand wants said; reference pages (docs, other) are a second choice. A bare label or cell is a weak start.
     const [pa, pb] = [a.fact.source.pageRole === 'docs' || a.fact.source.pageRole === 'other' ? 1 : 0, b.fact.source.pageRole === 'docs' || b.fact.source.pageRole === 'other' ? 1 : 0];
     if (pa !== pb) return pa - pb;
