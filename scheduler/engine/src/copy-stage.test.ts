@@ -141,3 +141,20 @@ test('a batch file left holding only the text "undefined" counts as no batch: it
     done();
   }
 });
+
+test('a topic that got no picture and is then taken back stays open: it can be kept and drawn again', () => {
+  const { stage: s, done } = stage();
+  try {
+    s.open('week-01.json', posts);
+    s.decide('week-01.json', 'p1', 'kept', 'u');
+    s.markPostsDrawn('week-01.json', ['p1']);
+    s.setNotDrawn('week-01.json', { p1: { code: 'HEADLINE_TOO_WEAK', reason: 'too weak' } });
+    s.decide('week-01.json', 'p1', 'pending', 'u');
+    const post = s.get('week-01.json').posts[0];
+    assert.equal(post?.drawnAt, undefined, 'it was never drawn, so it is not marked as sent any more');
+    s.decide('week-01.json', 'p1', 'kept', 'u');
+    assert.equal(s.get('week-01.json').posts[0]?.state, 'kept');
+  } finally {
+    done();
+  }
+});

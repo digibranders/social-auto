@@ -253,6 +253,8 @@ export class CopyStage {
       post.state = state;
       // A topic she drops, or takes back, is no longer waiting for a picture.
       if (state !== 'kept' && batch.notDrawn?.[postId] !== undefined) {
+        // It was never drawn, so it is no longer marked as sent either: without this it would be locked again, with no picture and no reason shown.
+        delete post.drawnAt;
         const { [postId]: _gone, ...left } = batch.notDrawn;
         if (Object.keys(left).length > 0) batch.notDrawn = left;
         else delete batch.notDrawn;
