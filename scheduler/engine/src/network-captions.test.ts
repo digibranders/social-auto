@@ -139,3 +139,23 @@ test('a caption outside its network\'s word range is asked for again; too long a
   await run([short]);
   assert.equal(bodies.length, 1);
 });
+
+const thin = [{ id: 'p1', headline: 'Run it yourself or let us', caption: 'Run it yourself, or let our experts run it for you.\n\nVisit brandbasket.in.', hashtags: ['#web'], facts: ['You can run your website yourself or let our experts run it for you.'] }];
+const long = 'You can run your website yourself, or you can let our experts run it for you. If you like to make changes with your own hands, running it yourself keeps every decision close to you. If your days are already full, our experts can take the running of the site off your list. Both ways are open, so the choice depends on the time you have and the way you prefer to work. Pick the one that suits your business, and ask us if you are not sure.';
+
+test('an Instagram caption that is far too short is written out in full from the same facts, with the closing line kept', async () => {
+  const { fetchFn, requests } = model([{ captions: [good('instagram', 'p1', long, ['#web'])] }]);
+  const { variants } = await writeNetworkCaptions({ ai, posts: thin, networks: ['instagram'], fetchFn, minCaptions: true });
+  assert.equal(requests.length, 1);
+  const caption = variants['p1']?.instagram?.caption ?? '';
+  assert.ok(caption.startsWith('You can run your website yourself'), caption.slice(0, 80));
+  assert.ok(caption.endsWith('Visit brandbasket.in.'), 'the closing line stays: ' + caption.slice(-60));
+});
+
+test('when nothing longer and supported can be written, Instagram keeps the caption it had and is not marked as adapted', async () => {
+  const { fetchFn } = model([{ captions: [good('instagram', 'p1', 'Short again.')] }]);
+  const { variants, report } = await writeNetworkCaptions({ ai, posts: thin, networks: ['instagram'], fetchFn, minCaptions: true });
+  assert.equal(variants['p1']?.instagram?.caption, thin[0]?.caption);
+  assert.equal(variants['p1']?.instagram?.fallback, undefined);
+  assert.deepEqual(report.fallback, []);
+});

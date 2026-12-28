@@ -8,7 +8,7 @@ import { NO_DASH_RULE, withoutDashes } from './no-dashes.ts';
 import type { AiConfig } from './ai.ts';
 import { checkCopy } from './copy-gate.ts';
 import { checkCopyQuality } from './copy-quality.ts';
-import { tidyPunctuation } from './caption-text.ts';
+import { MAX_QUESTIONS, metaCommentary, questionCount, tidyPunctuation } from './caption-text.ts';
 import { chatJson } from './llm.ts';
 import { countWords, NETWORK_RULES, recommendedLengthText, type Network, type PostVariant, type PostVariants } from './networks.ts';
 
@@ -108,6 +108,14 @@ export async function writeNetworkCaptions(input: { ai: AiConfig; posts: readonl
   // Instagram is the main caption as it stands.
   if (input.networks.includes('instagram')) for (const post of posts) { (variants[post.id] ??= {}).instagram = { caption: post.caption.trim(), hashtags: post.hashtags.slice(0, NETWORK_RULES.instagram.maxHashtags) }; report.written += 1; }
   let wanted = posts.flatMap((p) => networks.map((network) => ({ postId: p.id, network } as { postId: string; network: Network; note?: string })));
+  // The post writer accepts a short caption on its last try, so one far under Instagram's range is written out here from the same facts. It replaces the kept one only if it is longer.
+  const range = NETWORK_RULES.instagram.words;
+  if (input.minCaptions === true && range && input.networks.includes('instagram')) {
+    for (const post of posts) {
+      const count = countWords(bodyOf(post.caption));
+      if (count < range.min) wanted.push({ postId: post.id, network: 'instagram', note: `the caption is only ${count} words; write it between ${range.min} and ${range.max} words, saying more about what the facts state, asking no more than ${MAX_QUESTIONS} questions, and using nothing the facts do not state` });
+    }
+  }
   const failed = new Map<string, string>();
   for (let attempt = 0; attempt < 3 && wanted.length > 0; attempt += 1) {
     const drafts = await ask(ai, posts, wanted, fetchFn);
@@ -115,10 +123,15 @@ export async function writeNetworkCaptions(input: { ai: AiConfig; posts: readonl
     for (const w of wanted) {
       const post = posts.find((p) => p.id === w.postId) as CaptionPost;
       const draft = drafts.find((d) => d.postId === w.postId && d.network === w.network);
-      const problem = draft ? problemWith(draft, post, input.minCaptions === true && attempt < 2) : 'no caption was written';
+      let problem = draft ? problemWith(draft, post, input.minCaptions === true && attempt < 2) : 'no caption was written';
+      if (draft && !problem && w.network === 'instagram') {
+        if (questionCount(draft.caption) > MAX_QUESTIONS) problem = `ask at most ${MAX_QUESTIONS} questions`;
+        else if (metaCommentary(draft.caption)) problem = 'speak to the reader, never about the post or its wording';
+        else if (countWords(draft.caption) <= countWords(bodyOf(post.caption))) problem = 'it is no longer than the caption it replaces';
+      }
       if (draft && !problem) {
         (variants[w.postId] ??= {})[w.network] = { caption: withoutDashes(withCta(w.network, draft.caption, ctaOf(post))), hashtags: draft.hashtags };
-        report.written += 1;
+        if (w.network !== 'instagram') report.written += 1;
         failed.delete(`${w.postId}|${w.network}`);
       } else {
         failed.set(`${w.postId}|${w.network}`, problem ?? 'no caption was written');
@@ -130,6 +143,8 @@ export async function writeNetworkCaptions(input: { ai: AiConfig; posts: readonl
   }
   // Whatever still fails is the main caption adapted to the network: marked, so the owner can see it and change it.
   for (const w of wanted) {
+    // Instagram already has its caption; one that could not be lengthened stays as it was.
+    if (w.network === 'instagram') continue;
     const post = posts.find((p) => p.id === w.postId) as CaptionPost;
     const rules = NETWORK_RULES[w.network];
     const variant: PostVariant = { caption: withoutDashes(withCta(w.network, bodyOf(post.caption), ctaOf(post))), hashtags: post.hashtags.slice(0, rules.maxHashtags), fallback: true };
