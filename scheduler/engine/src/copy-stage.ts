@@ -420,6 +420,14 @@ export class CopyStage {
     });
   }
 
+  /** Records the new day of a post whose sending time moved when it was approved late. Unlike a move by the owner, this applies to a drawn post. */
+  setDay(planFile: string, postId: string, day: string): void {
+    this.change(planFile, (batch) => {
+      if (!batch || !batch.posts.some((p) => p.postId === postId)) throw new CopyStageError('NOT_FOUND', 'no such post in this batch');
+      return { batch: { ...batch, posts: batch.posts.map((p) => (p.postId === postId ? { ...p, date: day } : p)) }, result: undefined };
+    });
+  }
+
   /**
    * Records which kept topics of a draw got no picture, and forgets the ones that now have one. `missing` replaces the entries of the posts it names; `made` lists
    * posts that have pictures now.
