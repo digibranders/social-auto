@@ -78,6 +78,9 @@ export function selectBest(candidates: readonly Candidate[], count: number, opti
   const remaining = [...candidates].sort((a, b) => (scores[b.id] as number) - (scores[a.id] as number) || a.factId.localeCompare(b.factId) || a.id.localeCompare(b.id));
   const selected: Candidate[] = [];
   const skipped: Selection['skipped'] = [];
+  // The headline is what the reader sees: no two posts carry the same one, and none repeats an earlier week's, however different the sentences behind them.
+  const plain = (text: string): string => text.replaceAll('|', '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  const used = new Set(recent.map(plain));
   // Two posts about different services of one list may share words ("... website development", "... software development"): that is not a repeated proposition.
   const sameIdea = (c: Candidate, s: Candidate): boolean => !(c.focus !== undefined && s.focus !== undefined && c.focus !== s.focus);
   const overlapWithChosen = (c: Candidate): number => selected.filter((s) => sameIdea(c, s)).reduce((max, s) => Math.max(max, wordOverlap(`${c.headline} ${c.proposition}`, `${s.headline} ${s.proposition}`, defaultSimilarityConfig)), 0);
@@ -85,7 +88,8 @@ export function selectBest(candidates: readonly Candidate[], count: number, opti
     // Candidates that break a rule are set aside first.
     for (let i = remaining.length - 1; i >= 0; i--) {
       const c = remaining[i] as Candidate;
-      if (selected.some((s) => s.factId === c.factId)) { skipped.push({ id: c.id, reason: 'the same fact as a post already chosen' }); remaining.splice(i, 1); }
+      if (used.has(plain(c.headline))) { skipped.push({ id: c.id, reason: selected.some((s) => plain(s.headline) === plain(c.headline)) ? 'the same headline as a post already chosen' : 'the same headline as an earlier post' }); remaining.splice(i, 1); }
+      else if (selected.some((s) => s.factId === c.factId)) { skipped.push({ id: c.id, reason: 'the same fact as a post already chosen' }); remaining.splice(i, 1); }
       else if (overlapWithChosen(c) >= DUPLICATE_PROPOSITION) { skipped.push({ id: c.id, reason: 'it says what a post already chosen says' }); remaining.splice(i, 1); }
     }
     if (remaining.length === 0) break;
@@ -94,6 +98,7 @@ export function selectBest(candidates: readonly Candidate[], count: number, opti
     // Of the near-equal candidates, the one most different from what is already chosen (the first in the order when none is chosen yet).
     const pick = selected.length === 0 ? (near[0] as Candidate) : near.reduce((best, c) => (overlapWithChosen(c) < overlapWithChosen(best) ? c : best), near[0] as Candidate);
     selected.push(pick);
+    used.add(plain(pick.headline));
     remaining.splice(remaining.indexOf(pick), 1);
   }
   return { selected, reserve: remaining, skipped, scores };
