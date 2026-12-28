@@ -54,6 +54,7 @@ import { readHistory as readCarouselHistory } from './carousel-run.ts';
 import { CarouselMoveError, moveCarousel } from './carousel-move.ts';
 import { carouselStatusOf, CarouselStageError, countedCarousels, decideCarousel, drawProblem, isTopicStage, topicWords } from './carousel-stage.ts';
 import { tomorrowAt } from './posting-plan.ts';
+import { retimeIfPassed } from './same-day.ts';
 import { neededPictures, runCatchUpDraws, runWeeklyDraws } from './weekly-draw.ts';
 import { readCarouselWeekly, runWeeklyCarousels, writeCarouselWeekly } from './weekly-carousel.ts';
 import { pictureRoomFor } from './picture-room.ts';
@@ -288,6 +289,14 @@ export function createReviewServer(options: ReviewServerOptions): Server {
   const todayIst = (): string => new Date((options.now ?? (() => new Date()))().getTime() + 5.5 * 3_600_000).toISOString().slice(0, 10);
   /** The time now in milliseconds, by the clock this service was given. */
   const nowMs = (): number => (options.now ?? (() => new Date()))().getTime();
+  // A post approved after its time has passed goes an hour from now instead of never. A failure here is logged and never undoes the approval.
+  const retimeLate = (brand: string, planFile: string, postId: string): void => {
+    try {
+      retimeIfPassed({ brandDir: join(root, brand), brand, planFile, postId, now: new Date(nowMs()) });
+    } catch (error) {
+      console.error(`could not move the time of ${brand} ${planFile} ${postId}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
 
   // PRODUCT_LIMITS=off lifts the one redraw a picture is given (testing only).
   const redrawCap = options.redrawCap ?? (productLimitsOff() ? 50 : 1);
@@ -876,6 +885,7 @@ export function createReviewServer(options: ReviewServerOptions): Server {
           return send(res, 200, { decisions: already.map((i) => ({ versionId: i.version.versionId, network: i.version.network ?? null, status: i.status })), already: true });
         }
         const decisions = waiting.map((i) => { topicStore.approve(i.version.versionId, by); return { versionId: i.version.versionId, network: i.version.network ?? null, status: topicStore.get(i.version.versionId).status }; });
+        retimeLate(topicBrand, topicPlan, topicPost);
         requestRelease(root);
         return send(res, 200, { decisions });
       }
@@ -982,6 +992,8 @@ export function createReviewServer(options: ReviewServerOptions): Server {
           if ((parts[4] === 'approve' || parts[4] === 'reject') && stageNow === 'topic') return send(res, 409, { error: 'this carousel is not drawn yet: keep it and draw it first', code: 'CONFLICT' });
           if (parts[4] === 'approve') {
             carouselStore.approveCarousel(carouselId, by);
+            const carouselPlan = readCarouselHistory(join(root, carouselBrand)).find((h) => h.id === carouselId)?.planFile;
+            if (carouselPlan) retimeLate(carouselBrand, carouselPlan, carouselId);
             // A customer's carousel reaches her calendar through a release record like her pictures do. It is made here too, so one made before the record was made with it (or for a
             // week that was never drawn) is not left unexported. It goes to the networks of its approved captions, and asking again changes nothing.
             if (caller.role === 'product') {
@@ -1112,6 +1124,10 @@ export function createReviewServer(options: ReviewServerOptions): Server {
         const by = scope.by(body['by']);
         if (action === 'reject' && text(body['reason'], 40) === 'expired') throw new ReviewError('INVALID', 'that reason is only recorded by the system');
         const decision = action === 'approve' ? store.approve(versionId, by) : store.reject(versionId, by, text(body['reason'], 40) as never, text(body['comment'], 500) || undefined);
+        if (action === 'approve') {
+          const approved = store.get(versionId).version;
+          retimeLate(versionId.split('.')[0] ?? '', approved.planFile, approved.postId);
+        }
         // What is approved changed: the calendar follows now, not at the next timer.
         requestRelease(root);
         return send(res, 200, { decision, status: store.get(versionId).status });
