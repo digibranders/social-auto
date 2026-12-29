@@ -15,7 +15,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import { LockError, syncDir, withFileLock } from './file-lock.ts';
 
-export type JobKind = 'copy' | 'draw' | 'carousel' | 'carouseldraw' | 'redraw' | 'network' | 'newnet' | 'topic' | 'replace' | 'store';
+export type JobKind = 'copy' | 'draw' | 'carousel' | 'carouseldraw' | 'redraw' | 'network' | 'newnet' | 'topic' | 'replace' | 'store' | 'person';
 export type JobState = 'queued' | 'running' | 'succeeded' | 'failed';
 
 export class JobError extends Error {

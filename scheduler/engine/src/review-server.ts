@@ -22,6 +22,10 @@
  * Everything is decided here, on the server, by the review store: the browser never says what is approvable. A version id names its brand
  * ("<brand>.<hash>"), and only folders directly under the brands root are ever opened.
  */
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { addLine, allLines, decideFact as decidePersonFact, editFact, ensurePersonBrand, linesLeft, PersonSetupError, personView, readPerson, savePerson, setMaterial, shareLink } from './person-store.ts';
+import { MAX_MATERIAL_BYTES, readMaterialText, suggestFromResume } from './person-material.ts';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
@@ -67,6 +71,7 @@ import { EXPIRY_DAYS, readExpiry, recordExpiry, sweepExpired } from './expiry.ts
 
 const BRAND = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const MAX_BODY_BYTES = 8 * 1024;
+const MAX_PERSON_BYTES = 32 * 1024;
 const STATUSES: readonly (ReviewStatus | 'all' | 'open')[] = ['pending', 'approved', 'rejected', 'blocked', 'superseded', 'held', 'all', 'open'];
 
 export interface ReviewServerOptions {
@@ -171,12 +176,12 @@ function identify(req: IncomingMessage, secret: string, products: ReadonlyArray<
   return { role: 'product', productId: product.id, brand, actor };
 }
 
-async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> {
+async function readJson(req: IncomingMessage, maxBytes: number = MAX_BODY_BYTES): Promise<Record<string, unknown>> {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of req) {
     size += (chunk as Buffer).length;
-    if (size > MAX_BODY_BYTES) throw new ReviewError('INVALID', 'the request is too large');
+    if (size > maxBytes) throw new ReviewError('INVALID', 'the request is too large');
     chunks.push(chunk as Buffer);
   }
   try {
@@ -437,6 +442,29 @@ export function createReviewServer(options: ReviewServerOptions): Server {
             }
             // A product's customer gets the topic first (words only, no picture): the slides are drawn once she keeps it.
             const { job, created } = jobs.enqueue({ kind: 'carousel', brand: carouselBrand, site: carouselSite, by: scope.by(body['by']), networks: carouselFor, ...(carouselDay ? { startDate: carouselDay } : {}), ...(carouselTime ? { time: carouselTime } : {}), ...(caller.role === 'product' ? { topicOnly: true } : {}) });
+            return send(res, created ? 202 : 200, { job, created });
+          }
+          if (body['kind'] === 'person') {
+            // Posts written in the first person from a person's own saved setup: LinkedIn only, waiting for the person to keep or drop each one. One run at a time.
+            const personBrand = caller.role === 'product' ? caller.brand : text(body['brand'], 80);
+            if (!BRAND.test(personBrand)) throw new ReviewError('INVALID', 'brand is not a brand name');
+            scope.guard(personBrand, true);
+            const record = readPerson(join(root, personBrand));
+            if (record === null) throw new ReviewError('INVALID', 'set up your personal brand first');
+            if (allLines(record).length === 0) throw new ReviewError('INVALID', 'add your resume or a few lines about yourself first');
+            if (linesLeft(join(root, personBrand), record) === 0) throw new ReviewError('INVALID', 'There are no unused lines left to write from. Confirm a line that needs your OK, or add more about yourself.');
+            const count = body['count'] === undefined ? undefined : Number(body['count']);
+            if (count !== undefined && (!Number.isInteger(count) || count < 1 || count > 5)) throw new ReviewError('INVALID', 'count must be a whole number from 1 to 5');
+            let personDay: string | undefined;
+            try {
+              if (body['startDate'] !== undefined) personDay = checkStartDate(body['startDate'], nowMs());
+            } catch (error) {
+              if (error instanceof RhythmError) throw new ReviewError('INVALID', error.message);
+              throw error;
+            }
+            const standing = jobs.list({ brand: personBrand }).find((j) => j.kind === 'person' && (j.state === 'queued' || j.state === 'running'));
+            if (standing) return send(res, 200, { job: standing, created: false });
+            const { job, created } = jobs.enqueue({ kind: 'person', brand: personBrand, site: 'https://person.invalid', by: scope.by(body['by']) || 'person', networks: ['linkedin'], ...(count ? { days: count } : {}), ...(personDay ? { startDate: personDay } : {}) });
             return send(res, created ? 202 : 200, { job, created });
           }
           if (body['kind'] === 'topic') {
@@ -902,6 +930,92 @@ export function createReviewServer(options: ReviewServerOptions): Server {
           if (typeof body['enabled'] !== 'boolean') throw new ReviewError('INVALID', 'enabled must be true or false');
           writeCarouselWeekly(weeklyDir, body['enabled']);
           return send(res, 200, { enabled: body['enabled'] });
+        }
+        return send(res, 405, { error: 'Method not allowed' });
+      }
+      // Personal brand: the person's own setup (profile, consent, material), what they decided about each line, and posts written from it. A product sees only its own brand.
+      if (parts[0] === 'review' && parts[1] === 'person') {
+        const personBrand = caller.role === 'product' ? caller.brand : url.searchParams.get('brand') ?? '';
+        if (!BRAND.test(personBrand)) return send(res, 400, { error: 'brand is not a brand name' });
+        const personDir = join(root, personBrand);
+        if (parts.length === 2 && req.method === 'GET') {
+          // A brand that is not this customer's yet is simply not set up: she learns nothing about anyone else's.
+          if (caller.role === 'product' && owners.get(personBrand)?.productId !== caller.productId) return send(res, 200, { setUp: false });
+          scope.guard(personBrand, false);
+          const record = readPerson(personDir);
+          return send(res, 200, record === null ? { setUp: false } : { setUp: true, ...personView(record), linesLeft: linesLeft(personDir, record) });
+        }
+        if (parts.length === 2 && req.method === 'POST') {
+          // A full setup (three earlier posts and the typed lines) is longer than other requests, more so in a language with longer letters.
+          const body = await readJson(req, MAX_PERSON_BYTES);
+          if (caller.role === 'product' && owners.claim(personBrand, caller.productId, () => existsSync(personDir) || jobs.list({ brand: personBrand }).length > 0) === 'taken') throw new ReviewError('CONFLICT', 'that brand name is already used');
+          scope.guard(personBrand, true);
+          const strings = (v: unknown, max: number, each: number): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string').map((x) => x.trim().slice(0, each)).filter(Boolean).slice(0, max) : []);
+          const profile = { name: text(body['name'], 80), role: text(body['role'], 160), knownFor: text(body['knownFor'], 240), audience: text(body['audience'], 240), tone: text(body['tone'], 160), samples: strings(body['samples'], 3, 900), avoid: strings(body['avoid'], 10, 80) };
+          const typedLink = typeof body['link'] === 'string' ? body['link'] : '';
+          if (profile.name === '') throw new ReviewError('INVALID', 'say your name');
+          if (body['consent'] !== true) throw new ReviewError('INVALID', 'confirm that this material is yours to use');
+          try {
+            const link = shareLink(typedLink);
+            const saved = savePerson(personDir, { id: `p-${Date.now().toString(36)}-${randomBytes(3).toString('hex')}`, profile: { ...profile, ...(link === undefined ? {} : { link }) }, material: typeof body['material'] === 'string' ? (body['material'] as string).slice(0, 6000) : '', ...(typeof body['about'] === 'string' ? { about: (body['about'] as string).slice(0, 3000) } : {}), consentBy: scope.by(body['by']) || profile.name, now: new Date(nowMs()) });
+            ensurePersonBrand(personDir, profile);
+            return send(res, 200, { setUp: true, ...personView(saved.record), linesLeft: linesLeft(personDir, saved.record) });
+          } catch (error) {
+            if (error instanceof PersonSetupError) throw new ReviewError('INVALID', error.message);
+            throw error;
+          }
+        }
+        // The resume itself: the raw file (PDF, Word or text, 5 MB at most) is read to text, cleaned and thrown away; only the cleaned lines are kept.
+        // "scan" reads it only to fill in the setup boxes: nothing at all is saved.
+        if (parts.length === 3 && (parts[2] === 'material' || parts[2] === 'scan') && req.method === 'PUT') {
+          const scanOnly = parts[2] === 'scan';
+          if (!scanOnly) scope.guard(personBrand, true);
+          else if (caller.role === 'product' && personBrand !== caller.brand) throw new ReviewError('NOT_FOUND', 'no such brand');
+          const name = (url.searchParams.get('name') ?? 'material.txt').replace(/[^A-Za-z0-9._-]/g, '_').slice(-60);
+          const chunks: Buffer[] = [];
+          let size = 0;
+          for await (const chunk of req) {
+            size += (chunk as Buffer).length;
+            if (size > MAX_MATERIAL_BYTES) throw new ReviewError('INVALID', 'the file is larger than 5 MB');
+            chunks.push(chunk as Buffer);
+          }
+          const dir = await mkdtemp(join(tmpdir(), 'person-material-'));
+          try {
+            const file = join(dir, name);
+            await writeFile(file, Buffer.concat(chunks), { mode: 0o600 });
+            const textOf = await readMaterialText({ path: file }).catch((error: unknown) => { throw new ReviewError('INVALID', error instanceof Error ? error.message : 'the file could not be read'); });
+            if (scanOnly) return send(res, 200, { suggestion: suggestFromResume(textOf) });
+            const saved = setMaterial(personDir, textOf, new Date(nowMs()));
+            return send(res, 200, { setUp: true, ...personView(saved.record), linesLeft: linesLeft(personDir, saved.record) });
+          } catch (error) {
+            if (error instanceof PersonSetupError) throw new ReviewError('INVALID', error.message);
+            throw error;
+          } finally {
+            await rm(dir, { recursive: true, force: true });
+          }
+        }
+        if (parts.length === 3 && parts[2] === 'facts' && req.method === 'POST') {
+          scope.guard(personBrand, true);
+          const body = await readJson(req);
+          if (body['decision'] === 'add') {
+            if (typeof body['section'] !== 'string' || typeof body['text'] !== 'string') throw new ReviewError('INVALID', 'section and text are needed to add a line');
+            try {
+              const record = addLine(personDir, body['section'], body['text']);
+              return send(res, 200, { setUp: true, ...personView(record), linesLeft: linesLeft(personDir, record) });
+            } catch (error) {
+              if (error instanceof PersonSetupError) throw new ReviewError('INVALID', error.message);
+              throw error;
+            }
+          }
+          if (typeof body['factId'] !== 'string' || (body['decision'] !== 'confirm' && body['decision'] !== 'remove' && body['decision'] !== 'edit')) throw new ReviewError('INVALID', 'factId and decision (confirm, remove or edit) are needed');
+          if (body['decision'] === 'edit' && typeof body['text'] !== 'string') throw new ReviewError('INVALID', 'text is needed to edit a line');
+          try {
+            const record = body['decision'] === 'edit' ? editFact(personDir, body['factId'], body['text'] as string) : decidePersonFact(personDir, body['factId'], body['decision']);
+            return send(res, 200, { setUp: true, ...personView(record), linesLeft: linesLeft(personDir, record) });
+          } catch (error) {
+            if (error instanceof PersonSetupError) throw new ReviewError('INVALID', error.message);
+            throw error;
+          }
         }
         return send(res, 405, { error: 'Method not allowed' });
       }

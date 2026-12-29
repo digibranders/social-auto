@@ -400,3 +400,20 @@ test('a customer with a website can also read a store at another address, but a 
     }
   });
 });
+
+test('posts for a personal brand count against the same day limit as any other batch, and a run already going is only shown again', async () => {
+  await withProducts(async () => {
+    const engine = await fakeEngine();
+    try {
+      const brand = await workspace('person-1', true);
+      const run = (over: Partial<FakeJob>, n: number): FakeJob => ({ id: `job-p${n.toString(36).padStart(5, '0')}-0123abcd`, key: `person:${brand}`, kind: 'person', brand, site: 'https://person.invalid', by: 'product:brandbasket', networks: ['linkedin'], state: 'succeeded', createdAt: new Date(Date.now() - n * 3_600_000).toISOString(), ...over }) as FakeJob;
+      const ask = () => call(jobsPost, '/api/v1/site-jobs', { json: { externalId: 'person-1', kind: 'person', count: 3 } });
+      engine.jobs.push(run({}, 1), run({}, 2), run({}, 3));
+      expectError(await ask(), 429, 'JOB_LIMIT_REACHED', 'three today');
+      assert.equal(engine.jobs.length, 3, 'nothing new was made');
+      expectError(await call(jobsPost, '/api/v1/site-jobs', { json: { externalId: 'person-1', kind: 'person', count: 9 } }), 400, 'INVALID_REQUEST', 'too many posts');
+    } finally {
+      await engine.close();
+    }
+  });
+});
