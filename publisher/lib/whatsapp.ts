@@ -968,15 +968,24 @@ export function readMetaTemplate(entry: unknown): MetaTemplate | null {
   return unsendable ? { ...found, unsendable } : found;
 }
 
-/** Reads every template Meta holds for the business account, or only those of one name. */
+/** Reads every template Meta holds for the business account, page by page, or only those of one name. */
 export async function fetchTemplates(config: WhatsAppConfig, name?: string): Promise<MetaTemplate[]> {
   const params = new URLSearchParams({ fields: 'id,name,language,status,rejected_reason,category,components,parameter_format,message_send_ttl_seconds', limit: '200', ...(name ? { name } : {}) });
-  const answer = await graph('read templates', config, `/${businessAccount(config, 'read templates')}/message_templates?${params}`);
-  return asArray(answer['data']).flatMap((entry): MetaTemplate[] => {
-    const template = readMetaTemplate(entry);
-    // Meta's name filter also matches longer names.
-    return template && (!name || template.name === name) ? [template] : [];
-  });
+  const found: MetaTemplate[] = [];
+  for (;;) {
+    const answer = await graph('read templates', config, `/${businessAccount(config, 'read templates')}/message_templates?${params}`);
+    // Without its list an answer must not read as an account with no templates.
+    if (!Array.isArray(answer['data'])) throw new Error('read templates: Meta answered with no list of templates');
+    for (const entry of answer['data']) {
+      const template = readMetaTemplate(entry);
+      // Meta's name filter also matches longer names.
+      if (template && (!name || template.name === name)) found.push(template);
+    }
+    const paging = isRecord(answer['paging']) ? answer['paging'] : {};
+    const after = isRecord(paging['cursors']) ? asString(paging['cursors']['after']) : null;
+    if (!asString(paging['next']) || !after || after === params.get('after')) return found;
+    params.set('after', after);
+  }
 }
 
 /** Sends an approved template: the only message WhatsApp lets us start with. Returns Meta's message id. */

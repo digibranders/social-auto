@@ -134,3 +134,19 @@ test('a draft is changed here only, and a template under review cannot be change
   assert.equal((await post({ action: 'updateTemplate', id, body: 'No.', examples: [] })).status, 409);
   assert.equal((await post({ action: 'editTemplate', id, body: 'No.', examples: [] })).status, 409);
 });
+
+test('after another number is connected, a sync turns its missing template into a draft that can be sent for approval again', async () => {
+  held = [];
+  const id = await make('moved_number');
+  await ok({ action: 'submitTemplate', id });
+  held[0] = { ...held[0], status: 'APPROVED' };
+  await ok({ action: 'syncTemplates' });
+  assert.equal((await templates()).find((t) => t.id === id)?.status, 'approved');
+  held = [];
+  assert.equal((await ok({ action: 'syncTemplates' }))['missing'] >= 1, true);
+  const gone = (await templates()).find((t) => t.id === id);
+  assert.deepEqual([gone?.status, gone?.notOnNumber, gone?.metaId], ['draft', true, undefined]);
+  assert.equal((await ok({ action: 'submitTemplate', id }))['status'], 'PENDING');
+  const again = (await templates()).find((t) => t.id === id);
+  assert.deepEqual([again?.status, again?.notOnNumber], ['pending', undefined]);
+});
