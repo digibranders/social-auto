@@ -3,7 +3,7 @@ import { describeError } from '../../lib/http.js';
 import { loadWhatsAppCrm } from '../../lib/store.js';
 import { clickBase } from '../../lib/whatsapp-clicks.js';
 import { trackedButtons } from '../../lib/whatsapp-template-shape.js';
-import { applyMetaStatuses, assertUnused, changedTemplate, createTemplate, CrmError, deleteTemplate, importMetaTemplates, cleanLibraryChoice, limitOfTier, replaceTemplate, setTemplateStatus, templateById, updateTemplate, type Template, type TemplateContent } from '../../lib/whatsapp-crm.js';
+import { applyMetaStatuses, assertUnused, changedTemplate, createTemplate, CrmError, deleteTemplate, importMetaTemplates, cleanLibraryChoice, limitOfTier, replaceTemplate, setTemplateStatus, templateById, updateTemplate, type Template, type TemplateContent, withoutMissingTemplates } from '../../lib/whatsapp-crm.js';
 import { browseLibrary, createFromLibrary, deleteMetaTemplate, describeNumber, editTemplate, fetchTemplates, isTokenError, submitTemplate, TOKEN_EXPIRED_MESSAGE, type WhatsAppConfig } from '../../lib/whatsapp.js';
 import { changeCrm } from './change-crm.js';
 import type { Change, MetaAction } from './types.js';
@@ -115,8 +115,9 @@ const sync: MetaAction = async (brand, config, _body, now) => {
   });
   return changeCrm(brand, (crm) => {
     const updated = applyMetaStatuses(crm, statuses);
-    const brought = importMetaTemplates(updated.crm, statuses, now);
-    return { crm: limit === null ? brought.crm : { ...brought.crm, metaLimit: limit }, extra: { changed: updated.changed, added: brought.added } };
+    const present = withoutMissingTemplates(updated.crm, statuses);
+    const brought = importMetaTemplates(present.crm, statuses, now);
+    return { crm: limit === null ? brought.crm : { ...brought.crm, metaLimit: limit }, extra: { changed: updated.changed, added: brought.added, missing: present.missing } };
   });
 };
 

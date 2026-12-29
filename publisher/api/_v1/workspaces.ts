@@ -5,11 +5,11 @@
  * POST /api/v1/workspaces                 {"externalId": "<your id for the brand>", "name": "Shop name", "group"?: "<your id for the customer who owns several brands>"}
  *                                         creates the workspace, or returns the existing one (safe to repeat). Without a group the workspace is its own customer.
  * PATCH /api/v1/workspaces               {"externalId", "name"}  changes the name that is shown (screens and staff dashboard only: posters and captions are not touched); answers {"workspace"}
- * GET  /api/v1/workspaces?group=...       the customer's workspaces: {"workspaces": [{id, externalId, name, website, archived}], "brandsAllowed", "brandsUsed", "ceiling"}
+ * GET  /api/v1/workspaces?group=...       the customer's workspaces: {"workspaces": [{id, externalId, name, website, archived}], "brandsAllowed", "brandsUnlimited", "brandsUsed", "ceiling"}
  * GET  /api/v1/workspaces?externalId=...  the workspace and its connected channels (never their tokens)
  */
 import { channelLabel, channelsFor, type Channel } from '../../lib/channels.js';
-import { assertRoomForBrand, brandsAllowed, brandsUsed, BRANDS_CEILING, type BrandSettings } from '../../lib/brands.js';
+import { assertRoomForBrand, brandsAllowed, brandsUsed, BRANDS_CEILING, isUnlimited, type BrandSettings } from '../../lib/brands.js';
 import { ensureWorkspace, findWorkspace, groupOf, isExternalId, setWorkspaceName, workspacesInGroup, type AddedClient, type ClientsFile } from '../../lib/clients.js';
 import { apiError, errorResponse } from '../../lib/api-error.js';
 import { json } from '../../lib/http.js';
@@ -157,9 +157,11 @@ async function groupRead(productId: string, group: string | null): Promise<Respo
   try {
     const [{ file }, { settings }] = await Promise.all([loadClients(), loadBrandSettings()]);
     const members = workspacesInGroup(file, productId, group);
+    const allowed = brandsAllowed(settings, productId, group);
     return json(200, {
       workspaces: members.map((w) => ({ id: w.brand, externalId: w.externalId ?? null, name: w.name ?? null, website: w.website ?? null, archived: w.archived === true })),
-      brandsAllowed: brandsAllowed(settings, productId, group),
+      brandsAllowed: allowed,
+      brandsUnlimited: isUnlimited(allowed),
       brandsUsed: brandsUsed(members),
       ceiling: BRANDS_CEILING,
     });

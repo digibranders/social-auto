@@ -144,6 +144,8 @@ function planData(value: unknown): ClientPlanData | undefined {
 export interface BrandsStatus {
   defaultBrands: number;
   ceiling: number;
+  /** The value that means no limit, or null from an older publisher that has none. */
+  unlimited: number | null;
   customers: Array<{ product: string; group: string; name: string; brandsAllowed: number; brandsUsed: number; brandsTotal: number; custom: boolean }>;
   log: Array<{ at: string; by: string; what: string; old: number | null; new: number | null }>;
 }
@@ -327,7 +329,7 @@ function brandsOf(raw: unknown): BrandsStatus | null {
     const e = l as Record<string, unknown>;
     return typeof e['at'] === 'string' && typeof e['by'] === 'string' && typeof e['what'] === 'string' ? [{ at: e['at'], by: e['by'], what: e['what'], old: wholeOrNull(e['old']), new: wholeOrNull(e['new']) }] : [];
   });
-  return { defaultBrands, ceiling, customers, log };
+  return { defaultBrands, ceiling, unlimited: wholeOrNull(r['unlimited']), customers, log };
 }
 
 export class StatusParseError extends Error {

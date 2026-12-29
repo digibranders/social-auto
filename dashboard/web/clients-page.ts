@@ -1,4 +1,5 @@
 /** The Clients screens: a folder per client, and inside each its channels and what is coming up. */
+import { brandCountLabel, brandCounts } from './brand-count.ts';
 import { PLATFORMS, WEEKDAYS, type BrandsStatus, type ChannelHealth, type Platform, type PostingDaysData, type StatusPost, type Weekday } from '../shared/status.ts';
 import { connectedPlatforms, planPayload, planSentence } from '../shared/posting-plan.ts';
 import { planFields } from './add-client.ts';
@@ -96,9 +97,9 @@ export function clientsPage(clients: ClientSummary[], ctx: ClientsContext): HTML
   ), brandsPanel(ctx));
 }
 
-/** A number from 1 to the ceiling, as a choice (so a wrong number cannot be typed). */
-function countSelect(label: string, ceiling: number, value: number): HTMLSelectElement {
-  return h('select', { class: 'text-input limit-select', 'aria-label': label }, ...Array.from({ length: ceiling }, (_, i) => h('option', { value: String(i + 1), ...(i + 1 === value ? { selected: 'selected' } : {}) }, String(i + 1)))) as HTMLSelectElement;
+/** How many brands, as a choice (so a wrong number cannot be typed). */
+function countSelect(label: string, brands: BrandsStatus, value: number): HTMLSelectElement {
+  return h('select', { class: 'text-input limit-select', 'aria-label': label }, ...brandCounts(brands, value).map((n) => h('option', { value: String(n), ...(n === value ? { selected: 'selected' } : {}) }, brandCountLabel(n, brands)))) as HTMLSelectElement;
 }
 
 const logWhat = (what: string, customers: BrandsStatus['customers']): string => {
@@ -106,11 +107,11 @@ const logWhat = (what: string, customers: BrandsStatus['customers']): string => 
   const found = customers.find((c) => `${c.product}:${c.group}` === what);
   return found ? found.name : what;
 };
-const logNumber = (value: number | null): string => (value === null ? 'the default' : String(value));
+const logNumber = (value: number | null, brands: BrandsStatus): string => (value === null ? 'the default' : brandCountLabel(value, brands).toLowerCase());
 
 /**
  * How many brands each customer of a product app (such as Brandbasket) may have under one login. The app makes one workspace per brand and is refused past this
- * number, so changing it here takes effect at once; the highest number is fixed in the code and cannot be raised from this screen.
+ * number, so changing it here takes effect at once.
  */
 export function brandsPanel(ctx: ClientsContext): HTMLElement | null {
   const brands = ctx.brands();
@@ -120,7 +121,7 @@ export function brandsPanel(ctx: ClientsContext): HTMLElement | null {
     message.textContent = text;
     message.className = bad ? 'form-error' : 'muted';
   };
-  const defaultSelect = countSelect('How many brands a customer may have by default', brands.ceiling, brands.defaultBrands);
+  const defaultSelect = countSelect('How many brands a customer may have by default', brands, brands.defaultBrands);
   const saveDefault = button('Save', 'btn', () => {
     defaultSelect.disabled = true;
     say('Saving…', false);
@@ -130,7 +131,7 @@ export function brandsPanel(ctx: ClientsContext): HTMLElement | null {
     });
   });
   const rows = brands.customers.map((customer) => {
-    const select = countSelect(`Brands ${customer.name} may have`, brands.ceiling, customer.brandsAllowed);
+    const select = countSelect(`Brands ${customer.name} may have`, brands, customer.brandsAllowed);
     const run = (value: number | null): void => {
       select.disabled = true;
       say('Saving…', false);
@@ -142,18 +143,18 @@ export function brandsPanel(ctx: ClientsContext): HTMLElement | null {
     return h(
       'li',
       { class: 'brands-row' },
-      h('span', {}, h('strong', {}, customer.name), ` (${customer.product}) uses ${customer.brandsUsed} of ${customer.brandsAllowed}${customer.brandsTotal > customer.brandsUsed ? `, ${customer.brandsTotal - customer.brandsUsed} put away` : ''}${customer.custom ? '' : ' (the default)'} `),
+      h('span', {}, h('strong', {}, customer.name), ` (${customer.product}) uses ${customer.brandsUsed} of ${brandCountLabel(customer.brandsAllowed, brands).toLowerCase()}${customer.brandsTotal > customer.brandsUsed ? `, ${customer.brandsTotal - customer.brandsUsed} put away` : ''}${customer.custom ? '' : ' (the default)'} `),
       select,
       button('Save', 'btn', () => run(Number(select.value))),
       customer.custom ? button('Use the default', 'btn btn-quiet', () => run(null)) : null,
     );
   });
-  const log = brands.log.slice(0, 8).map((l) => h('li', { class: 'muted' }, `${new Date(l.at).toLocaleString()}: ${l.by} changed ${logWhat(l.what, brands.customers)} from ${logNumber(l.old)} to ${logNumber(l.new)}.`));
+  const log = brands.log.slice(0, 8).map((l) => h('li', { class: 'muted' }, `${new Date(l.at).toLocaleString()}: ${l.by} changed ${logWhat(l.what, brands.customers)} from ${logNumber(l.old, brands)} to ${logNumber(l.new, brands)}.`));
   return h(
     'section',
     { class: 'brands-panel', 'aria-label': 'Brands per customer' },
     h('h3', {}, 'Brands per customer'),
-    h('p', { class: 'muted' }, `Customers of an app (such as Brandbasket) can have several brands under one login, up to ${brands.ceiling}. The app cannot make more than the number set here, and it sees a change at once. Lowering a number never removes a brand; it only stops new ones.`),
+    h('p', { class: 'muted' }, `Customers of an app (such as Brandbasket) can have several brands under one login. The app cannot make more than the number set here, and it sees a change at once. Lowering a number never removes a brand; it only stops new ones. Each brand has its own posts and pictures, so more brands cost more.`),
     h('p', {}, 'By default a customer may have ', defaultSelect, ' brand(s). ', saveDefault),
     rows.length > 0 ? h('ul', { class: 'brands-list' }, ...rows) : h('p', { class: 'muted' }, 'No customers of an app yet.'),
     message,

@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { POST as clientsPost } from '../api/clients.ts';
 import { GET as workspacesGet, POST as workspacesPost } from '../api/_v1/workspaces.ts';
 import { call, withProducts } from '../dev/product-test-kit.ts';
-import { brandsFeed, NO_BRAND_SETTINGS, withDefaultBrands, withGroupBrands } from './brands.ts';
+import { UNLIMITED_BRANDS, brandsFeed, NO_BRAND_SETTINGS, withDefaultBrands, withGroupBrands } from './brands.ts';
 import type { ClientsFile } from './clients.ts';
 import { loadBrandSettings } from './store.ts';
 
@@ -21,7 +21,7 @@ test('the staff feed lists each product customer with their allowance and use, t
   let settings = withDefaultBrands(NO_BRAND_SETTINGS, 2, 'owner', NOW);
   settings = withGroupBrands(settings, 'brandbasket', 'biz-1', 4, 'owner', NOW + 1000);
   const feed = brandsFeed(settings, clients);
-  assert.deepEqual([feed.defaultBrands, feed.ceiling], [2, 4]);
+  assert.deepEqual([feed.defaultBrands, feed.ceiling], [2, 100]);
   assert.deepEqual(feed.customers, [
     { product: 'brandbasket', group: 'biz-2', name: 'Asha Salon', brandsAllowed: 2, brandsUsed: 1, brandsTotal: 1, custom: false },
     { product: 'brandbasket', group: 'biz-1', name: 'Om Sweets', brandsAllowed: 4, brandsUsed: 1, brandsTotal: 2, custom: true },
@@ -49,12 +49,12 @@ test('the team sets the default and one customer\'s number from the dashboard; t
       assert.equal((await read())['brandsAllowed'], 2, 'back on the default');
 
       // The ceiling is checked here, not only on a screen.
-      for (const value of [0, 5, 2.5, '3', undefined]) {
+      for (const value of [0, 101, 2.5, '3', undefined]) {
         const refused = await staff('set-brands-default', { value });
         assert.equal(refused.status, 400, String(value));
-        assert.match(String(refused.body['error']), /1 to 4/);
+        assert.match(String(refused.body['error']), /1 to 100/);
       }
-      assert.equal((await staff('set-brands-allowed', { product: 'brandbasket', group: 'biz-1', value: 9 })).status, 400);
+      assert.equal((await staff('set-brands-allowed', { product: 'brandbasket', group: 'biz-1', value: 101 })).status, 400);
       assert.equal((await staff('set-brands-allowed', { product: 'brandbasket', group: 'nobody', value: 2 })).status, 404, 'no such customer');
       assert.equal((await staff('set-brands-allowed', { product: 'other app!', group: 'biz-1', value: 2 })).status, 400);
       assert.equal((await staff('set-brands-allowed', { product: 'otherapp', group: 'biz-1', value: 2 })).status, 404, 'a customer of another product is not this one');
@@ -64,6 +64,9 @@ test('the team sets the default and one customer\'s number from the dashboard; t
 
       const { settings } = await loadBrandSettings();
       assert.deepEqual(settings.log.map((l) => [l.by, l.what, l.old, l.new]), [['owner', 'default', 1, 2], ['owner', 'brandbasket:biz-1', null, 3], ['owner', 'brandbasket:biz-1', 3, null]], 'every change is logged with who');
+
+      assert.equal((await staff('set-brands-allowed', { product: 'brandbasket', group: 'biz-1', value: UNLIMITED_BRANDS })).status, 200);
+      assert.equal((await read())['brandsUnlimited'], true, 'the team can take the limit away');
     } finally {
       if (before === undefined) delete process.env['EDIT_SECRET'];
       else process.env['EDIT_SECRET'] = before;

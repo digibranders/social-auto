@@ -1,14 +1,16 @@
 /**
- * How many brands (workspaces) one product customer may have under one login. The ceiling is a code constant: no screen and no stored value can go above it.
+ * How many brands (workspaces) one product customer may have under one login: a number up to the ceiling, or no limit.
  * The default and a per-customer value live in one small record in the store, with a log of every change.
  */
 import { groupOf, type AddedClient, type ClientsFile } from './clients.js';
 import { EditError } from './overrides.js';
 
-/** The most brands one customer can ever be allowed. */
-export const BRANDS_CEILING = 4;
-/** The most workspaces (archived or not) one customer's group can ever hold, so putting brands away and making new ones cannot dodge the limit. */
-export const MAX_WORKSPACES_PER_GROUP = 8;
+/** The highest number of brands that can be set; above it there is only "no limit". */
+export const BRANDS_CEILING = 100;
+/** The value that stands for no limit. It is a number, so an app that only knows numbers still sees plenty of room. */
+export const UNLIMITED_BRANDS = 1_000_000;
+/** Every customer may hold this many workspaces, archived ones included, however few brands they are allowed. */
+const MIN_WORKSPACES_PER_GROUP = 8;
 export const DEFAULT_BRANDS = 1;
 const MAX_LOG = 500;
 
@@ -31,17 +33,23 @@ export interface BrandSettings {
 
 export const NO_BRAND_SETTINGS: BrandSettings = { defaultBrands: DEFAULT_BRANDS, groups: {}, log: [] };
 
-const isCount = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= BRANDS_CEILING;
+const isCount = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && ((value >= 1 && value <= BRANDS_CEILING) || value === UNLIMITED_BRANDS);
+const COUNT_WORDS = `a whole number from 1 to ${BRANDS_CEILING}, or ${UNLIMITED_BRANDS} for no limit`;
 
-/** Reads the stored record. A value outside 1 to the ceiling is an error, never trusted. */
+export const isUnlimited = (allowed: number): boolean => allowed === UNLIMITED_BRANDS;
+
+/** The most workspaces (archived or not) a customer's group can hold, so putting brands away and making new ones cannot dodge the limit. */
+export const maxWorkspacesFor = (allowed: number): number => (isUnlimited(allowed) ? Infinity : Math.max(MIN_WORKSPACES_PER_GROUP, allowed * 2));
+
+/** Reads the stored record. A value that is neither a number up to the ceiling nor "no limit" is an error, never trusted. */
 export function parseBrandSettings(raw: unknown): BrandSettings {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw new Error('brands.json must be an object');
   const r = raw as Record<string, unknown>;
   const defaultBrands = r['defaultBrands'] ?? DEFAULT_BRANDS;
-  if (!isCount(defaultBrands)) throw new Error(`brands.json defaultBrands must be a whole number from 1 to ${BRANDS_CEILING}`);
+  if (!isCount(defaultBrands)) throw new Error(`brands.json defaultBrands must be ${COUNT_WORDS}`);
   const groups = r['groups'] ?? {};
   if (typeof groups !== 'object' || groups === null || Array.isArray(groups)) throw new Error('brands.json groups must be an object');
-  for (const [key, value] of Object.entries(groups)) if (!isCount(value)) throw new Error(`brands.json groups["${key}"] must be a whole number from 1 to ${BRANDS_CEILING}`);
+  for (const [key, value] of Object.entries(groups)) if (!isCount(value)) throw new Error(`brands.json groups["${key}"] must be ${COUNT_WORDS}`);
   const log = r['log'] ?? [];
   if (!Array.isArray(log)) throw new Error('brands.json log must be a list');
   return { defaultBrands, groups: { ...(groups as Record<string, number>) }, log: log.filter((e): e is BrandChange => typeof e === 'object' && e !== null && typeof (e as BrandChange).at === 'string').slice(-MAX_LOG) };
@@ -58,6 +66,8 @@ export const brandsUsed = (workspaces: readonly Pick<AddedClient, 'archived'>[])
 export interface BrandsFeed {
   defaultBrands: number;
   ceiling: number;
+  /** The value that means no limit. */
+  unlimited: number;
   /** One entry per customer of a product, with how many brands they may have and have. */
   customers: Array<{ product: string; group: string; name: string; brandsAllowed: number; brandsUsed: number; brandsTotal: number; custom: boolean }>;
   /** The latest changes, newest first. */
@@ -79,7 +89,7 @@ export function brandsFeed(settings: BrandSettings, clients: ClientsFile): Brand
     const group = groupOf(first) as string;
     return { product, group, name: first.name ?? first.brand, brandsAllowed: brandsAllowed(settings, product, group), brandsUsed: brandsUsed(members), brandsTotal: members.length, custom: settings.groups[key] !== undefined };
   });
-  return { defaultBrands: settings.defaultBrands, ceiling: BRANDS_CEILING, customers: customers.sort((a, b) => a.name.localeCompare(b.name)), log: [...settings.log].reverse().slice(0, 20) };
+  return { defaultBrands: settings.defaultBrands, ceiling: BRANDS_CEILING, unlimited: UNLIMITED_BRANDS, customers: customers.sort((a, b) => a.name.localeCompare(b.name)), log: [...settings.log].reverse().slice(0, 20) };
 }
 
 const brandsText = (n: number): string => `${n} brand${n === 1 ? '' : 's'}`;
@@ -90,7 +100,7 @@ const brandsText = (n: number): string => `${n} brand${n === 1 ? '' : 's'}`;
  */
 export function assertRoomForBrand(existing: readonly Pick<AddedClient, 'archived'>[], allowed: number, adding: boolean): void {
   if (brandsUsed(existing) >= allowed) throw new EditError(`You can have ${brandsText(allowed)}. Ask us to allow more.`, 409, 'BRAND_LIMIT_REACHED');
-  if (adding && existing.length >= MAX_WORKSPACES_PER_GROUP) throw new EditError('This customer has reached the most brands that can ever be set up. Ask us for help.', 409, 'BRAND_LIMIT_REACHED');
+  if (adding && existing.length >= maxWorkspacesFor(allowed)) throw new EditError('This customer has reached the most brands that can ever be set up. Ask us for help.', 409, 'BRAND_LIMIT_REACHED');
 }
 
 export class BrandSettingsError extends Error {
@@ -104,14 +114,14 @@ const logged = (settings: BrandSettings, change: BrandChange): BrandChange[] => 
 
 /** The settings with the global default changed (and the change logged). */
 export function withDefaultBrands(settings: BrandSettings, value: unknown, by: string, now: number): BrandSettings {
-  if (!isCount(value)) throw new BrandSettingsError(`brands allowed must be a whole number from 1 to ${BRANDS_CEILING}`);
+  if (!isCount(value)) throw new BrandSettingsError(`brands allowed must be ${COUNT_WORDS}`);
   if (value === settings.defaultBrands) return settings;
   return { ...settings, defaultBrands: value, log: logged(settings, { at: new Date(now).toISOString(), by, what: 'default', old: settings.defaultBrands, new: value }) };
 }
 
 /** The settings with one customer's value changed, or put back to the default with null (and the change logged). */
 export function withGroupBrands(settings: BrandSettings, product: string, group: string, value: unknown, by: string, now: number): BrandSettings {
-  if (value !== null && !isCount(value)) throw new BrandSettingsError(`brands allowed must be a whole number from 1 to ${BRANDS_CEILING}`);
+  if (value !== null && !isCount(value)) throw new BrandSettingsError(`brands allowed must be ${COUNT_WORDS}`);
   const key = groupKey(product, group);
   const old = settings.groups[key] ?? null;
   if (value === old) return settings;

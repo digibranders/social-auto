@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { mock, test } from 'node:test';
 import { describeNumber, fetchTemplates, readMetaTemplate } from './whatsapp.ts';
-import { applyMetaStatuses, createCampaign, createSequence, createTemplate, dailyCap, EMPTY_CRM, importMetaTemplates, limitOfTier, parseCrmFile, addGroup } from './whatsapp-crm.ts';
+import { applyMetaStatuses, createCampaign, createSequence, createTemplate, dailyCap, EMPTY_CRM, importMetaTemplates, limitOfTier, parseCrmFile, addGroup, setTemplateStatus, updateTemplate, withoutMissingTemplates } from './whatsapp-crm.ts';
 
 const NOW = Date.parse('2026-12-08T08:00:00.000Z');
 const config = { phoneNumberId: '111', token: 'T', wabaId: '999' };
@@ -86,6 +86,59 @@ test('the templates are asked for with their category and parts', async () => {
   });
   try {
     assert.equal((await fetchTemplates(config))[0]?.category, 'UTILITY');
+  } finally {
+    meta.mock.restore();
+  }
+});
+
+const heldAs = (name: string, status: 'pending' | 'approved' | 'rejected' | 'paused') => {
+  const made = createTemplate(EMPTY_CRM, { name, language: 'en_US', body: 'Hello.' }, NOW);
+  return setTemplateStatus({ ...made.crm, templates: made.crm.templates.map((t) => ({ ...t, metaId: '55' })) }, made.template.id, status);
+};
+
+test("a template the connected number's account does not have becomes a draft that says so, and cannot be sent", () => {
+  for (const status of ['approved', 'rejected', 'paused'] as const) {
+    const done = withoutMissingTemplates(heldAs('old_offer', status), [readMetaTemplate(raw('hello_world'))!]);
+    const kept = parseCrmFile(JSON.parse(JSON.stringify(done.crm))).templates[0];
+    assert.deepEqual([done.missing, kept?.status, kept?.notOnNumber, kept?.metaId], [1, 'draft', true, undefined], status);
+    assert.throws(() => createCampaign(done.crm, { name: 'C', templateId: kept!.id, params: [] }, NOW), /approved/);
+  }
+});
+
+test('only the same name in the same language counts as there, and one Meta lists as deleted does not', () => {
+  const crm = heldAs('old_offer', 'approved');
+  assert.equal(withoutMissingTemplates(crm, [readMetaTemplate(raw('old_offer'))!]).missing, 0);
+  assert.equal(withoutMissingTemplates(crm, [readMetaTemplate(raw('old_offer', { language: 'hi' }))!]).missing, 1);
+  assert.equal(withoutMissingTemplates(crm, [readMetaTemplate(raw('old_offer', { status: 'DELETED' }))!]).missing, 1);
+});
+
+test('drafts, templates still in review and ones we cannot send are left as they are', () => {
+  const draft = createTemplate(EMPTY_CRM, { name: 'mine', language: 'en_US', body: 'Mine.' }, NOW).crm;
+  const place = importMetaTemplates(EMPTY_CRM, [readMetaTemplate(raw('with_place', { components: [{ type: 'HEADER', format: 'LOCATION' }, body('Look.')] }))!], NOW).crm;
+  for (const crm of [draft, heldAs('new_one', 'pending'), place]) assert.deepEqual(withoutMissingTemplates(crm, []), { crm, missing: 0 });
+});
+
+test('it is approved again once its own number is back, and sending or changing it clears the note', () => {
+  const gone = withoutMissingTemplates(heldAs('old_offer', 'approved'), []).crm;
+  const back = applyMetaStatuses(gone, [readMetaTemplate(raw('old_offer', { id: '77' }))!]);
+  assert.deepEqual([back.changed, back.crm.templates[0]?.status, back.crm.templates[0]?.notOnNumber, back.crm.templates[0]?.metaId], [1, 'approved', undefined, '77']);
+  const id = gone.templates[0]!.id;
+  assert.equal(setTemplateStatus(gone, id, 'pending').templates[0]?.notOnNumber, undefined);
+  assert.equal(updateTemplate(gone, id, { body: 'New words.' }).templates[0]?.notOnNumber, undefined);
+});
+
+test('every page of templates is read, and an answer without a list is an error, not an empty account', async () => {
+  const asked: (string | null)[] = [];
+  const meta = mock.method(globalThis, 'fetch', async (input: string | URL | Request) => {
+    const after = new URL(String(input)).searchParams.get('after');
+    asked.push(after);
+    return Response.json(after === null ? { data: [raw('one')], paging: { cursors: { after: 'A2' }, next: 'https://graph.facebook.com/next' } } : { data: [raw('two')], paging: { cursors: { after: 'A3' } } });
+  });
+  try {
+    assert.deepEqual((await fetchTemplates(config)).map((t) => t.name), ['one', 'two']);
+    assert.deepEqual(asked, [null, 'A2']);
+    meta.mock.mockImplementation(async () => Response.json({}));
+    await assert.rejects(fetchTemplates(config), /no list/);
   } finally {
     meta.mock.restore();
   }
