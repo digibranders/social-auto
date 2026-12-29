@@ -23,6 +23,7 @@
  * --review (needs --art) has a vision model look at each finished poster, repairs what can be repaired without a new picture, and rejects the rest
  * (see review-loop.ts). It never approves anything. --review-budget caps what review and repair may spend per batch, in dollars.
  */
+import { isPersonBrand } from './person-store.ts';
 import { factsForTopic, isCustomerFact } from './customer-facts.ts';
 import { loadFacts } from './evidence-pipeline.ts';
 import { applyReview, loadReview } from './fact-review.ts';
@@ -391,7 +392,8 @@ async function main(): Promise<void> {
       if (stop) throw new PreflightError(stop);
       for (const warning of findings) console.log(`    WARNING ${warning.code}: ${warning.reason}`);
       // A business that could not be confirmed gets no purchased picture; the poster still renders with the verified name and its own text.
-      if (findings.some((f) => f.code === 'BRAND_UNVERIFIED')) ai.ledger?.disablePictures();
+      // A person has no site to confirm their name against: their own setup (with their consent) stands in for it.
+      if (findings.some((f) => f.code === 'BRAND_UNVERIFIED') && !isPersonBrand(brandDir)) ai.ledger?.disablePictures();
     }
     // Draws the given posts with the picture model and queues what is accepted for the owner's poster review. Nothing is scheduled or published.
     const drawPosters = async (finalPlan: WeekPlan, planFile: string, onlyNetwork?: Network): Promise<{ queued: number; stoppedBy?: string; outcomes: Map<string, { status: string; reason?: string }> }> => {
@@ -425,7 +427,9 @@ async function main(): Promise<void> {
       type Drawn = { group: (typeof groups)[number]; posts: PlannedPost[]; made: Awaited<ReturnType<typeof makeCreatives>>; outDir: string; suffix: string; network: Network | undefined };
       const drawnGroups: Drawn[] = [];
       const makeFor = (posts: PlannedPost[], outDir: string, group: (typeof groups)[number], network: Network | undefined, over: { startNote?: string; headlineGate?: boolean } = {}): ReturnType<typeof makeCreatives> => makeCreatives({
-        ai, brand, brandSlug: slug, brandDir, posts, outDir, log: (m) => console.log(`    ${m}`), directorEnabled, shape: group.shape, ...(network ? { network } : {}), ...(over.startNote ? { startNote: over.startNote } : {}),
+        ai, brand, brandSlug: slug, brandDir, posts, outDir, log: (m) => console.log(`    ${m}`), directorEnabled, shape: group.shape,
+        // A person's pictures never show people: no drawn face or likeness of a real person.
+        ...(isPersonBrand(brandDir) ? { peopleCap: 0 } : {}), ...(network ? { network } : {}), ...(over.startNote ? { startNote: over.startNote } : {}),
         // Local testing with no picture model (PICTURE_MODE=placeholder and LOCAL_PLACEHOLDER_PICTURES=yes): placeholder pictures, everything after them the normal pipeline.
         ...(placeholderEnabled(process.env) ? { deps: placeholderDeps({ ai }) } : first || over.startNote ? (over.startNote ? { deps: { headlineGate: { enabled: false, config: headlineGateFromEnv(process.env).config } } } : {}) : { deps: { headlineGate: { enabled: false, config: headlineGateFromEnv(process.env).config } } }),
         // The real logo, frozen with the decision, goes on every poster that passes the checks, in a corner the picture was asked to leave calm.

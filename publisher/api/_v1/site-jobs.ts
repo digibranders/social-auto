@@ -64,6 +64,24 @@ export async function POST(request: Request): Promise<Response> {
     const engine = engineFor(product.id, workspace.brand);
     if (engine instanceof Response) return engine;
 
+    // "person": posts written in the first person from the customer's own saved setup (see /api/v1/person); LinkedIn only, no website involved.
+    if (body['kind'] === 'person') {
+      const count = body['count'];
+      if (count !== undefined && !(typeof count === 'number' && Number.isInteger(count) && count >= 1 && count <= 5)) return apiError(400, 'INVALID_REQUEST', 'count must be a whole number from 1 to 5');
+      const day = body['startDate'];
+      if (day !== undefined && (typeof day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(day))) return apiError(400, 'INVALID_REQUEST', 'startDate must be a day like 2026-12-07');
+      const personBy = engineActor(product.id, request.headers.has('x-social-actor') ? actorOf(request) : null);
+      // The same day and month limits as any other batch, so a product cannot spend without end; a run already going is only shown again.
+      const runs = (await engine.listJobs(personBy)).filter((j) => j.kind === 'write');
+      if (!runs.some((j) => j.state === 'queued' || j.state === 'running') && !productLimitsOff()) {
+        const since = (ms: number): number => runs.filter((j) => Date.now() - Date.parse(j.createdAt) < ms).length;
+        if (since(DAY_MS) >= MAX_JOBS_PER_DAY) return apiError(429, 'JOB_LIMIT_REACHED', `a customer can start ${MAX_JOBS_PER_DAY} batches a day; try again tomorrow`);
+        if (since(30 * DAY_MS) >= MAX_JOBS_PER_MONTH) return apiError(429, 'JOB_LIMIT_REACHED', `a customer can start ${MAX_JOBS_PER_MONTH} batches a month; try again later`);
+      }
+      const made = await engine.startPerson({ actor: personBy, ...(typeof count === 'number' ? { count } : {}), ...(typeof day === 'string' ? { startDate: day } : {}) });
+      return json(made.created ? 202 : 200, { job: made.job, created: made.created });
+    }
+
     // "store": the address is an online store (its products, photos and prices are read), not a website to write from. Anything else is the usual website.
     const asked = body['kind'];
     if (asked !== undefined && asked !== 'website' && asked !== 'store') return apiError(400, 'INVALID_REQUEST', 'kind must be "website" or "store"');

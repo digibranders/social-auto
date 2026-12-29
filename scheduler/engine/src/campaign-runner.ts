@@ -11,6 +11,7 @@
  *
  * State lives in brands/<site>/campaigns/<id>.json and which week file each batch wrote, so the export can give every poster the platforms of the plan it came from.
  */
+import { isPersonBrand } from './person-store.ts';
 import { execFile } from 'node:child_process';
 import { mkdir, readdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { existsSync, readFileSync } from 'node:fs';
@@ -348,6 +349,8 @@ export const AUTO_APPROVER = 'auto-checks';
  * the exact one the checks passed; the approval is hash-bound like a person's. A carousel is never approved here. Returns how many were approved and how many were left.
  */
 export function autoApprove(brandDir: string, site: string, weekFiles: readonly string[], now: Date, log: (m: string) => void = () => undefined): { approved: number; left: number } {
+  // A person's posts are always approved by the person, whatever the settings say: the system never approves anything in their name.
+  if (isPersonBrand(brandDir)) return { approved: 0, left: 0 };
   const wanted = new Set(weekFiles);
   const dates = new Map<string, number>();
   const dateOf = (planFile: string, postId: string): number | undefined => {
