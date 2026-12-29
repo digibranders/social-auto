@@ -150,7 +150,8 @@ test('parseStatus reads how many brands each product customer may have, and leav
   const parsed = parseStatus({ ...valid, brands });
   assert.deepEqual(parsed.brands?.customers, [{ product: 'brandbasket', group: 'biz-1', name: 'Om Sweets', brandsAllowed: 2, brandsUsed: 1, brandsTotal: 2, custom: true }]);
   assert.deepEqual(parsed.brands?.log, [{ at: '2026-11-20T10:00:00.000Z', by: 'owner', what: 'default', old: 1, new: 2 }]);
-  assert.deepEqual([parsed.brands?.defaultBrands, parsed.brands?.ceiling], [1, 4]);
+  assert.deepEqual([parsed.brands?.defaultBrands, parsed.brands?.ceiling, parsed.brands?.unlimited], [1, 4, null]);
+  assert.equal(parseStatus({ ...valid, brands: { ...brands, unlimited: 1_000_000 } }).brands?.unlimited, 1_000_000);
   assert.equal(parseStatus(valid).brands, undefined, 'older publishers say nothing about brands');
   assert.equal(parseStatus({ ...valid, brands: { defaultBrands: 'many' } }).brands, undefined);
   assert.equal(parseStatus({ ...valid, brands: null }).brands, undefined);

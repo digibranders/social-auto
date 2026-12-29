@@ -1,6 +1,7 @@
 /** The calendar page. Every piece of text goes into the page as text, never as HTML. */
 import type { AnalyticsData } from '../shared/analytics.ts';
 import type { InboxData } from '../shared/inbox.ts';
+import { brandCountWords } from './brand-count.ts';
 import { NO_PAUSES, parseStatus, PLATFORMS, type ChannelHealth, type Platform, type PostingDaysData, type PostState, type StatusPost, type StatusResponse } from '../shared/status.ts';
 import {
   addDays,
@@ -1320,10 +1321,10 @@ const setPostingDays = (client: ClientSummary, days: PostingDaysData): Promise<s
     : 'Saved: new batches are written on these days. Posts already written keep their days.');
 
 const setBrandsDefault = (value: number): Promise<string | null> =>
-  changePlans('set-brands-default', { value }, `Saved: a customer may have ${value} brand${value === 1 ? '' : 's'} unless set otherwise below. The app sees it at once.`);
+  changePlans('set-brands-default', { value }, `Saved: a customer may have ${brandCountWords(value, state.data?.brands?.unlimited ?? null)} unless set otherwise below. The app sees it at once.`);
 
 const setBrandsAllowed = (product: string, group: string, name: string, value: number | null): Promise<string | null> =>
-  changePlans('set-brands-allowed', { product, group, value }, value === null ? `Saved: ${name} is back on the default number of brands.` : `Saved: ${name} may have ${value} brand${value === 1 ? '' : 's'}. The app sees it at once.`);
+  changePlans('set-brands-allowed', { product, group, value }, value === null ? `Saved: ${name} is back on the default number of brands.` : `Saved: ${name} may have ${brandCountWords(value, state.data?.brands?.unlimited ?? null)}. The app sees it at once.`);
 
 const removePlan = (client: ClientSummary, index: number): Promise<string | null> =>
   changePlans('remove-plan', { brand: client.brand, index }, 'Plan removed. Posters already made stay in Review; no more are made for it.');

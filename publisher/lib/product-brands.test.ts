@@ -6,7 +6,7 @@ import { POST as jobsPost } from '../api/_v1/site-jobs.ts';
 import { POST as postersPost } from '../api/_v1/posters.ts';
 import { GET as workspacesGet, POST as workspacesPost } from '../api/_v1/workspaces.ts';
 import { ERROR_CODES, type ErrorCode } from './api-error.ts';
-import { brandsAllowed, brandsUsed, BRANDS_CEILING, MAX_WORKSPACES_PER_GROUP, BrandSettingsError, NO_BRAND_SETTINGS, parseBrandSettings, withDefaultBrands, withGroupBrands } from './brands.ts';
+import { brandsAllowed, brandsFeed, brandsUsed, BRANDS_CEILING, maxWorkspacesFor, UNLIMITED_BRANDS, BrandSettingsError, NO_BRAND_SETTINGS, parseBrandSettings, withDefaultBrands, withGroupBrands } from './brands.ts';
 import { call, fakeEngine, OTHER_KEY, withProducts, type Answer } from '../dev/product-test-kit.ts';
 import { loadBrandSettings, loadClients, loadPauses, saveBrandSettings, savePauses } from './store.ts';
 import { setPause } from './pauses.ts';
@@ -21,7 +21,7 @@ function expectError(answer: Answer, status: number, code: ErrorCode, label: str
 const NOW = Date.parse('2026-11-20T10:00:00Z');
 
 test('how many brands a customer may have: the default, a value per customer, the ceiling in code, and a log of every change', () => {
-  assert.equal(BRANDS_CEILING, 4);
+  assert.equal(BRANDS_CEILING, 100);
   assert.equal(brandsAllowed(NO_BRAND_SETTINGS, 'brandbasket', 'biz-1'), 1);
   const wider = withDefaultBrands(NO_BRAND_SETTINGS, 2, 'owner', NOW);
   assert.deepEqual([brandsAllowed(wider, 'brandbasket', 'biz-1'), wider.log.length, wider.log[0]], [2, 1, { at: new Date(NOW).toISOString(), by: 'owner', what: 'default', old: 1, new: 2 }]);
@@ -30,13 +30,23 @@ test('how many brands a customer may have: the default, a value per customer, th
   assert.equal(withGroupBrands(one, 'brandbasket', 'biz-1', 4, 'owner', NOW), one, 'the same value is not a change and is not logged');
   const back = withGroupBrands(one, 'brandbasket', 'biz-1', null, 'owner', NOW);
   assert.deepEqual([brandsAllowed(back, 'brandbasket', 'biz-1'), back.log.at(-1)?.old, back.log.at(-1)?.new], [2, 4, null]);
-  for (const bad of [0, 5, 2.5, '2', null, undefined]) assert.throws(() => withDefaultBrands(NO_BRAND_SETTINGS, bad, 'o', NOW), BrandSettingsError, String(bad));
-  for (const bad of [0, 5, 2.5, '2', undefined]) assert.throws(() => withGroupBrands(NO_BRAND_SETTINGS, 'p', 'g', bad, 'o', NOW), BrandSettingsError, String(bad));
+  for (const bad of [0, 101, 2.5, '2', 'unlimited', UNLIMITED_BRANDS + 1, null, undefined]) assert.throws(() => withDefaultBrands(NO_BRAND_SETTINGS, bad, 'o', NOW), BrandSettingsError, String(bad));
+  for (const bad of [0, 101, 2.5, '2', undefined]) assert.throws(() => withGroupBrands(NO_BRAND_SETTINGS, 'p', 'g', bad, 'o', NOW), BrandSettingsError, String(bad));
   assert.deepEqual(parseBrandSettings(JSON.parse(JSON.stringify(one))), one);
   assert.deepEqual(parseBrandSettings({}), NO_BRAND_SETTINGS);
-  assert.throws(() => parseBrandSettings({ defaultBrands: 9 }), /1 to 4/);
-  assert.throws(() => parseBrandSettings({ groups: { 'p:g': 7 } }), /1 to 4/);
+  assert.throws(() => parseBrandSettings({ defaultBrands: 101 }), /1 to 100/);
+  assert.throws(() => parseBrandSettings({ groups: { 'p:g': 101 } }), /1 to 100/);
   assert.equal(brandsUsed([{}, { archived: true }, {}]), 2, 'a brand put away does not count');
+});
+
+test('a customer can be given no limit, which is kept, logged and shown', () => {
+  const open = withGroupBrands(NO_BRAND_SETTINGS, 'brandbasket', 'biz-1', UNLIMITED_BRANDS, 'owner', NOW);
+  assert.equal(brandsAllowed(parseBrandSettings(JSON.parse(JSON.stringify(open))), 'brandbasket', 'biz-1'), UNLIMITED_BRANDS);
+  assert.deepEqual([open.log[0]?.old, open.log[0]?.new], [null, UNLIMITED_BRANDS]);
+  assert.equal(withDefaultBrands(NO_BRAND_SETTINGS, UNLIMITED_BRANDS, 'owner', NOW).defaultBrands, UNLIMITED_BRANDS);
+  const feed = brandsFeed(open, { clients: [] });
+  assert.deepEqual([feed.ceiling, feed.unlimited], [BRANDS_CEILING, UNLIMITED_BRANDS]);
+  assert.deepEqual([1, 4, 10, UNLIMITED_BRANDS].map(maxWorkspacesFor), [8, 8, 20, Infinity], 'put-away brands leave room for twice the allowance, and never less than before');
 });
 
 /** The team's setting for one customer, written the way the staff screen will write it. */
@@ -76,12 +86,12 @@ test('GET /api/v1/workspaces?group= lists only this product\'s workspaces of tha
     const read = await call(workspacesGet, '/api/v1/workspaces?group=biz-1');
     assert.equal(read.status, 200, JSON.stringify(read.body));
     assert.deepEqual((read.body['workspaces'] as Array<Record<string, unknown>>).map((w) => [w['externalId'], w['name'], w['archived']]), [['biz-1', 'Om Sweets', false], ['biz-1:cafe0001', 'Om Cafe', false]]);
-    assert.deepEqual([read.body['brandsAllowed'], read.body['brandsUsed'], read.body['ceiling']], [2, 2, 4]);
+    assert.deepEqual([read.body['brandsAllowed'], read.body['brandsUsed'], read.body['ceiling']], [2, 2, 100]);
     assert.deepEqual(Object.keys((read.body['workspaces'] as object[])[0] as object).sort(), ['archived', 'externalId', 'id', 'name', 'website']);
     // Another product sees only its own workspace under the same group id, and an unknown group is an empty list with the default allowance.
     const other = await call(workspacesGet, '/api/v1/workspaces?group=biz-1', { key: OTHER_KEY });
     assert.deepEqual((other.body['workspaces'] as Array<Record<string, unknown>>).map((w) => w['name']), ['Same id, another product']);
-    assert.deepEqual((await call(workspacesGet, '/api/v1/workspaces?group=nobody')).body, { workspaces: [], brandsAllowed: 1, brandsUsed: 0, ceiling: 4 });
+    assert.deepEqual((await call(workspacesGet, '/api/v1/workspaces?group=nobody')).body, { workspaces: [], brandsAllowed: 1, brandsUnlimited: false, brandsUsed: 0, ceiling: 100 });
     expectError(await call(workspacesGet, '/api/v1/workspaces?group=bad%20group'), 400, 'INVALID_GROUP', 'a bad group');
     expectError(await call(workspacesGet, '/api/v1/workspaces'), 400, 'INVALID_EXTERNAL_ID', 'neither id nor group');
     expectError(await call(workspacesGet, '/api/v1/workspaces?group=biz-1', { key: null }), 401, 'UNAUTHORIZED', 'no key');
@@ -170,7 +180,7 @@ test('a customer\'s group can never hold more than the most workspaces, however 
   await withProducts(async () => {
     await allow('biz-1', 4);
     await make({ externalId: 'biz-1', name: 'One' });
-    for (let n = 2; n <= MAX_WORKSPACES_PER_GROUP; n += 1) {
+    for (let n = 2; n <= maxWorkspacesFor(4); n += 1) {
       const id = `biz-1:brand${String(n).padStart(3, '0')}`;
       assert.equal((await make({ externalId: id, group: 'biz-1' })).status, 201, id);
       assert.equal((await archive(id, true)).status, 200);
@@ -200,5 +210,19 @@ test('a brand that is put away writes, draws and spends nothing, but can still b
     } finally {
       await engine.close();
     }
+  });
+});
+
+test('a customer with no limit goes on adding brands past every old limit, and the answer says so', async () => {
+  await withProducts(async () => {
+    await allow('biz-1', UNLIMITED_BRANDS);
+    await make({ externalId: 'biz-1', name: 'One' });
+    for (let n = 2; n <= 12; n += 1) assert.equal((await make({ externalId: `biz-1:brand${String(n).padStart(3, '0')}`, group: 'biz-1' })).status, 201, String(n));
+    const list = await call(workspacesGet, '/api/v1/workspaces?group=biz-1');
+    assert.deepEqual([list.body['brandsUsed'], list.body['brandsUnlimited'], list.body['brandsAllowed']], [12, true, UNLIMITED_BRANDS]);
+    await allow('biz-1', 3);
+    const lowered = await call(workspacesGet, '/api/v1/workspaces?group=biz-1');
+    assert.deepEqual([lowered.body['brandsUsed'], lowered.body['brandsUnlimited']], [12, false], 'lowering removes nothing');
+    expectError(await make({ externalId: 'biz-1:brand999', group: 'biz-1' }), 409, 'BRAND_LIMIT_REACHED', 'but stops new ones');
   });
 });
