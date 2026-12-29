@@ -29,6 +29,8 @@ export interface Template extends TemplateShape {
   unsendable?: string;
   /** Meta's own id for it, once Meta holds it. */
   metaId?: string;
+  /** Set on a draft that was with WhatsApp before, when the account of the number connected now does not have it. */
+  notOnNumber?: true;
   createdAt: string;
 }
 
@@ -120,6 +122,7 @@ export function readTemplate(e: Record<string, unknown>, w: string): Template {
     status,
     ...(reason ? { rejectedReason: reason } : {}),
     ...(unsendable ? { unsendable } : {}),
+    ...(status === 'draft' && e['notOnNumber'] === true ? { notOnNumber: true as const } : {}),
     ...readRich(e),
     createdAt: when(e['createdAt'], w, 'createdAt'),
   };
@@ -252,7 +255,7 @@ export interface NewTemplate {
 
 /** Everything about a template that can still be changed after its name and language are chosen. */
 export type TemplateContent = Omit<NewTemplate, 'name' | 'language'>;
-type Content = Omit<Template, 'id' | 'name' | 'language' | 'status' | 'createdAt' | 'metaId' | 'rejectedReason' | 'unsendable' | 'ctasFirst'>;
+type Content = Omit<Template, 'id' | 'name' | 'language' | 'status' | 'createdAt' | 'metaId' | 'rejectedReason' | 'unsendable' | 'notOnNumber' | 'ctasFirst'>;
 
 function sampleHandle(value: unknown, what: string): string {
   const handle = text(value);
@@ -452,7 +455,7 @@ export function setTemplateStatus(crm: CrmFile, id: string, status: TemplateStat
     ...crm,
     templates: crm.templates.map((t) => {
       if (t.id !== id) return t;
-      const { rejectedReason: _r, ...rest } = t;
+      const { rejectedReason: _r, notOnNumber: _n, ...rest } = t;
       return { ...rest, status, ...(reason ? { rejectedReason: reason } : {}) };
     }),
   };
@@ -485,7 +488,7 @@ const categoryOfMeta = (category: string | undefined): TemplateCategory | null =
 export function applyMetaStatuses(crm: CrmFile, statuses: MetaTemplateCopy[]): { crm: CrmFile; changed: number } {
   let changed = 0;
   const templates = crm.templates.map((t) => {
-    if (t.status === 'draft') return t;
+    if (t.status === 'draft' && !t.notOnNumber) return t;
     const seen = statuses.find((s) => s.name === t.name && s.language === t.language);
     if (!seen) return t;
     const status = statusOfMeta(seen.status);
@@ -497,11 +500,28 @@ export function applyMetaStatuses(crm: CrmFile, statuses: MetaTemplateCopy[]): {
     if (status === t.status && reason === t.rejectedReason && category === t.category && !readable && !learned) return t;
     // Learning Meta's id is not a change she would notice.
     if (status !== t.status || reason !== t.rejectedReason || category !== t.category || readable) changed++;
-    const { rejectedReason: _r, unsendable: why, ...rest } = t;
+    const { rejectedReason: _r, unsendable: why, notOnNumber: _n, ...rest } = t;
     const content = readable ? copiedContent(seen) : why === undefined ? {} : { unsendable: why };
     return { ...rest, ...content, category, status, ...(seen.metaId ? { metaId: seen.metaId } : {}), ...(reason ? { rejectedReason: reason } : {}) };
   });
   return { crm: { ...crm, templates }, changed };
+}
+
+/**
+ * Turns the templates the connected number's account does not have back into drafts, so they cannot be picked for a message Meta would refuse.
+ * Every WhatsApp account has its own templates, so this happens when another number is connected. `found` must be everything the account holds.
+ * One in review is left alone, since Meta's list can be a little behind, and so is one we cannot send, whose content we do not have in full.
+ */
+export function withoutMissingTemplates(crm: CrmFile, found: readonly MetaTemplateStatus[]): { crm: CrmFile; missing: number } {
+  const held = new Set(found.filter((m) => !GONE.has(m.status)).map((m) => `${m.name}\n${m.language}`));
+  let missing = 0;
+  const templates = crm.templates.map((t): Template => {
+    if (t.status === 'draft' || t.status === 'pending' || t.unsendable || held.has(`${t.name}\n${t.language}`)) return t;
+    missing++;
+    const { metaId: _id, rejectedReason: _reason, ...rest } = t;
+    return { ...rest, status: 'draft', notOnNumber: true };
+  });
+  return missing ? { crm: { ...crm, templates }, missing } : { crm, missing };
 }
 
 /** A template as Meta lists it, with its words. */
