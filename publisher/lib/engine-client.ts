@@ -1092,7 +1092,7 @@ export class WorkspaceEngine {
       response = await send(`${this.config.url}${path}`, {
         method,
         headers: { Authorization: `Bearer ${this.secret}`, 'X-Brand': this.brand, 'X-Actor': actor, ...(raw === undefined ? { 'Content-Type': 'application/json' } : { 'Content-Type': 'application/octet-stream' }) },
-        ...(raw !== undefined ? { body: raw as unknown as BodyInit } : body === undefined ? {} : { body: JSON.stringify(body) }),
+        ...(raw !== undefined ? { body: new Uint8Array(raw) } : body === undefined ? {} : { body: JSON.stringify(body) }),
         signal: AbortSignal.timeout(this.config.timeoutMs ?? DEFAULT_TIMEOUT_MS),
       });
     } catch {
