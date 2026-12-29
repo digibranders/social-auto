@@ -1,5 +1,6 @@
 /** The allow-list of POST /api/v1/whatsapp, put together from the domains. Anything that is not listed is refused. */
 import { mergeActions } from '../../../lib/merge-actions.js';
+import { AI } from './ai.js';
 import { CHAT } from './chat.js';
 import { CAMPAIGNS } from './campaigns.js';
 import { CONNECTORS } from './connectors.js';
@@ -14,7 +15,7 @@ import type { DomainActions } from './types.js';
 
 export { CHAT_ACTIONS, REPLY_ACTIONS } from './chat.js';
 
-const DOMAINS: readonly DomainActions[] = [CONTACTS, TEMPLATES, CAMPAIGNS, SEQUENCES, FLOWS, LINKS, EVENTS, CONNECTORS, DEVELOPERS, CHAT];
+const DOMAINS: readonly DomainActions[] = [CONTACTS, TEMPLATES, CAMPAIGNS, SEQUENCES, FLOWS, LINKS, EVENTS, CONNECTORS, DEVELOPERS, CHAT, AI];
 
 export const FIELDS = mergeActions<readonly string[]>(...DOMAINS.map((d) => d.fields));
 

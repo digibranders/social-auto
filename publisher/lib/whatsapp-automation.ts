@@ -16,6 +16,7 @@ import type { SafeRequest, SafeResponse } from './whatsapp-net.js';
 import { addContact, applyMetaStatuses, CrmError, exitOnReply, hasStopped, matchFlow, optOutWordsOf, optWordOf, pickDefaultReply, setContact, startContact, stopContact, type CrmFile, type EventsTarget, type OptWord, dueCampaigns } from './whatsapp-crm.js';
 import { brandConfig, brandOfNumber, type NumbersFile } from './whatsapp-numbers.js';
 import { chatIsQuiet, endFlowRun, executeFlowPlan, planFlowRun, runContactTriggers, runDueFlowTimers, type IncomingPlan } from './whatsapp-flows-run.js';
+import { aiModeOf, startAiAnswer } from './whatsapp-ai-run.js';
 import { sendButtons, sendText, type IncomingMessage, type TemplateUpdate, type WhatsAppConfig } from './whatsapp.js';
 
 type Send = (request: SafeRequest) => Promise<SafeResponse>;
@@ -94,8 +95,10 @@ export async function onIncoming(messages: readonly IncomingMessage[], now: numb
       // A chat a person has been given or has answered is theirs: no flow, keyword reply or default reply speaks, and a flow they were in ends.
       const taken = await chatIsQuiet(brand, message.from, message.at);
       if (taken) await endFlowRun(brand, message.from, now, 'A person took over the chat.');
+      // A flow or a keyword reply the business made for exactly these words answers first; the AI takes the rest.
+      const aiMode = taken || plan.takes || !automationEnabled() ? 'off' : await aiModeOf(brand);
       const keyword = message.type === 'text' || message.type === 'interactive' || message.type === 'button' ? message.text : '';
-      const { reply, events } = await changeCrm(brand, (crm) => {
+      const { reply, events, matched } = await changeCrm(brand, (crm) => {
         const known = crm.contacts.some((c) => c.phone === message.from);
         let next = exitOnReply(addContact(crm, { phone: message.from, name: message.name }, now, sourceOf(message)), message.from);
         const match = keyword && !plan.takes ? matchFlow(next, keyword) : null;
@@ -105,11 +108,12 @@ export async function onIncoming(messages: readonly IncomingMessage[], now: numb
         }
         // A matching flow answers; otherwise a new person gets the welcome and a known one the no-match reply (once a day). Nothing is
         // recorded as sent unless automation is on, so switching it on later does not answer old messages.
-        if (taken) return { crm: next, extra: { reply: null, events: next.events ?? null } };
-        if (match) return { crm: next, extra: { reply: match as Reply, events: next.events ?? null } };
-        if (!automationEnabled() || plan.takes) return { crm: next, extra: { reply: null, events: next.events ?? null } };
+        if (taken) return { crm: next, extra: { reply: null, events: next.events ?? null, matched: false } };
+        if (match) return { crm: next, extra: { reply: match as Reply, events: next.events ?? null, matched: true } };
+        // The AI answers by itself, so the welcome and no-match replies would only say something twice.
+        if (!automationEnabled() || plan.takes || aiMode === 'auto') return { crm: next, extra: { reply: null, events: next.events ?? null, matched: false } };
         const picked = pickDefaultReply(next, { phone: message.from, known, matched: false, typed: message.type === 'text' }, now);
-        return { crm: picked.crm, extra: { reply: picked.reply as Reply | null, events: picked.crm.events ?? null } };
+        return { crm: picked.crm, extra: { reply: picked.reply as Reply | null, events: picked.crm.events ?? null, matched: false } };
       });
       if (events) void sendEvent(events, brand, message, now, send);
       if (!automationEnabled()) continue;
@@ -119,6 +123,7 @@ export async function onIncoming(messages: readonly IncomingMessage[], now: numb
         await executeFlowPlan(brand, config, plan, message, now);
         continue;
       }
+      if (aiMode !== 'off' && !matched) startAiAnswer(brand, config, message);
       if (!reply) continue;
       await sendAndKeep({ direction: 'out', contact: message.from, type: reply.buttons?.length ? 'interactive' : 'text', text: reply.reply, at: new Date(now).toISOString(), phoneNumberId: config.phoneNumberId }, () =>
         reply.buttons?.length ? sendButtons(config, message.from, reply.reply, reply.buttons) : sendText(config, message.from, reply.reply),

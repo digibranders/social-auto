@@ -640,6 +640,14 @@ export async function sendText(config: WhatsAppConfig, to: string, body: string)
   return id;
 }
 
+/** Marks their message as read and shows "typing..." under our name, until we answer or 25 seconds have passed. */
+export async function showTyping(config: WhatsAppConfig, messageId: string): Promise<void> {
+  await graph('show typing', config, `/${config.phoneNumberId}/messages`, {
+    method: 'POST',
+    body: JSON.stringify({ messaging_product: 'whatsapp', status: 'read', message_id: messageId, typing_indicator: { type: 'text' } }),
+  });
+}
+
 /** The file types a person may send from the inbox, and the kind of message each one is. */
 const SENDABLE_FILES: Readonly<Record<string, 'image' | 'video' | 'audio' | 'document'>> = {
   'image/jpeg': 'image',
