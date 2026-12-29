@@ -8,6 +8,7 @@
  * GET  /api/v1/whatsapp?externalId=...&view=campaign&id=...   who a campaign went to, how each message did and who has written since
  * GET  /api/v1/whatsapp?externalId=...&view=sequence&id=...   one sequence's numbers per step, who is where and the recent sends
  * GET  /api/v1/whatsapp?externalId=...&view=file&id=...   the picture, video or document kept with a template
+ * GET  /api/v1/whatsapp?externalId=...&view=ai            what the AI that answers the chats was told, whether it is on, and how many answers it made this month
  * GET  /api/v1/whatsapp?externalId=...&view=signup        what the Meta popup needs on the product's page (app id, configuration id)
  * POST /api/v1/whatsapp {"externalId", "action", ...}      one of the actions listed in docs/product-api.md; `connect` and `disconnect` give the customer her number or take it away,
  *                                                          `reply` answers a conversation. Every POST needs X-Social-Actor.
@@ -31,11 +32,14 @@ import { linkClicks } from '../../lib/whatsapp-click-store.js';
 import { trackedButtons } from '../../lib/whatsapp-template-shape.js';
 import { ApiKeyError, createApiKey, developersView, revokeApiKey } from '../../lib/whatsapp-developers.js';
 import { completeSignup, requestHistorySync, SignupError, signupSettings } from '../../lib/whatsapp-signup.js';
-import { isTokenError, TOKEN_EXPIRED_MESSAGE } from '../../lib/whatsapp.js';
+import { isTokenError, TOKEN_EXPIRED_MESSAGE, type WhatsAppMessage } from '../../lib/whatsapp.js';
 import { uploadTemplateFile, type TemplateFileUse } from '../_crm/template-media.js';
 import { CRM_ACTION_NAMES, GET as crmGet, POST as crmPost } from '../whatsapp-crm.js';
 import { GET as mediaGet } from '../whatsapp-media.js';
 import { GET as chatGet, POST as chatPost } from '../whatsapp.js';
+import { AiError } from '../../lib/whatsapp-ai.js';
+import { aiChatView, aiView } from '../../lib/whatsapp-ai-run.js';
+import { isAiAction, runAiAction } from './whatsapp-actions/ai.js';
 import { CHAT_ACTIONS, FIELDS, REPLY_ACTIONS, sends } from './whatsapp-actions/index.js';
 
 const MAX_BODY_BYTES = 512 * 1024;
@@ -167,6 +171,7 @@ export async function GET(request: Request): Promise<Response> {
       const settings = signupSettings();
       return settings ? Response.json(settings) : apiError(503, 'SERVICE_UNAVAILABLE', 'Connecting a WhatsApp number is not set up on this server yet.');
     }
+    if (view === 'ai') return Response.json(await aiView(brand, Date.now()));
     if (view === 'media') {
       const id = params.get('id') ?? '';
       if (!/^[A-Za-z0-9._:=+/-]{1,200}$/.test(id)) return apiError(400, 'INVALID_REQUEST', 'id is the id of a message');
@@ -228,13 +233,14 @@ export async function GET(request: Request): Promise<Response> {
     if (view === 'chats' || view === 'chat') {
       const answer = await chatGet(internalGet(`/api/whatsapp?brand=${encodeURIComponent(brand)}${params.get('check') === '1' ? '&check=1' : ''}${view === 'chat' ? `&contact=${encodeURIComponent(params.get('contact') ?? '')}` : ''}`));
       if (!answer.ok) return await refusal(answer);
-      const data = (await answer.json()) as { setup: unknown; number: unknown; conversations: unknown; quickReplies: unknown; inbox: unknown; messages: Array<{ contact: string }>; leads: unknown };
+      const data = (await answer.json()) as { setup: unknown; number: unknown; conversations: unknown; quickReplies: unknown; inbox: unknown; messages: WhatsAppMessage[]; leads: unknown };
       if (view === 'chats') return Response.json({ setup: data.setup, number: data.number, conversations: data.conversations, quickReplies: data.quickReplies, inbox: data.inbox, leads: data.leads });
       const contact = params.get('contact') ?? '';
       if (!CONTACT.test(contact)) return apiError(400, 'INVALID_REQUEST', 'contact is the number of the person, digits only with the country code');
-      return Response.json({ contact, messages: data.messages.filter((m) => m.contact === contact) });
+      const messages = data.messages.filter((m) => m.contact === contact);
+      return Response.json({ contact, messages, ai: await aiChatView(brand, contact, messages) });
     }
-    return apiError(400, 'INVALID_REQUEST', 'view is overview, chats, chat, campaign, sequence, flowRuns, media, file, signup or developers');
+    return apiError(400, 'INVALID_REQUEST', 'view is overview, chats, chat, campaign, sequence, flowRuns, media, file, signup, ai or developers');
   } catch (error) {
     return errorResponse(error, 'read WhatsApp');
   }
@@ -321,6 +327,11 @@ export async function POST(request: Request): Promise<Response> {
       return Response.json({ ok: true });
     }
 
+    if (isAiAction(action)) {
+      if (away && action !== 'discardAiDraft') return away;
+      return Response.json({ ok: true, ...(await runAiAction(action, brand, Object.fromEntries((FIELDS[action] ?? []).map((field) => [field, body[field]])), Date.now())) });
+    }
+
     const upload = Object.hasOwn(TEMPLATE_UPLOADS, action) ? TEMPLATE_UPLOADS[action] : undefined;
     if (upload) {
       if (away) return away;
@@ -367,6 +378,8 @@ export async function POST(request: Request): Promise<Response> {
     return Response.json(data);
   } catch (error) {
     if (error instanceof ApiKeyError) return apiError(error.status, error.status === 404 ? 'NOT_FOUND' : error.status === 409 ? 'OVER_LIMIT' : 'INVALID_REQUEST', error.message);
+    if (error instanceof AiError) return apiError(error.status, error.status === 400 ? 'INVALID_REQUEST' : error.status === 502 ? 'SERVICE_UNAVAILABLE' : 'CONFLICT', error.message);
+    if (error instanceof CrmError) return apiError(error.status, error.status === 400 ? 'INVALID_REQUEST' : 'CONFLICT', error.message);
     if (isTokenError(error)) return apiError(409, 'WHATSAPP_TOKEN_EXPIRED', TOKEN_EXPIRED_MESSAGE);
     return errorResponse(error, 'do that');
   }

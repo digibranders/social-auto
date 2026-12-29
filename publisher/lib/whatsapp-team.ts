@@ -275,13 +275,16 @@ const bare = (value: string): string => value.trim().replace(/[.!?]+$/, '').trim
 /** Whether the whole message is the chosen word, whatever its capitals. */
 export const wantsHuman = (word: string | undefined, message: string): boolean => word !== undefined && bare(word) !== '' && bare(message) === bare(word);
 
-/** The customer asked for a person: automatic replies stop and the chat waits under Unassigned. A chat someone already has stays theirs. */
-export function askForHuman(team: TeamFile, contact: unknown, now: number): TeamFile {
+/** Who handed the chat over: the customer with the chosen word, or the AI that could not answer. */
+export type AskedBy = 'Customer' | 'AI';
+
+/** A person is needed: automatic replies stop and the chat waits under Unassigned. A chat someone already has stays theirs. */
+export function askForHuman(team: TeamFile, contact: unknown, now: number, by: AskedBy = 'Customer'): TeamFile {
   const id = assertContact(contact);
   const at = new Date(now).toISOString();
   if (effectiveAssignee(team, id, at) !== null) return team;
   const { assignee: _before, ...rest } = team.chats[id] ?? {};
-  const events = withEvent(rest.events, { type: 'askedHuman', by: 'Customer', at });
+  const events = withEvent(rest.events, { type: 'askedHuman', by, at });
   return withChat(team, id, { ...rest, askedHumanAt: at, events });
 }
 

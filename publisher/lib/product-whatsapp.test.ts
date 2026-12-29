@@ -741,3 +741,33 @@ test('"Count clicks" through the product API: the screen is told it can offer it
     }
   });
 });
+
+test('the AI is told what to say, tried and switched on through the API, and only for the workspace of the call', async () => {
+  await withWhatsApp(async () => {
+    const brand = await workspace('shop-1');
+    await workspace('shop-2');
+    const refused = await post({ externalId: 'shop-1', action: 'setAi', mode: 'draft', knowledge: 'We sell tea.' });
+    assert.deepEqual([refused.status, refused.body['code']], [409, 'CONFLICT'], 'no key on the server, so it cannot be switched on');
+    process.env['WHATSAPP_AI_KEY'] = 'k';
+    const model = mock.method(globalThis, 'fetch', async () => Response.json({ type: 'message', role: 'assistant', content: [{ type: 'text', text: '{"action":"reply","text":"We sell tea."}' }], stop_reason: 'end_turn' }));
+    try {
+      assert.equal((await post({ externalId: 'shop-1', action: 'setAi', mode: 'draft' })).body['code'], 'INVALID_REQUEST', 'nothing to answer from');
+      const saved = await post({ externalId: 'shop-1', action: 'setAi', mode: 'draft', knowledge: 'We sell tea.', chats: { x: {} } });
+      assert.equal(saved.status, 200, JSON.stringify(saved.body));
+      const view = (await get('externalId=shop-1&view=ai')).body;
+      assert.deepEqual(view, { available: true, settings: { mode: 'draft', knowledge: 'We sell tea.', rules: '', bookingLink: '' }, usage: { used: 0, cap: 1000 } });
+      assert.equal(((await get('externalId=shop-2&view=ai')).body['settings'] as { knowledge: string }).knowledge, '', 'another customer has none of it');
+      assert.deepEqual((await post({ externalId: 'shop-1', action: 'tryAi', conversation: [{ from: 'customer', text: 'What do you sell?' }] })).body['answer'], { action: 'reply', text: 'We sell tea.' });
+      const gone = await post({ externalId: 'shop-1', action: 'discardAiDraft', contact: '919800000001', id: 'nope' });
+      assert.deepEqual([gone.status, gone.body['code']], [409, 'CONFLICT']);
+      await give([{ brand, phoneNumberId: '111222333' }]);
+      const chat = await get('externalId=shop-1&view=chat&contact=919800000001');
+      assert.deepEqual(chat.body['ai'], { draft: null, last: null });
+      process.env['SOCIAL_PUBLISHING_ENABLED'] = 'false';
+      assert.equal((await post({ externalId: 'shop-1', action: 'sendAiDraft', contact: '919800000001', id: 'x', text: 'hi' })).body['code'], 'PUBLISHING_OFF');
+    } finally {
+      model.mock.restore();
+      delete process.env['WHATSAPP_AI_KEY'];
+    }
+  });
+});

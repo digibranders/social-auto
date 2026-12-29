@@ -16,6 +16,7 @@ import { parseManualFile, type ManualFile } from './manual.js';
 import { parseAutoDmFile, type AutoDmFile } from './autodm.js';
 import { extensionOf, isFileKey, mimeOf, type FileKind } from './autodm-file.js';
 import { EMPTY_WHATSAPP, parseWhatsAppFile, type WhatsAppFile } from './whatsapp.js';
+import { EMPTY_AI, parseAiFile, type AiFile } from './whatsapp-ai.js';
 import { inTurn } from './in-turn.js';
 import { EMPTY_TEAM, parseTeamFile, type TeamFile } from './whatsapp-team.js';
 import { EMPTY_CRM, parseCrmFile, type CrmFile } from './whatsapp-crm.js';
@@ -408,6 +409,19 @@ export async function loadWhatsAppCrm(brand: string): Promise<{ file: CrmFile; e
 export function saveWhatsAppCrm(brand: string, file: CrmFile, etag: string | null): Promise<void> {
   if (!BRAND.test(brand)) throw new Error(`whatsapp: "${brand}" is not a valid client name`);
   return writeJson(`whatsapp-crm-${brand}.json`, file, etag);
+}
+
+/** What one client told the AI that answers its chats, and the drafts waiting (lib/whatsapp-ai.ts). */
+export async function loadWhatsAppAi(brand: string): Promise<{ file: AiFile; etag: string | null }> {
+  if (!BRAND.test(brand)) throw new Error(`whatsapp: "${brand}" is not a valid client name`);
+  if (!storeConfigured()) return { file: EMPTY_AI, etag: null };
+  const { value, etag } = await readJson(`whatsapp-ai-${brand}.json`);
+  return { file: value === null ? EMPTY_AI : parseAiFile(value), etag };
+}
+
+export function saveWhatsAppAi(brand: string, file: AiFile, etag: string | null): Promise<void> {
+  if (!BRAND.test(brand)) throw new Error(`whatsapp: "${brand}" is not a valid client name`);
+  return writeJson(`whatsapp-ai-${brand}.json`, file, etag);
 }
 
 /** Where each person is in a visual flow, one file per client (lib/whatsapp-flow-sessions.ts). */
