@@ -253,6 +253,8 @@ export class CopyStage {
       post.state = state;
       // A topic she drops, or takes back, is no longer waiting for a picture.
       if (state !== 'kept' && batch.notDrawn?.[postId] !== undefined) {
+        // It was never drawn, so it is no longer marked as sent either: without this it would be locked again, with no picture and no reason shown.
+        delete post.drawnAt;
         const { [postId]: _gone, ...left } = batch.notDrawn;
         if (Object.keys(left).length > 0) batch.notDrawn = left;
         else delete batch.notDrawn;
@@ -417,6 +419,14 @@ export class CopyStage {
       const requestedDays = batch.requestedDays && left && batch.requestedDays.includes(from) ? [...new Set(batch.requestedDays.map((d) => (d === from ? day : d)))].sort() : batch.requestedDays;
       const next: CopyBatch = { ...batch, posts, ...(requestedDays ? { requestedDays } : {}) };
       return { batch: next, result: { batch: next, moved: true } };
+    });
+  }
+
+  /** Records the new day of a post whose sending time moved when it was approved late. Unlike a move by the owner, this applies to a drawn post. */
+  setDay(planFile: string, postId: string, day: string): void {
+    this.change(planFile, (batch) => {
+      if (!batch || !batch.posts.some((p) => p.postId === postId)) throw new CopyStageError('NOT_FOUND', 'no such post in this batch');
+      return { batch: { ...batch, posts: batch.posts.map((p) => (p.postId === postId ? { ...p, date: day } : p)) }, result: undefined };
     });
   }
 
