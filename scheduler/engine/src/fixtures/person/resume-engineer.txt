@@ -1,0 +1,42 @@
+Asha Verma
+Senior Backend Engineer
+asha.verma@example.com | +91 98765 43210 | linkedin.com/in/ashaverma
+Address: 14 Lake View Road, Pune 411001
+
+SUMMARY
+Backend engineer with nine years of experience building payment and logistics systems for
+growing product companies. I like turning slow, fragile services into boring, reliable ones.
+
+EXPERIENCE
+Senior Backend Engineer, Kiteflow (2021 to present)
+• Led the move of the order service from a single database to an event-driven design
+• Reduced checkout errors by 38% after rewriting the retry logic
+• Mentored four junior engineers and ran the weekly design review
+Backend Engineer, Shipmate (2017 to 2021)
+• Built the route planning service used by 1,200 delivery partners
+• Wrote the on-call guide that the whole team still uses
+
+EDUCATION
+B.Tech in Computer Science, College of Engineering Pune, 2016
+
+SKILLS
+Go, Python, PostgreSQL, Kafka, Kubernetes, system design, incident response
+
+PROJECTS
+Open source: a small library for safe retries in Go, used by a few hundred projects
+Wrote a series of notes on how payment retries go wrong
+
+ACHIEVEMENTS
+Speaker at GopherCon India 2023
+Best Engineer award, Kiteflow, 2022
+
+INTERESTS
+Trail running, chess, home espresso, reading about the history of railways
+
+PERSONAL DETAILS
+Date of birth: 12 March 1991
+Nationality: Indian
+Marital status: Married
+
+REFERENCES
+Available on request

@@ -39,6 +39,9 @@ export function engineArgs(job: Job): string[] {
   if (job.kind === 'store') {
     return ['src/store-job-cli.ts', '--site', job.site, '--brand', job.brand, '--networks', job.networks.join(','), ...(job.days ? ['--days', String(job.days)] : []), ...(job.weekdays && job.weekdays.length > 0 ? ['--weekdays', job.weekdays.join(',')] : []), ...(job.startDate ? ['--start', job.startDate] : []), ...(job.time ? ['--time', job.time] : [])];
   }
+  if (job.kind === 'person') {
+    return ['src/person-job-cli.ts', '--brand', job.brand, ...(job.days ? ['--count', String(job.days)] : []), ...(job.startDate ? ['--start', job.startDate] : []), ...(job.time ? ['--time', job.time] : [])];
+  }
   if (job.kind === 'replace') {
     if (!job.planFile || !job.postId) throw new Error('a replace job needs the batch and the dropped post');
     return ['src/autopilot.ts', '--site', job.site, '--brand', job.brand, '--copy-first', '--replace', job.planFile, '--replace-post', job.postId, ...(job.networks.length > 0 ? ['--networks', job.networks.join(',')] : [])];
@@ -153,12 +156,12 @@ async function runJobInner(store: JobStore, job: Job, exec: Exec, hooks: RunHook
     const read = readLine(line, source);
     if (read.step !== undefined) step = read.step;
     if (read.weeks) weeks = read.weeks;
-    if (read.planFile && (job.kind === 'copy' || job.kind === 'store' || job.kind === 'carousel' || job.kind === 'carouseldraw' || job.kind === 'topic' || job.kind === 'replace')) planFileMade = read.planFile;
+    if (read.planFile && (job.kind === 'copy' || job.kind === 'store' || job.kind === 'carousel' || job.kind === 'carouseldraw' || job.kind === 'topic' || job.kind === 'person' || job.kind === 'replace')) planFileMade = read.planFile;
     if (read.error) lastError = read.error;
     // Progress is written at most once a second, however fast the engine talks.
     pending ??= setTimeout(flush, 1000);
   };
-  const { code, timedOut } = await exec(engineArgs(job), onLine, job.kind === 'copy' || job.kind === 'store' || job.kind === 'topic' || job.kind === 'replace' ? COPY_TIMEOUT_MS : DRAW_TIMEOUT_MS);
+  const { code, timedOut } = await exec(engineArgs(job), onLine, job.kind === 'copy' || job.kind === 'store' || job.kind === 'topic' || job.kind === 'person' || job.kind === 'replace' ? COPY_TIMEOUT_MS : DRAW_TIMEOUT_MS);
   if (pending) clearTimeout(pending);
   const base = { logTail: tail, ...(step !== undefined ? { step } : {}), ...(planFileMade ? { planFileMade } : {}), ...(weeks ? { weeksDone: weeks.done, weeksTotal: weeks.total } : {}), ...(code !== null ? { exitCode: code } : {}) };
   if (code === 0 && !timedOut) {

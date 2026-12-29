@@ -13,6 +13,7 @@ import type { SiteSnapshot } from './crawl.ts';
 import { buildEvidence, flatTextEvidence, type EvidenceFact, type EvidenceSet, type PageSnapshot } from './evidence.ts';
 import { extractStructure, type PageStructure } from './evidence-extract.ts';
 import { customerFactsOf } from './customer-facts.ts';
+import { personFactsOf } from './person-store.ts';
 
 export const FACTS_FILE = 'facts.json';
 export const FACTS_VERSION = 1;
@@ -100,5 +101,5 @@ export async function loadFacts(brandDir: string, options: { now?: Date; maxAgeD
   const maxAgeDays = options.maxAgeDays ?? DEFAULT_FACT_MAX_AGE_DAYS;
   // A sentence that lists the business's services also gives one derived fact per service (service-list.ts), after freshness so each carries the sentence's status.
   const site = applyFreshness(file.facts, now, maxAgeDays);
-  return { facts: [...site, ...expandServiceLists(site), ...applyFreshness(customerFactsOf(brandDir), now, maxAgeDays)], file };
+  return { facts: [...site, ...expandServiceLists(site), ...applyFreshness(customerFactsOf(brandDir), now, maxAgeDays), ...personFactsOf(brandDir)], file };
 }

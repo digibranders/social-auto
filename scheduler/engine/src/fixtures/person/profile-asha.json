@@ -1,0 +1,9 @@
+{
+  "name": "Asha Verma",
+  "role": "Senior Backend Engineer at Kiteflow",
+  "knownFor": "Making payment and order systems boring and reliable",
+  "audience": "Engineers and engineering managers at product companies",
+  "tone": "calm, plain, a little dry humour",
+  "samples": ["Most outages I have seen were not clever. A timeout nobody wrote down, a retry nobody limited. The fix is usually a boring afternoon with a pen."],
+  "avoid": ["my previous manager", "salary"]
+}
