@@ -50,6 +50,7 @@ export interface WhatsAppMessage {
   direction: MessageDirection;
   /** The other side: the customer's number (digits) or, when WhatsApp hides the number, their business-scoped user id. */
   contact: string;
+  /** Their WhatsApp profile name on a message of theirs; on one of ours, the name on the order it was about. */
   contactName?: string;
   type: string;
   text: string;
@@ -496,7 +497,8 @@ export function conversations(file: WhatsAppFile, now: number): Conversation[] {
       const left = windowLeftMs(file, contact, now);
       return {
         contact,
-        name: [...inbound].reverse().find((m) => m.contactName)?.contactName ?? null,
+        // The name from their own WhatsApp profile, or the one on their order when they have not written.
+        name: [...inbound].reverse().find((m) => m.contactName)?.contactName ?? [...list].reverse().find((m) => m.contactName)?.contactName ?? null,
         last,
         lastInboundAt: inbound.length ? (inbound[inbound.length - 1] as WhatsAppMessage).at : null,
         windowOpen: left > 0,

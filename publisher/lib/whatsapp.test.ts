@@ -204,6 +204,15 @@ test('conversations list each person once, the most recent first, with their nam
   assert.equal(list[0]?.lastInboundAt, '2026-12-04T08:00:00.000Z');
 });
 
+test('someone who has only been sent an order update is shown by the name on the order, until they write themselves', () => {
+  const sent = (id: string, at: string, contactName?: string): WhatsAppMessage => ({ id, direction: 'out', contact: 'A', type: 'template', text: 'x', at, phoneNumberId: 'pn-1', status: 'sent', ...(contactName ? { contactName } : {}) });
+  const ordered = [sent('1', '2026-12-04T07:00:00.000Z', 'Asha'), sent('2', '2026-12-04T08:00:00.000Z', 'Asha Rao'), sent('3', '2026-12-04T08:30:00.000Z')];
+  assert.equal(conversations({ messages: ordered }, NOW)[0]?.name, 'Asha Rao');
+  const wrote: WhatsAppMessage = { id: '4', direction: 'in', contact: 'A', type: 'text', text: 'hi', at: '2026-12-04T09:00:00.000Z', phoneNumberId: 'pn-1' };
+  assert.equal(conversations({ messages: [...ordered, wrote] }, NOW)[0]?.name, 'Asha Rao');
+  assert.equal(conversations({ messages: [...ordered, { ...wrote, contactName: 'asha.r' }] }, NOW)[0]?.name, 'asha.r');
+});
+
 test('campaign codes are counted by messages and by different people', () => {
   const message = (id: string, contact: string, ref: string | undefined, at: string): WhatsAppMessage => ({
     id, direction: 'in', contact, type: 'text', text: 'x', at, phoneNumberId: 'pn-1', ...(ref ? { ref } : {}),
