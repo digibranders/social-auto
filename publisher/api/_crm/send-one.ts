@@ -7,7 +7,7 @@ import { POST as chatPost } from '../whatsapp.js';
 
 export type SendResult = { ok: true; id: string | null } | { ok: false; status: number; error: string };
 
-export async function sendOne(brand: string, message: { to: string; templateId: string; params: readonly string[] }): Promise<SendResult> {
+export async function sendOne(brand: string, message: { to: string; templateId: string; params: readonly string[]; contactName?: string }): Promise<SendResult> {
   // One at a time for each business, so sends made together cannot all pass the daily limit before any of them is counted.
   const response = await inTurn(`whatsapp:api-send:${brand}`, () =>
     chatPost(

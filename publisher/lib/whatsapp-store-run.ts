@@ -119,7 +119,7 @@ export async function orderUpdate(brand: string, update: OrderUpdate, isTest: bo
   else {
     note = (await whyStopped(brand)) ?? undefined;
     if (note === undefined) {
-      const done = await sendOne(brand, { to: order.phone, templateId: step.templateId, params: step.params.map((value) => fillOrderValue(value, order, storeName)) });
+      const done = await sendOne(brand, { to: order.phone, templateId: step.templateId, params: step.params.map((value) => fillOrderValue(value, order, storeName)), ...(order.name ? { contactName: order.name } : {}) });
       if (!done.ok) {
         note = done.error;
         // WhatsApp may have taken it before the line broke, so it is not tried again.

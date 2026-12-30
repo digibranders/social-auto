@@ -7,7 +7,9 @@ import { test } from 'node:test';
 import { changeCrm } from '../api/_crm/change-crm.ts';
 import { POST as hook } from '../api/_public/whatsapp-store-hook.ts';
 import { approvedTemplate, fakeMeta, manage, view, withWhatsApp, workspace } from '../dev/whatsapp-test-kit.ts';
+import { loadWhatsApp } from './store.ts';
 import { stopContact } from './whatsapp-crm.ts';
+import { conversations } from './whatsapp.ts';
 
 const CODE = 'shopify-signing-code-0123456789';
 const BUYER = '919800000001';
@@ -48,6 +50,18 @@ test('a Shopify order reaches the shopper once, however often the store says it'
     const shown = await view('store');
     assert.deepEqual(shown['store'].recent.map((r: any) => [r.event, r.number, r.result]), [['confirmed', '#1001', 'sent']]);
     assert.equal(JSON.stringify(shown).includes(BUYER), false, 'only the end of a number is listed');
+  });
+});
+
+test('the chat shows the shopper by the name on the order, and a missing name adds none', async () => {
+  await withWhatsApp(async () => {
+    const { address, secret } = await shop('custom');
+    fakeMeta();
+    const key = { authorization: `Bearer ${secret}` };
+    await post(address, { status: 'confirmed', order_id: 'A-1', phone: '9800000003', name: 'Meera' }, key);
+    await post(address, { status: 'confirmed', order_id: 'A-2', phone: '9800000004' }, key);
+    const listed = conversations((await loadWhatsApp()).file, Date.now());
+    assert.deepEqual(Object.fromEntries(listed.map((c) => [c.contact, c.name])), { '919800000003': 'Meera', '919800000004': null });
   });
 });
 
