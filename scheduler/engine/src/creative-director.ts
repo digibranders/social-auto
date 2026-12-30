@@ -46,6 +46,8 @@ export interface DirectorInput {
   brandName: string;
   /** What the brand's profile says about its look, as one input among others: the director decides what to do with it. */
   brandLook?: string;
+  /** Each poster gets its own palette instead of the brand's colours. */
+  freeColours?: boolean;
   posts: readonly BatchPost[];
   /** Concepts this brand used recently, newest first. */
   history: readonly string[];
@@ -72,6 +74,9 @@ export type Device = (typeof DEVICES)[number];
 export const RECENT_PROP_POSTERS = 6;
 const MAX_PROPS = 3;
 
+const BRAND_COLOUR_RULE = `- The brand's colours lead the palette: build every picture and its lettering on the accent and shades close to it, with neutrals around them, and no other strong colour. Vary how they are used from poster to poster (light, shade, object, one word). When a post has a "ground", that is its background: compose the picture on it, with its surfaces, walls, sweep and light in that colour, never on a white or neutral tabletop unless the ground is light, and set the typography to stand out against it.`;
+const FREE_COLOUR_RULE = `- Colour is yours. You are given no brand colours and need none: give every poster of the batch its own palette, chosen for its idea (bold, soft, warm, cool, dark or bright), and no two posters of a batch share a dominant colour. Say the palette, and the colour of the lettering, inside each concept and its typography, with strong contrast between the lettering and what is behind it.`;
+
 export const DIRECTOR_SYSTEM = `You are the creative director of a batch of social media posters. For each post you are given its approved headline and the fact it states. Invent ONE visual concept per post, in your own words.
 A concept is a description of an actual picture, complete and specific enough that an illustrator could make it without asking you anything: the subject, the world or setting it lives in, how it is made (the medium, materials, light, camera, mood), how it is composed, and the single idea that makes it communicate the fact. Do not name a style category or choose from a list of looks; describe this picture. "A modern professional illustration showing business growth" is not a concept. "A tiny website built from individual architectural blocks sits under a photographer's hard side light, one section lifted out so the structure under it shows, almost monochrome except for one small coral detail" is.
 Rules:
@@ -84,7 +89,7 @@ Rules:
 - In "device" say what kind of picture it is, one of: person (a real person is the picture), object (one real thing), metaphor (a thing standing for the idea), before-after (two states side by side), type-only (the lettering itself is the picture, with no photograph or illustration), interface (a simple close-up of an abstract screen) or place (a setting with nobody in it). Every poster of a batch uses a different one while there are enough to go round.
 - In "props" list the one to three main things the viewer sees, one lower-case word or short phrase each (for type-only, an empty list). No prop appears on two posters of the batch or in RECENT_PROPS. Do not use hands, unless the post shows people.
 - The picture must communicate THIS post's fact. In "factToPicture", say in one sentence how it does; if you cannot, the concept is decoration and must be replaced.
-- The brand's colours lead the palette: build every picture and its lettering on the accent and shades close to it, with neutrals around them, and no other strong colour. Vary how they are used from poster to poster (light, shade, object, one word). When a post has a "ground", that is its background: compose the picture on it, with its surfaces, walls, sweep and light in that colour, never on a white or neutral tabletop unless the ground is light, and set the typography to stand out against it.
+${BRAND_COLOUR_RULE}
 - Never put the headline's words into the picture as text: the headline is added separately.
 TYPOGRAPHY AND TEXT PLACEMENT. The headline is part of the poster's design, not a caption stuck on a picture. In "typography", invent a complete typographic composition that belongs to this poster's concept, in your own words:
 - how the headline looks: its personality, its scale against the picture, its weight, its letterforms, its colour (it may be taken from the scene), its spacing and rhythm;
@@ -150,6 +155,10 @@ function repeats(concepts: readonly CreativeConcept[], recent: readonly (readonl
   return found;
 }
 
+/** The director's rules: the brand's colours, or a free palette for every poster. */
+export const directorSystem = (peopleCap: number, freeColours: boolean): string =>
+  (freeColours ? DIRECTOR_SYSTEM.replace(BRAND_COLOUR_RULE, () => FREE_COLOUR_RULE) : DIRECTOR_SYSTEM).replace('PEOPLE_CAP', String(peopleCap));
+
 const userMessage = (input: DirectorInput, posts: readonly BatchPost[], keep: readonly CreativeConcept[], problems: readonly string[]): string =>
   JSON.stringify({
     brand: input.brandName,
@@ -168,7 +177,7 @@ export async function inventConcepts(input: DirectorInput, posts: readonly Batch
     ai: input.ai,
     ...(input.ai.claudeRoles?.director ? { provider: 'claude' as const } : {}),
     ...(input.fetchFn ? { fetchFn: input.fetchFn } : {}),
-    system: DIRECTOR_SYSTEM.replace('PEOPLE_CAP', String(input.peopleCap)),
+    system: directorSystem(input.peopleCap, input.freeColours === true),
     user: userMessage(input, posts, keep, problems),
     parse: parseConcepts(posts),
   });

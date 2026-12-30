@@ -5,7 +5,6 @@
  * A poster that is rejected twice, or whose budget is spent, is dropped: fewer posters, never a poster that did not pass. An accepted poster is only
  * "pending": nothing here approves, schedules or publishes anything.
  */
-import { groundFor } from './grounds.ts';
 import { SQUARE_SHAPE, type Network, type PictureShape } from './networks.ts';
 import { headlineStylesEnabled, leanFor, loadTypeHistory, saveTypeHistory, type LeanRecord } from './type-direction.ts';
 import { copyFile, mkdir, rename, writeFile } from 'node:fs/promises';
@@ -140,14 +139,15 @@ export function posterColors(brand: Pick<Brand, 'colors' | 'logoIcon'>): Brand['
 /** What the business is, in one line: the sourced identity line, or what it offers. */
 const productLine = (brand: Brand): string => (brand.identity?.line ?? brand.offer ?? '').trim().replace(/\.$/, '');
 
-export function brandCharacter(brand: Brand): string {
+export function brandCharacter(brand: Brand, { freeColours = false }: { freeColours?: boolean } = {}): string {
   return [
     brand.tone ? `Tone: ${brand.tone}.` : '',
     brand.audience ? `Audience: ${brand.audience}.` : '',
     brand.identity?.line ? `What it is: ${brand.identity.line}` : brand.offer ? `What it offers: ${brand.offer}.` : '',
     brand.font ? `Its own site sets text in ${brand.font}.` : '',
-    brand.colors ? `Its brand colours: accent ${posterColors(brand).accent}, ink ${brand.colors.ink}, background ${brand.colors.background}.` : '',
-    brand.visualStyle ? `Look: ${brand.visualStyle}` : '',
+    brand.colors && !freeColours ? `Its brand colours: accent ${posterColors(brand).accent}, ink ${brand.colors.ink}, background ${brand.colors.background}.` : '',
+    // The site's look is described in its colours, so a poster free to choose them is not told it.
+    brand.visualStyle && !freeColours ? `Look: ${brand.visualStyle}` : '',
   ].filter(Boolean).join(' ');
 }
 
@@ -195,7 +195,8 @@ export async function makeCreatives(input: CreativeRunInput): Promise<CreativeRe
   const newLeans: LeanRecord[] = [];
 
   const shape = input.shape ?? SQUARE_SHAPE;
-  const groundOf = (postId: string): ReturnType<typeof groundFor> | undefined => (input.ownGrounds === false ? undefined : groundFor(postId, posterColors(brand).accent));
+  // Posters that stand alone are painted in whatever colours suit them. A set that must look alike (a carousel) keeps the brand's colours to hold it together.
+  const freeColours = input.ownGrounds !== false;
   const scene = deps.scene ?? (async (prompt: string, outPath: string, drawShape: PictureShape): Promise<void> => {
     await generateScene(ai, { prompt, outPath, width: drawShape.width, height: drawShape.height, seed: 1 }, { openaiImages: 0 });
   });
@@ -235,7 +236,7 @@ export async function makeCreatives(input: CreativeRunInput): Promise<CreativeRe
   // The creative director (when it is switched on) plans every post of the batch together, and the plan is checked, before any picture is bought.
   const director = input.directorEnabled === true;
   const past = director && input.brandDir ? await loadConceptHistory(input.brandDir) : [];
-  const batch = posts.filter((post) => !dropped.has(post.id)).map((post) => ({ id: post.id, headline: plainHeadline(post.headline), fact: input.factOf(post), ...(groundOf(post.id) ? { ground: groundOf(post.id)!.background } : {}) }));
+  const batch = posts.filter((post) => !dropped.has(post.id)).map((post) => ({ id: post.id, headline: plainHeadline(post.headline), fact: input.factOf(post) }));
   let direction: DirectorResult = { concepts: [], dropped: [], flags: [] };
   ai.usage.post = null;
   ai.usage.purpose = 'writing';
@@ -243,7 +244,7 @@ export async function makeCreatives(input: CreativeRunInput): Promise<CreativeRe
     direction = deps.direct
       ? await deps.direct(batch, past.map((r) => r.concept))
       : await directBatch(
-          { ai, brandName: brand.name, brandLook: brandCharacter(brand), posts: batch, history: past.map((r) => r.concept), typographyHistory: past.flatMap((r) => (r.typography ? [r.typography] : [])), recentProps: past.flatMap((r) => (r.props?.length ? [r.props] : [])), peopleCap: input.peopleCap ?? 1 },
+          { ai, brandName: brand.name, brandLook: brandCharacter(brand, { freeColours }), freeColours, posts: batch, history: past.map((r) => r.concept), typographyHistory: past.flatMap((r) => (r.typography ? [r.typography] : [])), recentProps: past.flatMap((r) => (r.props?.length ? [r.props] : [])), peopleCap: input.peopleCap ?? 1 },
           { embed: openAiEmbedder(ai), sameIdea: (a, b) => compareIdeas(ai, a, b) },
         );
   } catch (error) {
@@ -303,7 +304,7 @@ export async function makeCreatives(input: CreativeRunInput): Promise<CreativeRe
     try {
       for (let n = 1; n <= maxAttempts; n++) {
         const imageFile = join(outDir, `${post.id}.attempt${n}.jpg`);
-        const prompt = buildCreativePrompt(manifest, { fact, colors: posterColors(brand), ...(groundOf(post.id) ? { ground: groundOf(post.id)! } : {}), shape, ...(input.network ? { network: input.network } : {}), ...(typeLean ? { typeLean } : {}), ...(concept ? { concept: { concept: concept.concept, factToPicture: concept.factToPicture, typography: concept.typography, ...(concept.photo === undefined ? {} : { photo: concept.photo }), people: concept.people, ...(concept.productCue ? { productCue: concept.productCue } : {}) } } : {}), ...(productLine(brand) ? { product: productLine(brand) } : {}), ...(input.logo ? { logo: input.logo.kind } : {}), ...(note ? { retryNote: note } : {}) });
+        const prompt = buildCreativePrompt(manifest, { fact, colors: posterColors(brand), ...(freeColours ? { freeColours } : {}), shape, ...(input.network ? { network: input.network } : {}), ...(typeLean ? { typeLean } : {}), ...(concept ? { concept: { concept: concept.concept, factToPicture: concept.factToPicture, typography: concept.typography, ...(concept.photo === undefined ? {} : { photo: concept.photo }), people: concept.people, ...(concept.productCue ? { productCue: concept.productCue } : {}) } } : {}), ...(productLine(brand) ? { product: productLine(brand) } : {}), ...(input.logo ? { logo: input.logo.kind } : {}), ...(note ? { retryNote: note } : {}) });
         const attempt: CreativeAttempt = { n, prompt, imageFile, readings: [], accepted: false, defects: [] };
         result.attempts.push(attempt);
         log(`${post.id}: attempt ${n}, drawing the poster…`);
