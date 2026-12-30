@@ -46,6 +46,8 @@ export interface CreativeContext {
   colors: { background: string; ink: string; accent: string };
   /** This post's own background, in the brand's family; without one the brand's page colour is named. */
   ground?: Ground;
+  /** The picture model chooses the colours itself; the brand's are not named. */
+  freeColours?: boolean;
   /** What the business is, in one sourced line, so the picture can show what kind of product it is. */
   product?: string;
   /** The picture the creative director chose for this post, in its own words. When there is none the model is only asked for an original idea. */
@@ -113,7 +115,9 @@ export function buildCreativePrompt(manifest: TextManifest, context: CreativeCon
       ? [`TYPOGRAPHY (an essential part of the concept, not optional styling): ${context.concept.typography} Execute this as part of the advertisement's design: compose the artwork and the type together, so that the picture leaves the room the type needs and the type belongs to the scene; follow the described scale, weight, colour, position and spatial relationship, including where the web address sits (and the brand name, only when the poster is asked to carry one). Do not automatically place the headline at the top or the brand details at the bottom. Keep the headline's capitalisation and punctuation exactly as given. If a decorative treatment would endanger the spelling or legibility of any letter, simplify its execution, but do not fall back to a large black headline above the artwork.`]
       : []),
     ...(context.ground ? [`BACKGROUND. The whole poster is built on ${context.ground.background}. This is essential: do not put it on a white or neutral background instead. Set the lettering mainly in ${context.ground.text}, strong against it.`] : []),
-    `PALETTE. Build the picture on the brand's own colours: ${context.colors.accent} is its accent${context.ground ? '' : `, ${context.colors.ink} is for text, ${context.colors.background} is its background`}. Use the accent and shades close to it (lighter, deeper and neighbouring hues) for the key objects, the light and the highlighted words, so the poster is recognisably this brand's. Keep everything else neutral (white, black, grey, natural materials) and bring in no other strong colour.`,
+    context.freeColours
+      ? `PALETTE. Choose the colours freely to suit this picture and its idea: any hues, bold or soft. Do not restrict yourself to any brand's colours. Where a concept or typography note names colours, follow it.`
+      : `PALETTE. Build the picture on the brand's own colours: ${context.colors.accent} is its accent${context.ground ? '' : `, ${context.colors.ink} is for text, ${context.colors.background} is its background`}. Use the accent and shades close to it (lighter, deeper and neighbouring hues) for the key objects, the light and the highlighted words, so the poster is recognisably this brand's. Keep everything else neutral (white, black, grey, natural materials) and bring in no other strong colour.`,
     `LEGIBILITY applies to every treatment: each required text is complete, uncropped and unobstructed, has strong contrast against what is directly behind it, and would still be readable if the poster were shown at 360 pixels wide. Keep every element inside the frame with comfortable margins.`,
     'It should look like a finished, professionally designed advertisement. Do not copy any existing advertisement, brand, slogan or character.',
     ...(context.retryNote ? [`CORRECTION. The previous attempt was rejected: ${context.retryNote} Fix exactly this and follow the text contract strictly.`] : []),
