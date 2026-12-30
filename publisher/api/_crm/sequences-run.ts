@@ -6,7 +6,7 @@ import { changeSessions } from '../../lib/whatsapp-flows-run.js';
 import {
   addSent,
   advanceEnrollment,
-  capLeft,
+  bulkLeft,
   compactSequenceLog,
   deliveryCheck,
   enrollChanged,
@@ -66,7 +66,7 @@ async function sendDue(brand: string, config: WhatsAppConfig, now: number): Prom
   const { file: start } = await loadWhatsAppCrm(brand);
   let sent = 0;
   let failed = 0;
-  let room = capLeft(start, dailyCap(process.env, start.metaLimit), now);
+  let room = bulkLeft(start, dailyCap(process.env, start.metaLimit), now);
   const delivery = await deliveries();
   for (const due of dueEnrollments(start, now)) {
     if (room <= 0) break; // the day's limit is reached: what is still due waits until tomorrow

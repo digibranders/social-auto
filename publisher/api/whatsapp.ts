@@ -23,7 +23,7 @@ import { EditError } from '../lib/overrides.js';
 import { keepSent } from '../lib/whatsapp-keep.js';
 import { allBrands } from '../lib/clients.js';
 import { BLOCKED_MESSAGE } from '../lib/whatsapp-block-guard.js';
-import { addSent as countSent, capLeft, cleanOfferEnd, cleanSendMedia, CrmError, dailyCap, fillParams, hasStopped, isBlocked, templateById } from '../lib/whatsapp-crm.js';
+import { addSent as countSent, bulkLeft, capLeft, cleanOfferEnd, cleanSendMedia, CrmError, dailyCap, fillParams, hasStopped, isBlocked, templateById } from '../lib/whatsapp-crm.js';
 import { changeCrm } from './_crm/change-crm.js';
 import { parseKey } from '../lib/crypto.js';
 import { scheduleData } from '../lib/schedule-source.js';
@@ -267,10 +267,11 @@ async function sendApprovedTemplate(brand: string, body: Record<string, unknown>
     if (template.unsendable) return json(409, { error: `That template cannot be sent from here. ${template.unsendable}` });
     const contact = crm.contacts.find((c) => c.phone === to);
     if (isBlocked(crm, to)) return json(409, { error: BLOCKED_MESSAGE });
-    if (hasStopped(crm, to) || contact?.optIn === 'no') return json(409, { error: 'This person asked not to be messaged, so nothing was sent.' });
+    // A login code is asked for by the person it goes to, so an earlier STOP does not lock them out of their account.
+    if (template.category !== 'AUTHENTICATION' && (hasStopped(crm, to) || contact?.optIn === 'no')) return json(409, { error: 'This person asked not to be messaged, so nothing was sent.' });
     if (template.category === 'MARKETING' && contact?.optIn !== 'yes') return json(409, { error: 'A marketing template goes only to someone who agreed. Mark them as agreed in Contacts, or choose a utility template.' });
     const cap = dailyCap(process.env, crm.metaLimit);
-    if (capLeft(crm, cap, now) <= 0) return json(429, { error: `Today's limit of ${cap} messages is reached. Try again tomorrow.` });
+    if ((template.category === 'MARKETING' ? bulkLeft(crm, cap, now) : capLeft(crm, cap, now)) <= 0) return json(429, { error: `Today's limit of ${cap} messages is reached. Try again tomorrow.` });
     const person = contact ?? { id: 'chat', phone: to, groups: [], optIn: 'unknown' as const, source: 'manual' as const, createdAt: new Date(now).toISOString() };
     const media = await resolveMedia(config, brand, cleanSendMedia(body['media']), now);
     const offerEndsAt = template.offer?.expires ? cleanOfferEnd(body['offerEndsAt']) : undefined;
