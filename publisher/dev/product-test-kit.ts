@@ -55,7 +55,7 @@ export async function call(handler: Handler, path: string, init: { method?: stri
 export interface FakeJob {
   id: string;
   key: string;
-  kind: 'copy' | 'store' | 'draw' | 'redraw' | 'network' | 'newnet' | 'carousel' | 'carouseldraw' | 'topic' | 'replace';
+  kind: 'copy' | 'store' | 'draw' | 'redraw' | 'network' | 'newnet' | 'carousel' | 'carouseldraw' | 'person' | 'topic' | 'replace';
   /** For a carousel drawing job: which carousel. */
   carouselId?: string;
   brand: string;
@@ -196,7 +196,7 @@ export async function fakeEngine(): Promise<FakeEngine> {
     req.on('data', (c: Buffer) => chunks.push(c));
     req.on('end', () => {
       const text = Buffer.concat(chunks).toString('utf8');
-      const body = text ? (JSON.parse(text) as Record<string, unknown>) : null;
+      const body = text && req.headers['content-type'] !== 'application/octet-stream' ? (JSON.parse(text) as Record<string, unknown>) : null;
       const header = (name: string): string | undefined => (typeof req.headers[name] === 'string' ? (req.headers[name] as string) : undefined);
       engine.seen.push({ method: req.method ?? '', url: req.url ?? '', authorization: header('authorization'), brand: header('x-brand'), actor: header('x-actor'), body });
       const send = (status: number, answer: unknown): void => {
@@ -237,6 +237,14 @@ export async function fakeEngine(): Promise<FakeEngine> {
       }
       if (req.method === 'POST' && engine.refusePictures && /\/redraw$|\/draw$|\/networks$/.test(url.pathname)) {
         return send(429, { error: engine.refusePictures.error, code: 'PICTURE_LIMIT_REACHED', channel: engine.refusePictures.channel, restart: engine.refusePictures.restart });
+      }
+      if (req.method === 'POST' && url.pathname === '/review/person/trends') return send(202, { setUp: true, trends: { state: 'finding', canFind: true, ideas: [] } });
+      if (req.method === 'POST' && url.pathname === '/review/person/questions') return send(202, { setUp: true, stories: { state: 'finding', canFind: true, questions: [] } });
+      if (req.method === 'POST' && (url.pathname === '/review/person/view' || url.pathname === '/review/person/stories') && body) {
+        counter += 1;
+        const job: FakeJob = { id: `job-a${counter.toString(36).padStart(5, '0')}-0123abcd`, key: `copy:${caller}`, kind: 'person', brand: caller, site: 'https://person.invalid', by: header('x-actor') ?? '', networks: ['linkedin'], state: 'queued', createdAt: new Date().toISOString() };
+        engine.jobs.unshift(job);
+        return send(202, { job, created: true });
       }
       if (req.method === 'POST' && url.pathname === '/review/jobs' && body) {
         const brand = String(body['brand']);
@@ -342,6 +350,7 @@ export async function fakeEngine(): Promise<FakeEngine> {
         const post = batch.posts.find((p) => p.postId === postId);
         if (!post) return send(404, { error: 'no such post', code: 'NOT_FOUND' });
         if (verb === 'edit') {
+          if (String(body?.['caption'] ?? '').includes('PERSONWORDS')) return send(422, { error: 'You asked us never to mention "salary".', code: 'PERSON_WORDS' });
           if (String(body?.['caption'] ?? '').includes('BADFACT')) return send(422, { error: 'the caption says something the facts do not: /home/social/x', code: 'REJECTED' });
           if (typeof body?.['headline'] === 'string') post.headline = body['headline'];
           if (typeof body?.['caption'] === 'string') post.caption = body['caption'];
@@ -463,15 +472,24 @@ export async function fakeEngine(): Promise<FakeEngine> {
         if (waiting.length === 0) return send(404, { error: 'nothing is waiting for approval for that topic', code: 'NOT_FOUND' });
         return send(200, { decisions: waiting.map((p) => { p.status = 'approved'; return { versionId: p.versionId, network: p.network, status: p.status }; }) });
       }
-      const poster = /^\/review\/posts\/([^/]+)(?:\/(image|approve|reject|redraw|words))?$/.exec(url.pathname);
+      const poster = /^\/review\/posts\/([^/]+)(?:\/(image|approve|reject|redraw|words|photo))?$/.exec(url.pathname);
       if (poster) {
         const [, versionId = '', verb] = poster;
         const found = engine.posters.find((p) => p.versionId === versionId);
         if (!found || found.brand !== caller) return send(404, { error: 'no such brand', code: 'NOT_FOUND' });
-        if (!verb) return send(200, { version: { ...posterView(found), ctaUrl: 'https://acme.example', evidence: [{ factId: 'f1', text: 'Fact', quote: 'Quote', url: 'https://acme.example/x', context: 'internal' }], imageFile: '/home/social/x.jpg', createdBy: 'engine' }, status: found.status, decision: found.status === 'rejected' && found.rejectedFor ? { versionId, decision: 'reject', reason: found.rejectedFor, at: '2026-11-11T09:00:00.000Z', by: 'system:expiry' } : undefined, history: engine.posters.filter((p) => p.postId === found.postId && p.brand === found.brand).map(posterView) });
+        // As the engine answers: the redraws left stand beside the version, not inside it.
+        if (!verb) return send(200, { canRedraw: posterView(found)['canRedraw'], redrawsLeft: posterView(found)['redrawsLeft'], version: { ...found, redrawsLeft: undefined, ctaUrl: 'https://acme.example', evidence: [{ factId: 'f1', text: 'Fact', quote: 'Quote', url: 'https://acme.example/x', context: 'internal' }], imageFile: '/home/social/x.jpg', createdBy: 'engine' }, status: found.status, decision: found.status === 'rejected' && found.rejectedFor ? { versionId, decision: 'reject', reason: found.rejectedFor, at: '2026-11-11T09:00:00.000Z', by: 'system:expiry' } : undefined, history: engine.posters.filter((p) => p.postId === found.postId && p.brand === found.brand).map(posterView) });
         if (verb === 'image') {
           res.writeHead(200, { 'content-type': 'image/jpeg' });
           return void res.end(Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
+        }
+        if (verb === 'photo') {
+          if (text.startsWith('small')) return send(400, { error: 'That photo is too small. Choose one at least 400 pixels wide and high.', code: 'INVALID' });
+          if (found.status === 'approved') return send(409, { error: 'withdraw first /home/social/x', code: 'CONFLICT' });
+          found.status = 'superseded';
+          const next: FakePoster = { ...found, versionId: `${found.brand}.${(engine.posters.length + 1).toString(16).padStart(16, '0')}`, versionNumber: found.versionNumber + 1, status: 'pending' };
+          engine.posters.push(next);
+          return send(200, { version: posterView(next) });
         }
         if (verb === 'words') {
           if (body?.['headline'] !== undefined || typeof body?.['caption'] !== 'string') return send(400, { error: 'headline is on the picture /home/social/x', code: 'INVALID' });

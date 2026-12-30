@@ -131,6 +131,10 @@ test('batches: refusals and bad requests', async () => {
     const other = await workspace('shop-2');
     engine.batches.push(batch(brand), batch(other, { planFile: 'week-02.json' }), batch(brand, { planFile: 'week-03.json', drawnAt: '2026-11-11T09:00:00.000Z' }));
     expectError(await change('shop-1', { action: 'edit', postId: 'w01-d1', caption: 'a BADFACT here' }), 422, 'WORDS_NOT_ACCEPTED', 'words not agreeing with the facts');
+    // A person's own words are never held against a website: the reason they get is the engine's own plain sentence.
+    const own = await change('shop-1', { action: 'edit', postId: 'w01-d1', caption: 'my PERSONWORDS here' });
+    expectError(own, 422, 'PERSON_WORDS_REFUSED', 'a person\'s own words');
+    assert.equal(own.body['error'], 'You asked us never to mention "salary".');
     expectError(await call(batchesPost, '/api/v1/batches', { headers: act, json: { externalId: 'shop-1', batchId: 'week-03.json', action: 'keep', postId: 'w01-d1' } }), 409, 'BATCH_LOCKED', 'drawn batch');
     expectError(await call(batchesPost, '/api/v1/batches', { headers: act, json: { externalId: 'shop-1', batchId: 'week-02.json', action: 'close' } }), 404, 'NOT_FOUND', 'the other customer\'s batch');
     expectError(await change('shop-1', { action: 'keep', postId: 'nope' }), 404, 'NOT_FOUND', 'no such post');

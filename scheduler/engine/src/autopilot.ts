@@ -23,6 +23,7 @@
  * --review (needs --art) has a vision model look at each finished poster, repairs what can be repaired without a new picture, and rejects the rest
  * (see review-loop.ts). It never approves anything. --review-budget caps what review and repair may spend per batch, in dollars.
  */
+import { SKETCH_SHAPE, sketchDeps } from './person-sketch.ts';
 import { isPersonBrand } from './person-store.ts';
 import { factsForTopic, isCustomerFact } from './customer-facts.ts';
 import { loadFacts } from './evidence-pipeline.ts';
@@ -400,9 +401,11 @@ async function main(): Promise<void> {
       if (values['dry-run'] && !values['allow-paid-ai']) throw new Error('fully AI posters make paid picture and vision calls: with --dry-run they need --allow-paid-ai');
       // The creative director plans the whole batch together (each poster's picture, props and its own lettering, no two alike) and is on by default.
       // CREATIVE_DIRECTOR_ENABLED=false draws each poster on its own, as before. Placeholder pictures (local testing) call no model at all, so the director stays off for them.
-      const directorEnabled = process.env['CREATIVE_DIRECTOR_ENABLED'] !== 'false' && !placeholderEnabled(process.env);
+      // A person's picture is a painted scene from their story (person-sketch.ts), so the business art director is not asked.
+      const personal = isPersonBrand(brandDir);
+      const directorEnabled = process.env['CREATIVE_DIRECTOR_ENABLED'] !== 'false' && !placeholderEnabled(process.env) && !personal;
       if (placeholderEnabled(process.env)) console.log('    PLACEHOLDER PICTURES: no picture model is called; these are plain stand-ins for local testing, never for a real customer.');
-      console.log(`3/4 Drawing the posters with the picture model (no template; creative director ${directorEnabled ? 'ON' : 'off'})…`);
+      console.log(personal ? '3/4 Painting the scenes of the posts…' : `3/4 Drawing the posters with the picture model (no template; creative director ${directorEnabled ? 'ON' : 'off'})…`);
       const factText = (id: string): string | undefined => { const fact = loaded?.facts.find((f) => f.id === id); return fact ? displayFact(fact) : undefined; };
       ai.usage.purpose = 'writing';
       // Every network gets a picture of its own (square for Instagram, Facebook and Google, wide for LinkedIn), each its own run with its own composition and ledger id;
@@ -411,7 +414,7 @@ async function main(): Promise<void> {
       const connected = readConnected(brandDir);
       // A topic the customer asked for herself, written for several networks, is drawn once and the one picture goes to all of them.
       const topicPosts = new Set(finalPlan.posts.filter((p) => (p.factIds ?? []).some((id) => { const f = loaded?.facts.find((x) => x.id === id); return f !== undefined && isCustomerFact(f); })).map((p) => p.id));
-      const groups = restrictToConnected(pictureGroups(finalPlan.posts, { shared: topicPosts }).filter((g) => onlyNetwork === undefined || g.networks.includes(onlyNetwork)), connected);
+      const groups = restrictToConnected(pictureGroups(finalPlan.posts, { shared: topicPosts }).filter((g) => onlyNetwork === undefined || g.networks.includes(onlyNetwork)), connected).map((g) => (personal ? { ...g, shape: SKETCH_SHAPE } : g));
       // One picture per post per network: the brand's monthly picture limit is checked for the whole draw before the first one is bought.
       ai.ledger?.assertPicturesFit(groups.reduce((sum, g) => sum + g.postIds.length, 0));
       // The same draw, channel by channel, against the week's limit for a product's customer: refused whole, naming the channel that has no room.
@@ -429,9 +432,9 @@ async function main(): Promise<void> {
       const makeFor = (posts: PlannedPost[], outDir: string, group: (typeof groups)[number], network: Network | undefined, over: { startNote?: string; headlineGate?: boolean } = {}): ReturnType<typeof makeCreatives> => makeCreatives({
         ai, brand, brandSlug: slug, brandDir, posts, outDir, log: (m) => console.log(`    ${m}`), directorEnabled, shape: group.shape,
         // A person's pictures never show people: no drawn face or likeness of a real person.
-        ...(isPersonBrand(brandDir) ? { peopleCap: 0 } : {}), ...(network ? { network } : {}), ...(over.startNote ? { startNote: over.startNote } : {}),
+        ...(personal ? { peopleCap: 0 } : {}), ...(network ? { network } : {}), ...(over.startNote ? { startNote: over.startNote } : {}),
         // Local testing with no picture model (PICTURE_MODE=placeholder and LOCAL_PLACEHOLDER_PICTURES=yes): placeholder pictures, everything after them the normal pipeline.
-        ...(placeholderEnabled(process.env) ? { deps: placeholderDeps({ ai }) } : first || over.startNote ? (over.startNote ? { deps: { headlineGate: { enabled: false, config: headlineGateFromEnv(process.env).config } } } : {}) : { deps: { headlineGate: { enabled: false, config: headlineGateFromEnv(process.env).config } } }),
+        ...(personal ? { deps: sketchDeps({ ai, brandDir, posts }) } : placeholderEnabled(process.env) ? { deps: placeholderDeps({ ai }) } : first || over.startNote ? (over.startNote ? { deps: { headlineGate: { enabled: false, config: headlineGateFromEnv(process.env).config } } } : {}) : { deps: { headlineGate: { enabled: false, config: headlineGateFromEnv(process.env).config } } }),
         // The real logo, frozen with the decision, goes on every poster that passes the checks, in a corner the picture was asked to leave calm.
         ...(drawLogo ? { logo: drawLogo } : {}),
         factOf: (post) => (post.factIds ?? []).map(factText).filter((t): t is string => t !== undefined).join(' ') || post.anchor || post.painPoint,
@@ -513,7 +516,8 @@ async function main(): Promise<void> {
       // The facts are looked at again now: a plan is written at once and drawn weeks later, so a price or an offer can have gone stale, or a fact can have been taken out.
       let outdatedAny = false;
       const factsNow = await loadFacts(brandDir, { maxAgeDays: DRAW_FACT_MAX_AGE_DAYS });
-      if (factsNow && !values['redraw-post']) {
+      // A person's own line does not go stale, and when they correct or remove one, its posts are put back for them to read: a post they kept after that is theirs to have drawn.
+      if (factsNow && !values['redraw-post'] && !isPersonBrand(brandDir)) {
         const outdated = postsWithOutdatedFacts(stored.posts.filter((p) => postIds.includes(p.id)), drawableFactIds(factsNow.facts, await loadReview(brandDir)));
         if (outdated.length > 0) {
           outdatedAny = true;

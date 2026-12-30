@@ -93,7 +93,7 @@ export class EngineError extends Error {
         if (this.engineCode === 'OUTSIDE_WEEK') return 'INVALID_DAY';
         return this.textReason !== undefined ? 'TEXT_REFUSED' : 'INVALID_REQUEST';
       case 422:
-        return this.engineCode === 'NOTHING_KEPT' ? 'NOTHING_KEPT' : 'WORDS_NOT_ACCEPTED';
+        return this.engineCode === 'NOTHING_KEPT' ? 'NOTHING_KEPT' : this.engineCode === 'PERSON_WORDS' ? 'PERSON_WORDS_REFUSED' : 'WORDS_NOT_ACCEPTED';
       case 403:
         return 'CONFLICT';
       case 409:
@@ -835,7 +835,7 @@ export class WorkspaceEngine {
   async getPoster(id: string, actor: string): Promise<PosterDetail> {
     const answer = await this.call('GET', `/review/posts/${this.versionPath(id)}`, actor);
     const version = isObject(answer) ? answer['version'] : undefined;
-    const poster = posterOf({ ...(isObject(version) ? version : {}), brand: isObject(version) ? version['brand'] : undefined, status: isObject(answer) ? answer['status'] : undefined }, this.brand);
+    const poster = posterOf({ ...(isObject(version) ? version : {}), brand: isObject(version) ? version['brand'] : undefined, status: isObject(answer) ? answer['status'] : undefined, ...(isObject(answer) ? { canRedraw: answer['canRedraw'], redrawsLeft: answer['redrawsLeft'] } : {}) }, this.brand);
     if (!poster || !isObject(answer) || !isObject(version)) throw new EngineError(404, 'not found');
     const evidence = (Array.isArray(version['evidence']) ? version['evidence'] : []).flatMap((e): PosterDetail['evidence'] => (isObject(e) ? [{ text: str(e['text'], 1000) ?? '', quote: str(e['quote'], 1000) ?? '', url: str(e['url'], 2000) ?? '' }] : []));
     const history = (Array.isArray(answer['history']) ? answer['history'] : []).flatMap((h): PosterDetail['history'] => {
@@ -906,6 +906,38 @@ export class WorkspaceEngine {
     const answer = await this.call('POST', '/review/person/facts', actor, { factId, decision, ...(text === undefined ? {} : { text }) });
     if (!isObject(answer)) throw unavailable();
     return answer;
+  }
+
+  /** Looks for topics people in the person's field are talking about (a paid web search, run as a job): the person as they stand now, with `trends.state` "finding". */
+  async personFindTrends(actor: string): Promise<Record<string, unknown>> {
+    const answer = await this.call('POST', '/review/person/trends', actor, {});
+    if (!isObject(answer)) throw unavailable();
+    return answer;
+  }
+
+  /** Keeps what the person says about one of those topics and starts the next posts, that one first. */
+  async personSayView(input: { ideaId: string; text: string; startDate?: string; actor: string }): Promise<{ job: JobView; created: boolean }> {
+    const { actor, ...body } = input;
+    const answer = await this.call('POST', '/review/person/view', actor, body);
+    const made = this.own(isObject(answer) ? answer['job'] : undefined);
+    if (!made) throw unavailable();
+    return { job: made, created: isObject(answer) && answer['created'] === true };
+  }
+
+  /** Asks for one question about each of a few of the person's own lines (run as a job): the person as they stand now, with `stories.state` "finding". */
+  async personAskQuestions(actor: string): Promise<Record<string, unknown>> {
+    const answer = await this.call('POST', '/review/person/questions', actor, {});
+    if (!isObject(answer)) throw unavailable();
+    return answer;
+  }
+
+  /** Keeps what the person answered, all of it or nothing, and starts one post for each answer. */
+  async personTellStories(input: { answers: ReadonlyArray<{ factId: string; text: string }>; startDate?: string; actor: string }): Promise<{ job: JobView; created: boolean }> {
+    const { actor, answers, startDate } = input;
+    const answer = await this.call('POST', '/review/person/stories', actor, { answers: answers.map(({ factId, text }) => ({ factId, text })), ...(startDate === undefined ? {} : { startDate }) });
+    const made = this.own(isObject(answer) ? answer['job'] : undefined);
+    if (!made) throw unavailable();
+    return { job: made, created: isObject(answer) && answer['created'] === true };
   }
 
   /** Asks for posts written in the first person from the person's own lines, for LinkedIn. One run at a time (`created: false` when one is already running). */
@@ -1039,6 +1071,14 @@ export class WorkspaceEngine {
     return poster;
   }
 
+  /** The person's own photo (a JPEG) in place of one picture: a new waiting version with the same words. The engine keeps only the picture and throws the rest of the file away. */
+  async usePosterPhoto(id: string, bytes: Uint8Array, actor: string): Promise<PosterView> {
+    const answer: unknown = await (await this.request('PUT', `/review/posts/${this.versionPath(id)}/photo`, actor, undefined, bytes)).json().catch(() => null);
+    const poster = posterOf(isObject(answer) ? answer['version'] : undefined, this.brand);
+    if (!poster) throw unavailable();
+    return poster;
+  }
+
   /** Approves one picture. */
   async approvePoster(id: string, actor: string): Promise<DecisionView> {
     return decisionOf(await this.call('POST', `/review/posts/${this.versionPath(id)}/approve`, actor, {}), this.brand);
@@ -1126,7 +1166,11 @@ export class WorkspaceEngine {
     }
     // The personal-brand routes answer with plain sentences the engine writes itself ("say your name", "use a PDF, a Word or a text file"): they are the customer's to read.
     if (response.status === 400 && path.startsWith('/review/person') && isObject(answer) && typeof answer['error'] === 'string') throw new EngineError(400, answer['error'].slice(0, 300), 'refused', 'INVALID');
+    // The same for a photo of their own that cannot be used ("That photo is too small").
+    if (response.status === 400 && /^\/review\/posts\/[^/]+\/photo$/.test(path) && isObject(answer) && typeof answer['error'] === 'string') throw new EngineError(400, answer['error'].slice(0, 300), 'refused', 'INVALID');
     if (response.status === 400 && path === '/review/jobs' && isObject(answer) && typeof answer['error'] === 'string' && /personal brand|resume|lines/i.test(answer['error'])) throw new EngineError(400, answer['error'].slice(0, 300), 'refused', 'INVALID');
+    // A person changing the words of their own post is told why in the plain sentence the engine writes for them.
+    if (response.status === 422 && isObject(answer) && answer['code'] === 'PERSON_WORDS' && typeof answer['error'] === 'string') throw new EngineError(422, answer['error'].slice(0, 300), 'refused', 'PERSON_WORDS');
     // A topic text that cannot be used: a fixed code and our own fixed sentence for it, never the engine's words.
     if (response.status === 400 && isObject(answer) && typeof answer['reason'] === 'string' && TEXT_REASONS[answer['reason']] !== undefined) {
       throw new EngineError(400, TEXT_REASONS[answer['reason']] as string, 'refused', 'INVALID', undefined, undefined, answer['reason']);

@@ -218,3 +218,10 @@ test('a finished store job remembers the plan file it made, like a written batch
     done();
   }
 });
+
+test('a personal brand job names the topic its first post is about, and a topic search has its own command', () => {
+  const job = { id: 'job-abcdef-01234567', key: 'k', brand: 'person-asha', site: 'https://person.invalid', by: 'asha', networks: ['linkedin'], state: 'queued' as const, createdAt: '2026-12-21T06:00:00Z', logTail: [] };
+  assert.deepEqual(engineArgs({ ...job, kind: 'person', days: 3, topicId: 't-0123456789' }), ['src/person-job-cli.ts', '--brand', 'person-asha', '--count', '3', '--idea', 't-0123456789']);
+  assert.deepEqual(engineArgs({ ...job, kind: 'trends' }), ['src/person-trends-cli.ts', '--brand', 'person-asha']);
+  assert.deepEqual(engineArgs({ ...job, kind: 'questions' }), ['src/person-questions-cli.ts', '--brand', 'person-asha']);
+});

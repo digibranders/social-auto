@@ -15,7 +15,7 @@ import { channelsFor } from '../../lib/channels.js';
 import { normalizePage, normalizeWebsite, setWebsite } from '../../lib/clients.js';
 import { EngineError, type JobView } from '../../lib/engine-client.js';
 import { json } from '../../lib/http.js';
-import { productLimitsOff } from '../../lib/limits-switch.js';
+import { batchLimitReached } from '../../lib/batch-limits.js';
 import { EditError } from '../../lib/overrides.js';
 import { archivedAnswer, engineFor, workspaceFor } from '../../lib/product-workspace.js';
 import { syncConnected } from '../../lib/connected-sync.js';
@@ -33,9 +33,6 @@ const DEFAULT_POSTS_PER_WEEK = 5;
 /** The days of the week the single posts take when the weekly carousel is on: it is made for the Friday, so the Friday is left free. */
 const WEEKLY_CAROUSEL_SINGLES: readonly Weekday[] = ['mon', 'tue', 'thu'];
 const MAX_POSTS_PER_WEEK = 5;
-/** How many batches one customer may start, so a product cannot spend without limit: a job that is still waiting does not count. */
-const MAX_JOBS_PER_DAY = 3;
-const MAX_JOBS_PER_MONTH = 10;
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** How many days after its first a plan may reach: four weeks counting the start day. */
 const MAX_PLAN_SPAN_DAYS = 27;
@@ -72,12 +69,8 @@ export async function POST(request: Request): Promise<Response> {
       if (day !== undefined && (typeof day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(day))) return apiError(400, 'INVALID_REQUEST', 'startDate must be a day like 2026-12-07');
       const personBy = engineActor(product.id, request.headers.has('x-social-actor') ? actorOf(request) : null);
       // The same day and month limits as any other batch, so a product cannot spend without end; a run already going is only shown again.
-      const runs = (await engine.listJobs(personBy)).filter((j) => j.kind === 'write');
-      if (!runs.some((j) => j.state === 'queued' || j.state === 'running') && !productLimitsOff()) {
-        const since = (ms: number): number => runs.filter((j) => Date.now() - Date.parse(j.createdAt) < ms).length;
-        if (since(DAY_MS) >= MAX_JOBS_PER_DAY) return apiError(429, 'JOB_LIMIT_REACHED', `a customer can start ${MAX_JOBS_PER_DAY} batches a day; try again tomorrow`);
-        if (since(30 * DAY_MS) >= MAX_JOBS_PER_MONTH) return apiError(429, 'JOB_LIMIT_REACHED', `a customer can start ${MAX_JOBS_PER_MONTH} batches a month; try again later`);
-      }
+      const tooMany = batchLimitReached(await engine.listJobs(personBy));
+      if (tooMany) return tooMany;
       const made = await engine.startPerson({ actor: personBy, ...(typeof count === 'number' ? { count } : {}), ...(typeof day === 'string' ? { startDate: day } : {}) });
       return json(made.created ? 202 : 200, { job: made.job, created: made.created });
     }
@@ -157,16 +150,8 @@ export async function POST(request: Request): Promise<Response> {
     if (!store && weekdays === undefined && body['postsPerWeek'] === undefined && (await engine.carouselWeekly(by).catch(() => false))) weekdays = [...WEEKLY_CAROUSEL_SINGLES];
 
     // A batch already waiting or running is returned as it is; otherwise the day and month limits apply.
-    const jobs = await engine.listJobs(by);
-    const standing = jobs.find((j) => j.kind === 'write' && (j.state === 'queued' || j.state === 'running'));
-    // PRODUCT_LIMITS=off lifts the day and month limits (testing only).
-    if (!standing && !productLimitsOff()) {
-      const now = Date.now();
-      const writes = jobs.filter((j) => j.kind === 'write');
-      const since = (ms: number): number => writes.filter((j) => now - Date.parse(j.createdAt) < ms).length;
-      if (since(DAY_MS) >= MAX_JOBS_PER_DAY) return apiError(429, 'JOB_LIMIT_REACHED', `a customer can start ${MAX_JOBS_PER_DAY} batches a day; try again tomorrow`);
-      if (since(30 * DAY_MS) >= MAX_JOBS_PER_MONTH) return apiError(429, 'JOB_LIMIT_REACHED', `a customer can start ${MAX_JOBS_PER_MONTH} batches a month; try again later`);
-    }
+    const tooMany = batchLimitReached(await engine.listJobs(by));
+    if (tooMany) return tooMany;
 
     // The first website a customer gives is the one they keep. It is saved before the job starts, so two first calls cannot give one customer two websites.
     let bound = false;

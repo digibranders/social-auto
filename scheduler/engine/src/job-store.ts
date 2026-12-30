@@ -15,7 +15,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import { LockError, syncDir, withFileLock } from './file-lock.ts';
 
-export type JobKind = 'copy' | 'draw' | 'carousel' | 'carouseldraw' | 'redraw' | 'network' | 'newnet' | 'topic' | 'replace' | 'store' | 'person';
+export type JobKind = 'copy' | 'draw' | 'carousel' | 'carouseldraw' | 'redraw' | 'network' | 'newnet' | 'topic' | 'replace' | 'store' | 'person' | 'trends' | 'questions';
 export type JobState = 'queued' | 'running' | 'succeeded' | 'failed';
 
 export class JobError extends Error {
@@ -56,7 +56,7 @@ export interface JobSpec {
   week?: string;
   /** Set when the system asked for it (the weekly draw), not a person. Such a draw is not counted against what a customer may ask for. */
   auto?: boolean;
-  /** The customer's own statement a post is written from (topic only): its words are kept beside the brand (customer-facts.ts), never in the job. */
+  /** The topic of the week the first post is about (person), or the customer's own statement a post is written from (topic): its words are kept beside the brand (customer-facts.ts), never in the job. */
   topicId?: string;
   /** A draw of these posts of a written batch only (the rest of their week stays open). Without it a draw covers every kept post of the week, as batches drawn before this did. */
   postIds?: string[];
@@ -108,7 +108,7 @@ const LOG_LINE_CHARS = 300;
 export const scrub = (line: string): string => line.replace(/\b(sk|pk|rk)-[A-Za-z0-9_-]{10,}/g, '[key removed]').replace(/Bearer\s+[A-Za-z0-9._~+/=-]{10,}/gi, 'Bearer [removed]').slice(0, LOG_LINE_CHARS);
 
 export const keyOf = (spec: Pick<JobSpec, 'kind' | 'brand' | 'planFile' | 'postId' | 'network' | 'week' | 'postIds' | 'carouselId'>): string =>
-  spec.kind === 'carouseldraw' ? `carouseldraw:${spec.brand}:${spec.carouselId ?? ''}` : spec.kind === 'draw' ? `draw:${spec.brand}:${spec.planFile ?? ''}${spec.week ? `:${spec.week}` : ''}${spec.postIds && spec.postIds.length > 0 ? `:${createHash('sha1').update([...spec.postIds].sort().join(',')).digest('hex').slice(0, 10)}` : ''}` : spec.kind === 'network' ? `network:${spec.brand}:${spec.planFile ?? ''}:${spec.network ?? ''}` : spec.kind === 'newnet' ? `newnet:${spec.brand}:${spec.planFile ?? ''}:${spec.postId ?? ''}:${spec.network ?? ''}` : spec.kind === 'carousel' ? `carousel:${spec.brand}` : spec.kind === 'topic' ? `topic:${spec.brand}` : spec.kind === 'store' ? `store:${spec.brand}` : spec.kind === 'replace' ? `replace:${spec.brand}:${spec.planFile ?? ''}:${spec.postId ?? ''}` : spec.kind === 'redraw' ? `redraw:${spec.brand}:${spec.planFile ?? ''}:${spec.postId ?? ''}:${spec.network ?? ''}` : `copy:${spec.brand}`;
+  spec.kind === 'carouseldraw' ? `carouseldraw:${spec.brand}:${spec.carouselId ?? ''}` : spec.kind === 'draw' ? `draw:${spec.brand}:${spec.planFile ?? ''}${spec.week ? `:${spec.week}` : ''}${spec.postIds && spec.postIds.length > 0 ? `:${createHash('sha1').update([...spec.postIds].sort().join(',')).digest('hex').slice(0, 10)}` : ''}` : spec.kind === 'network' ? `network:${spec.brand}:${spec.planFile ?? ''}:${spec.network ?? ''}` : spec.kind === 'newnet' ? `newnet:${spec.brand}:${spec.planFile ?? ''}:${spec.postId ?? ''}:${spec.network ?? ''}` : spec.kind === 'carousel' ? `carousel:${spec.brand}` : spec.kind === 'topic' ? `topic:${spec.brand}` : spec.kind === 'store' ? `store:${spec.brand}` : spec.kind === 'replace' ? `replace:${spec.brand}:${spec.planFile ?? ''}:${spec.postId ?? ''}` : spec.kind === 'redraw' ? `redraw:${spec.brand}:${spec.planFile ?? ''}:${spec.postId ?? ''}:${spec.network ?? ''}` : spec.kind === 'trends' || spec.kind === 'questions' ? `${spec.kind}:${spec.brand}` : `copy:${spec.brand}`;
 
 export class JobStore {
   /** Says whether nothing new may be made for a brand (its customer's paid period has ended); set by whoever owns the brands folder. */
