@@ -212,6 +212,8 @@ export interface CrmFile extends ContactLists {
   events?: EventsTarget;
   /** The daily limit Meta gives this number, from the last time we asked. */
   metaLimit?: number;
+  /** Set while her online store sends order updates, so room is kept for them. */
+  sendsOrders?: true;
   /** People who wrote STOP (phone to ISO time). Their contact is never marked as agreed while they are listed. */
   stopped?: Record<string, string>;
 }
@@ -268,6 +270,7 @@ export function parseCrmFile(raw: unknown): CrmFile {
     ...parseContactLists(raw),
     ...(isRecord(raw['usage']) && typeof raw['usage']['day'] === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw['usage']['day']) && typeof raw['usage']['sent'] === 'number' && raw['usage']['sent'] >= 0 ? { usage: { day: raw['usage']['day'], sent: Math.floor(raw['usage']['sent']) } } : {}),
     ...(typeof raw['metaLimit'] === 'number' && Number.isInteger(raw['metaLimit']) && raw['metaLimit'] > 0 ? { metaLimit: raw['metaLimit'] } : {}),
+    ...(raw['sendsOrders'] === true ? { sendsOrders: true as const } : {}),
     ...(isRecord(raw['events']) && text(raw['events']['url']) && text(raw['events']['secret']) ? { events: { url: text(raw['events']['url']) as string, secret: text(raw['events']['secret']) as string } } : {}),
   };
 }
@@ -377,6 +380,12 @@ const dayOf = (now: number): string => new Date(now).toISOString().slice(0, 10);
 export const sentToday = (crm: CrmFile, now: number): number => (crm.usage?.day === dayOf(now) ? crm.usage.sent : 0);
 export const capLeft = (crm: CrmFile, cap: number, now: number): number => Math.max(0, cap - sentToday(crm, now));
 
+/** The part of the day's limit kept for order updates and login codes, which cannot wait until tomorrow: a fifth, for a customer who uses either. */
+export const keptRoom = (crm: CrmFile, cap: number): number => (crm.sendsOrders || crm.templates.some((t) => t.auth && t.status === 'approved') ? Math.ceil(cap / 5) : 0);
+
+/** What campaigns, sequences and staff notices may still send today. */
+export const bulkLeft = (crm: CrmFile, cap: number, now: number): number => Math.max(0, capLeft(crm, cap, now) - keptRoom(crm, cap));
+
 /** Counts messages sent today; a new day starts again from zero. */
 export const addSent = (crm: CrmFile, count: number, now: number): CrmFile => ({ ...crm, usage: { day: dayOf(now), sent: sentToday(crm, now) + count } });
 
@@ -450,7 +459,7 @@ export function claimBatch(crm: CrmFile, id: string, cap: number, now: number): 
   const campaign = campaignById(settled, id);
   const refuse = (next: CrmFile, problem: CampaignBatchPlan['problem'], skipped = 0, remaining = 0): CampaignBatchPlan => ({ crm: next, recipients: [], skipped, remaining, problem });
   if (campaign.claim) return refuse(settled, 'busy');
-  const room = Math.max(0, capLeft(settled, cap, now) - claimedNow(settled, now));
+  const room = Math.max(0, bulkLeft(settled, cap, now) - claimedNow(settled, now));
   const plan = nextRecipients(settled, campaign, room);
   const put = (next: Campaign): CrmFile => ({ ...settled, campaigns: settled.campaigns.map((c) => (c.id === id ? next : c)) });
   const startedAt = campaign.startedAt ?? new Date(now).toISOString();

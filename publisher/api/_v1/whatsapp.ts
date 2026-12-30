@@ -9,6 +9,8 @@
  * GET  /api/v1/whatsapp?externalId=...&view=sequence&id=...   one sequence's numbers per step, who is where and the recent sends
  * GET  /api/v1/whatsapp?externalId=...&view=file&id=...   the picture, video or document kept with a template
  * GET  /api/v1/whatsapp?externalId=...&view=ai            what the AI that answers the chats was told, whether it is on, and how many answers it made this month
+ * GET  /api/v1/whatsapp?externalId=...&view=store         the online store that sends order updates: how it is connected, its order steps and the last messages
+ * GET  /api/v1/whatsapp?externalId=...&view=staff         the staff list, its teams and the last notices
  * GET  /api/v1/whatsapp?externalId=...&view=signup        what the Meta popup needs on the product's page (app id, configuration id)
  * POST /api/v1/whatsapp {"externalId", "action", ...}      one of the actions listed in docs/product-api.md; `connect` and `disconnect` give the customer her number or take it away,
  *                                                          `reply` answers a conversation. Every POST needs X-Social-Actor.
@@ -40,6 +42,10 @@ import { GET as chatGet, POST as chatPost } from '../whatsapp.js';
 import { AiError } from '../../lib/whatsapp-ai.js';
 import { aiChatView, aiView } from '../../lib/whatsapp-ai-run.js';
 import { isAiAction, runAiAction } from './whatsapp-actions/ai.js';
+import { isStaffAction } from './whatsapp-actions/staff.js';
+import { isStoreAction } from './whatsapp-actions/store.js';
+import { staffAction, staffView } from '../../lib/whatsapp-staff-run.js';
+import { storeAction, storeView } from '../../lib/whatsapp-store-run.js';
 import { CHAT_ACTIONS, FIELDS, REPLY_ACTIONS, sends } from './whatsapp-actions/index.js';
 
 const MAX_BODY_BYTES = 512 * 1024;
@@ -198,6 +204,8 @@ export async function GET(request: Request): Promise<Response> {
       const origin = (process.env['PUBLIC_ORIGIN'] ?? new URL(request.url).origin).replace(/\/$/, '');
       return Response.json({ ...(await developersView(brand)), sendUrl: `${origin}/api/public/v1/messages/send` });
     }
+    if (view === 'store') return Response.json(await storeView(brand, (process.env['PUBLIC_ORIGIN'] ?? new URL(request.url).origin).replace(/\/$/, '')));
+    if (view === 'staff') return Response.json(await staffView(brand));
     if (view === 'campaign') return await recipientsOf(brand, params.get('id') ?? '');
     if (view === 'sequence') return await sequenceOf(brand, params.get('id') ?? '');
     if (view === 'flowRuns') {
@@ -240,7 +248,7 @@ export async function GET(request: Request): Promise<Response> {
       const messages = data.messages.filter((m) => m.contact === contact);
       return Response.json({ contact, messages, ai: await aiChatView(brand, contact, messages) });
     }
-    return apiError(400, 'INVALID_REQUEST', 'view is overview, chats, chat, campaign, sequence, flowRuns, media, file, signup, ai or developers');
+    return apiError(400, 'INVALID_REQUEST', 'view is overview, chats, chat, campaign, sequence, flowRuns, media, file, signup, ai, store, staff or developers');
   } catch (error) {
     return errorResponse(error, 'read WhatsApp');
   }
@@ -330,6 +338,12 @@ export async function POST(request: Request): Promise<Response> {
     if (isAiAction(action)) {
       if (away && action !== 'discardAiDraft') return away;
       return Response.json({ ok: true, ...(await runAiAction(action, brand, Object.fromEntries((FIELDS[action] ?? []).map((field) => [field, body[field]])), Date.now())) });
+    }
+
+    if (isStoreAction(action) || isStaffAction(action)) {
+      if (away) return away;
+      const given = Object.fromEntries((FIELDS[action] ?? []).flatMap((field) => (body[field] === undefined ? [] : [[field, body[field]]])));
+      return Response.json({ ok: true, ...(await (isStoreAction(action) ? storeAction(brand, action, given, Date.now()) : staffAction(brand, action, given, actor, Date.now()))) });
     }
 
     const upload = Object.hasOwn(TEMPLATE_UPLOADS, action) ? TEMPLATE_UPLOADS[action] : undefined;

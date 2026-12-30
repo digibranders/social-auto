@@ -373,7 +373,7 @@ test('the daily limit stops a campaign for the day, counts what was sent, and le
   calls = [];
   const meta = fakeMeta();
   try {
-    assert.deepEqual(await usage(), { sentToday: before, cap: before + 3 });
+    assert.deepEqual(await usage(), { sentToday: before, cap: before + 3, kept: 0 });
     const first = await ok({ action: 'sendCampaign', id: made['id'] });
     assert.deepEqual([first['sent'], first['remaining']], [3, 2]);
     assert.equal((await read()).crm['campaigns']?.find((c) => c.id === made['id']).status, 'sending');

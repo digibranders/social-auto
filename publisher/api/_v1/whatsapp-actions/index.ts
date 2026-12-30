@@ -10,12 +10,14 @@ import { EVENTS } from './events.js';
 import { FLOWS } from './flows.js';
 import { LINKS } from './links.js';
 import { SEQUENCES } from './sequences.js';
+import { STAFF } from './staff.js';
+import { STORE } from './store.js';
 import { TEMPLATES } from './templates.js';
 import type { DomainActions } from './types.js';
 
 export { CHAT_ACTIONS, REPLY_ACTIONS } from './chat.js';
 
-const DOMAINS: readonly DomainActions[] = [CONTACTS, TEMPLATES, CAMPAIGNS, SEQUENCES, FLOWS, LINKS, EVENTS, CONNECTORS, DEVELOPERS, CHAT, AI];
+const DOMAINS: readonly DomainActions[] = [CONTACTS, TEMPLATES, CAMPAIGNS, SEQUENCES, FLOWS, LINKS, EVENTS, CONNECTORS, DEVELOPERS, CHAT, AI, STORE, STAFF];
 
 export const FIELDS = mergeActions<readonly string[]>(...DOMAINS.map((d) => d.fields));
 

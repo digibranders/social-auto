@@ -33,10 +33,10 @@ function count(table: Map<string, { minute: number; calls: number }>, key: strin
   return 1;
 }
 
-/** Counts a call against a flow's minute and says whether it is still within the limit. Kept in memory: the publisher is one process. */
-export function takeHookCall(key: string, now: number): boolean {
+/** Counts a call against the minute of a flow or a store and says whether it is still within the limit. Kept in memory: the publisher is one process. */
+export function takeHookCall(key: string, now: number, perMinute: number = HOOK_PER_MINUTE): boolean {
   const calls = count(windows, key, now);
-  return calls !== null && calls <= HOOK_PER_MINUTE;
+  return calls !== null && calls <= perMinute;
 }
 
 /** Whether this address has guessed wrong too often in this minute. */
