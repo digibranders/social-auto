@@ -6,8 +6,11 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { CopyStage } from './copy-stage.ts';
 import { JobStore } from './job-store.ts';
+import { ReviewStore } from './review-store.ts';
 import { createReviewServer } from './review-server.ts';
+import { photoJpeg } from './own-photo-fixture.ts';
 
 const PRODUCT = 'brandbasket-secret-0123456789';
 const fixture = (name: string): string => readFileSync(join(import.meta.dirname, 'fixtures', 'person', name), 'utf8');
@@ -147,5 +150,164 @@ test('the link to share is saved, shown back, changed and cleared; a wrong one i
     assert.match(((await bad.json()) as { error: string }).error, /web address/);
     assert.equal(await linkOf(await asha('/review/person')), 'https://github.com/asha', 'a refused save changes nothing');
     assert.equal(await linkOf(await save('')), undefined);
+  } finally { await s.done(); }
+});
+
+const IDEA = { id: 't-0123456789', topic: 'Smaller review queues', question: 'What has helped your team read changes sooner?', url: 'https://news.example.com/a', site: 'news.example.com' };
+type Trends = { state: string; canFind: boolean; ideas: Array<{ id: string; view: string; written: boolean }> };
+
+test('topics are searched for when the person asks, one search at a time and a few a week', async () => {
+  const s = await start();
+  try {
+    const asha = s.as('person-asha');
+    assert.equal((await asha('/review/person/trends', { body: {} })).status, 404, 'not before the setup');
+    await asha('/review/person', { body: { ...profile, consent: true } });
+    const trends = async (): Promise<Trends> => ((await (await asha('/review/person')).json()) as { trends: Trends }).trends;
+    assert.deepEqual(await trends(), { state: 'none', canFind: true, ideas: [] });
+    for (let n = 0; n < 3; n += 1) {
+      const asked = await asha('/review/person/trends', { body: {} });
+      assert.equal(asked.status, 202, JSON.stringify(await asked.clone().json()));
+      assert.equal((await trends()).state, 'finding');
+      assert.equal((await asha('/review/person/trends', { body: {} })).status, 200, 'the one running is shown again');
+      const job = s.jobs.list({ brand: 'person-asha' }).find((j) => j.kind === 'trends' && j.state === 'queued');
+      s.jobs.update(job?.id as string, { state: n === 0 ? 'failed' : 'succeeded' });
+      if (n === 0) assert.equal((await trends()).state, 'failed');
+      writeFileSync(join(s.root, 'brands', 'person-asha', 'trends.json'), JSON.stringify({ version: 1, at: '2026-12-21T06:00:00Z', ideas: [IDEA] }));
+    }
+    const again = await asha('/review/person/trends', { body: {} });
+    assert.equal(again.status, 202, 'a search that failed is not counted against them');
+    s.jobs.update(s.jobs.list({ brand: 'person-asha' }).find((j) => j.state === 'queued')?.id as string, { state: 'succeeded' });
+    assert.deepEqual([(await trends()).state, (await trends()).canFind, (await trends()).ideas.length], ['ready', false, 1]);
+    const over = await asha('/review/person/trends', { body: {} });
+    assert.equal(over.status, 400);
+    assert.match(((await over.json()) as { error: string }).error, /this week/);
+  } finally { await s.done(); }
+});
+
+test('a view on a topic starts the posts, and is refused for a topic that is not theirs or while posts are being written', async () => {
+  const s = await start();
+  try {
+    const asha = s.as('person-asha');
+    await asha('/review/person', { body: { ...profile, about: 'I teach a chess class on Sundays.', consent: true } });
+    writeFileSync(join(s.root, 'brands', 'person-asha', 'trends.json'), JSON.stringify({ version: 1, at: '2026-12-21T06:00:00Z', ideas: [IDEA] }));
+    const text = 'We stopped letting reviews wait overnight and I would not go back.';
+    const say = (body: Record<string, unknown>) => asha('/review/person/view', { body });
+    assert.equal((await say({ ideaId: 't-9999999999', text })).status, 400);
+    const short = await say({ ideaId: IDEA.id, text: 'I agree with this idea.' });
+    assert.match(((await short.json()) as { error: string }).error, /little more/);
+    assert.equal(s.jobs.list({ brand: 'person-asha' }).length, 0, 'nothing is started for a refused view');
+    const made = await say({ ideaId: IDEA.id, text, startDate: '2026-12-28' });
+    assert.equal(made.status, 202, JSON.stringify(await made.clone().json()));
+    const { job } = (await made.json()) as { job: { kind: string; topicId: string; days: number; startDate: string } };
+    assert.deepEqual([job.kind, job.topicId, job.days, job.startDate], ['person', IDEA.id, 3, '2026-12-28']);
+    const busy = await say({ ideaId: IDEA.id, text: `${text} Really.` });
+    assert.equal(busy.status, 400);
+    assert.match(((await busy.json()) as { error: string }).error, /still being written/);
+    const view = (await (await asha('/review/person')).json()) as { trends: Trends };
+    assert.deepEqual([view.trends.ideas[0]?.view, view.trends.ideas[0]?.written], [text, false]);
+    // Another customer sees nothing of it.
+    assert.deepEqual(await (await s.as('person-other')('/review/person')).json(), { setUp: false });
+  } finally { await s.done(); }
+});
+
+test('through the routes: a person edits their own post freely, and changing a line says which posts it touches', async () => {
+  const s = await start();
+  try {
+    const asha = s.as('person-asha');
+    await (await asha('/review/person', { body: { ...profile, consent: true } })).json();
+    type View = { facts: Array<{ id: string; text: string }>; affected?: { waiting: number; drawn: unknown[] } };
+    const view = (await (await asha('/review/person/material?name=resume.txt', { method: 'PUT', raw: Buffer.from('Experience\nWrote the on-call guide the whole team uses\nRan the support desk for two years') })).json()) as View;
+    const line = view.facts.find((f) => f.text.startsWith('Wrote the on-call'))?.id as string;
+    const dir = join(s.root, 'brands', 'person-asha');
+    const caption = 'I wrote the guide.';
+    writeFileSync(join(dir, 'week-01.json'), JSON.stringify({ brand: 'person-asha', posts: [{ id: 'person-01-1', date: '2026-12-28T10:00:00+05:30', headline: 'The guide we all use', caption, hashtags: [], factIds: [line], variants: { linkedin: { caption, hashtags: [] } } }] }));
+    new CopyStage(dir, 'person-asha').open('week-01.json', [{ postId: 'person-01-1', date: '2026-12-28', headline: 'The guide we all use', caption, captions: { linkedin: { text: caption } } }]);
+    const edit = (text: string): Promise<Response> => asha('/review/copy/person-asha/week-01.json/person-01-1/edit', { method: 'PUT', body: { caption: text, network: 'linkedin' } });
+    const own = await edit('I rewrote the guide 3 times.');
+    assert.equal(own.status, 200, JSON.stringify(await own.clone().json()));
+    const banned = await edit('It changed my salary.');
+    assert.ok(banned.status >= 400);
+    assert.match(JSON.stringify(await banned.json()), /never to mention/);
+    const same = (await (await asha('/review/person/facts', { body: { factId: view.facts.find((f) => f.id !== line)?.id, decision: 'remove' } })).json()) as View;
+    assert.equal(same.affected, undefined);
+    const changed = (await (await asha('/review/person/facts', { body: { factId: line, decision: 'edit', text: 'Wrote half of the on-call guide' } })).json()) as View;
+    assert.deepEqual(changed.affected, { waiting: 1, drawn: [] });
+    assert.equal((await edit('I wrote half of it, over 2 weeks.')).status, 200);
+    const avoided = (await (await asha('/review/person', { body: { ...profile, avoid: ['salary', 'weeks'], consent: true } })).json()) as View;
+    assert.deepEqual(avoided.affected, { waiting: 1, drawn: [] });
+  } finally { await s.done(); }
+});
+
+type Stories = { state: string; canFind: boolean; questions: Array<{ factId: string; line: string; question: string; answer: string; written: boolean }> };
+
+test('the person is asked one question about each line, and their answers start the posts', async () => {
+  const s = await start();
+  try {
+    const asha = s.as('person-asha');
+    assert.equal((await asha('/review/person/questions', { body: {} })).status, 404, 'not before the setup');
+    await asha('/review/person', { body: { ...profile, consent: true } });
+    const stories = async (): Promise<Stories> => ((await (await asha('/review/person')).json()) as { stories: Stories }).stories;
+    const early = await asha('/review/person/questions', { body: {} });
+    assert.match(((await early.json()) as { error: string }).error, /resume|few lines/, 'nothing is paid for when there is no line to ask about');
+    const up = (await (await asha('/review/person/material?name=resume.txt', { method: 'PUT', raw: Buffer.from('Experience\nWrote the on-call guide the whole team uses\nRan the support desk for two years') })).json()) as { facts: Array<{ id: string; text: string }> };
+    const [guide, desk] = ['Wrote the on-call', 'Ran the support'].map((start) => up.facts.find((f) => f.text.startsWith(start)) as { id: string; text: string });
+    assert.deepEqual(await stories(), { state: 'none', canFind: true, questions: [] });
+    assert.equal((await asha('/review/person/questions', { body: {} })).status, 202);
+    assert.equal((await stories()).state, 'finding');
+    assert.equal((await asha('/review/person/questions', { body: {} })).status, 200, 'the one running is shown again');
+    s.jobs.update(s.jobs.list({ brand: 'person-asha' }).find((j) => j.kind === 'questions')?.id as string, { state: 'succeeded' });
+    const dir = join(s.root, 'brands', 'person-asha');
+    writeFileSync(join(dir, 'questions.json'), JSON.stringify({ version: 1, at: '2026-12-21T06:00:00Z', questions: [{ factId: guide?.id, line: guide?.text, question: 'What went wrong before the guide?' }, { factId: desk?.id, line: desk?.text, question: 'Who called most often?' }] }));
+    assert.deepEqual([(await stories()).state, (await stories()).questions.map((q) => [q.question, q.answer, q.written])], ['ready', [['What went wrong before the guide?', '', false], ['Who called most often?', '', false]]]);
+
+    const tell = (body: Record<string, unknown>): Promise<Response> => asha('/review/person/stories', { body });
+    const text = 'Someone called me at 3 at night because only I knew how to restart it. I wrote the steps down the next morning.';
+    assert.equal((await tell({ answers: [] })).status, 400);
+    assert.equal((await tell({ answers: [{ factId: 'nope', text }] })).status, 400);
+    assert.match(((await (await tell({ answers: [{ factId: guide?.id, text }, { factId: desk?.id, text: 'A lot.' }] })).json()) as { error: string }).error, /little more/);
+    assert.equal(s.jobs.list({ brand: 'person-asha' }).filter((j) => j.kind === 'person').length, 0, 'all of it or nothing');
+    assert.equal((await stories()).questions[0]?.answer, '');
+    const made = await tell({ answers: [{ factId: guide?.id, text }], startDate: '2026-12-28' });
+    assert.equal(made.status, 202, JSON.stringify(await made.clone().json()));
+    const { job } = (await made.json()) as { job: { kind: string; days: number; startDate: string } };
+    assert.deepEqual([job.kind, job.days, job.startDate], ['person', 1, '2026-12-28'], 'one post for each answer');
+    assert.equal((await stories()).questions[0]?.answer, text);
+    assert.match(((await (await tell({ answers: [{ factId: desk?.id, text }] })).json()) as { error: string }).error, /still being written/);
+    // A line the person takes away is not asked about any more.
+    await asha('/review/person/facts', { body: { factId: desk?.id, decision: 'remove' } });
+    assert.deepEqual((await stories()).questions.map((q) => q.factId), [guide?.id]);
+  } finally { await s.done(); }
+});
+
+test('a person puts their own photo on a post: it waits for approval again, can be chosen twice, and is refused once approved or for a business', async () => {
+  const s = await start();
+  try {
+    const asha = s.as('person-asha');
+    await asha('/review/person', { body: { ...profile, consent: true } });
+    const dir = join(s.root, 'brands', 'person-asha');
+    const drawn = join(s.root, 'drawn.jpg');
+    writeFileSync(drawn, photoJpeg(1080, 1080));
+    const add = (brand: string, createdBy?: string): string => new ReviewStore(join(s.root, 'brands', brand), brand).addVersion({ postId: 'person-01-1', planFile: 'week-01.json', network: 'linkedin', width: 1080, height: 1080, headline: 'H', caption: 'My words', ctaUrl: 'https://person.invalid', factIds: [], evidence: [], imagePath: drawn, validation: { accepted: true, readings: 1, defects: [], reportFile: 'x' }, attempts: 1, costUsd: 0, ...(createdBy ? { createdBy, again: true } : {}) }).versionId;
+    const first = add('person-asha');
+    const put = (id: string, raw: Buffer): Promise<Response> => asha(`/review/posts/${id}/photo`, { method: 'PUT', raw });
+    const refused = await put(first, Buffer.from('not a photo'));
+    assert.equal(refused.status, 400);
+    assert.match(((await refused.json()) as { error: string }).error, /could not be read/);
+    const mine = photoJpeg(1200, 900, 'Exif GPS here');
+    const made = await put(first, mine);
+    assert.equal(made.status, 200, JSON.stringify(await made.clone().json()));
+    const { version } = (await made.json()) as { version: { versionId: string; status: string; caption: string } };
+    assert.deepEqual([version.status, version.caption], ['pending', 'My words']);
+    const shown = Buffer.from(await (await asha(`/review/posts/${version.versionId}/image`)).arrayBuffer());
+    assert.deepEqual(shown, photoJpeg(1200, 900), 'what the photo says about the place is gone');
+    assert.equal((await put(first, mine)).status, 409, 'the older picture is no longer the one to change');
+    const redrawn = add('person-asha', 'engine');
+    const again = ((await (await put(redrawn, mine)).json()) as { version: { versionId: string; status: string } }).version;
+    assert.equal(again.status, 'pending', 'the same photo can come back after a drawing');
+    assert.equal((await asha(`/review/posts/${again.versionId}/approve`, { body: {} })).status, 200);
+    assert.equal((await put(again.versionId, photoJpeg(1000, 1000))).status, 409);
+    assert.equal((await s.as('person-other')(`/review/posts/${again.versionId}/photo`, { method: 'PUT', raw: mine })).status, 404);
+    rmSync(join(dir, 'person.json'));
+    assert.equal((await put(add('person-asha', 'engine'), mine)).status, 409, 'a business keeps its posters');
   } finally { await s.done(); }
 });

@@ -2,7 +2,7 @@
  * How many brands (workspaces) one product customer may have under one login: a number up to the ceiling, or no limit.
  * The default and a per-customer value live in one small record in the store, with a log of every change.
  */
-import { groupOf, type AddedClient, type ClientsFile } from './clients.js';
+import { groupOf, MAX_NAME_LENGTH, type AddedClient, type ClientsFile } from './clients.js';
 import { EditError } from './overrides.js';
 
 /** The highest number of brands that can be set; above it there is only "no limit". */
@@ -28,10 +28,12 @@ export interface BrandSettings {
   defaultBrands: number;
   /** Per customer, by "<product>:<group>". */
   groups: Record<string, number>;
+  /** The customer's own (business) name as their product gave it, by "<product>:<group>". Only for the staff screen; a brand's name is its workspace's. */
+  names: Record<string, string>;
   log: BrandChange[];
 }
 
-export const NO_BRAND_SETTINGS: BrandSettings = { defaultBrands: DEFAULT_BRANDS, groups: {}, log: [] };
+export const NO_BRAND_SETTINGS: BrandSettings = { defaultBrands: DEFAULT_BRANDS, groups: {}, names: {}, log: [] };
 
 const isCount = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && ((value >= 1 && value <= BRANDS_CEILING) || value === UNLIMITED_BRANDS);
 const COUNT_WORDS = `a whole number from 1 to ${BRANDS_CEILING}, or ${UNLIMITED_BRANDS} for no limit`;
@@ -50,9 +52,11 @@ export function parseBrandSettings(raw: unknown): BrandSettings {
   const groups = r['groups'] ?? {};
   if (typeof groups !== 'object' || groups === null || Array.isArray(groups)) throw new Error('brands.json groups must be an object');
   for (const [key, value] of Object.entries(groups)) if (!isCount(value)) throw new Error(`brands.json groups["${key}"] must be ${COUNT_WORDS}`);
+  // A name is only a label, so an odd one is left out and never stops the limits from being read.
+  const names = typeof r['names'] === 'object' && r['names'] !== null ? Object.entries(r['names']).filter((e): e is [string, string] => typeof e[1] === 'string' && e[1] !== '') : [];
   const log = r['log'] ?? [];
   if (!Array.isArray(log)) throw new Error('brands.json log must be a list');
-  return { defaultBrands, groups: { ...(groups as Record<string, number>) }, log: log.filter((e): e is BrandChange => typeof e === 'object' && e !== null && typeof (e as BrandChange).at === 'string').slice(-MAX_LOG) };
+  return { defaultBrands, groups: { ...(groups as Record<string, number>) }, names: Object.fromEntries(names), log: log.filter((e): e is BrandChange => typeof e === 'object' && e !== null && typeof (e as BrandChange).at === 'string').slice(-MAX_LOG) };
 }
 
 export const groupKey = (product: string, group: string): string => `${product}:${group}`;
@@ -68,8 +72,8 @@ export interface BrandsFeed {
   ceiling: number;
   /** The value that means no limit. */
   unlimited: number;
-  /** One entry per customer of a product, with how many brands they may have and have. */
-  customers: Array<{ product: string; group: string; name: string; brandsAllowed: number; brandsUsed: number; brandsTotal: number; custom: boolean }>;
+  /** One entry per customer of a product: their business name (the first brand's until the product has given it), their brands oldest first, and how many they may have and have. */
+  customers: Array<{ product: string; group: string; name: string; brands: Array<{ name: string; archived: boolean }>; brandsAllowed: number; brandsUsed: number; brandsTotal: number; custom: boolean }>;
   /** The latest changes, newest first. */
   log: BrandChange[];
 }
@@ -84,10 +88,12 @@ export function brandsFeed(settings: BrandSettings, clients: ClientsFile): Brand
     groups.set(key, [...(groups.get(key) ?? []), c]);
   }
   const customers = [...groups.entries()].map(([key, members]) => {
-    const first = [...members].sort((a, b) => a.createdAt.localeCompare(b.createdAt))[0] as AddedClient;
+    const oldestFirst = [...members].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    const first = oldestFirst[0] as AddedClient;
     const product = first.product as string;
     const group = groupOf(first) as string;
-    return { product, group, name: first.name ?? first.brand, brandsAllowed: brandsAllowed(settings, product, group), brandsUsed: brandsUsed(members), brandsTotal: members.length, custom: settings.groups[key] !== undefined };
+    const brands = oldestFirst.map((c) => ({ name: c.name ?? c.brand, archived: c.archived === true }));
+    return { product, group, name: settings.names[key] ?? first.name ?? first.brand, brands, brandsAllowed: brandsAllowed(settings, product, group), brandsUsed: brandsUsed(members), brandsTotal: members.length, custom: settings.groups[key] !== undefined };
   });
   return { defaultBrands: settings.defaultBrands, ceiling: BRANDS_CEILING, unlimited: UNLIMITED_BRANDS, customers: customers.sort((a, b) => a.name.localeCompare(b.name)), log: [...settings.log].reverse().slice(0, 20) };
 }
@@ -127,4 +133,12 @@ export function withGroupBrands(settings: BrandSettings, product: string, group:
   if (value === old) return settings;
   const { [key]: _gone, ...rest } = settings.groups;
   return { ...settings, groups: value === null ? rest : { ...rest, [key]: value }, log: logged(settings, { at: new Date(now).toISOString(), by, what: key, old, new: value }) };
+}
+
+/** The settings with a customer's own name kept, trimmed and cut like a brand's. The same settings come back when it is the name already kept. */
+export function withCustomerName(settings: BrandSettings, product: string, group: string, name: unknown): BrandSettings {
+  const shown = typeof name === 'string' ? name.trim().slice(0, MAX_NAME_LENGTH) : '';
+  if (shown === '') throw new EditError('customerName must be some text', 400, 'INVALID_REQUEST');
+  const key = groupKey(product, group);
+  return settings.names[key] === shown ? settings : { ...settings, names: { ...settings.names, [key]: shown } };
 }

@@ -5,11 +5,12 @@
  * POST /api/v1/workspaces                 {"externalId": "<your id for the brand>", "name": "Shop name", "group"?: "<your id for the customer who owns several brands>"}
  *                                         creates the workspace, or returns the existing one (safe to repeat). Without a group the workspace is its own customer.
  * PATCH /api/v1/workspaces               {"externalId", "name"}  changes the name that is shown (screens and staff dashboard only: posters and captions are not touched); answers {"workspace"}
- * GET  /api/v1/workspaces?group=...       the customer's workspaces: {"workspaces": [{id, externalId, name, website, archived}], "brandsAllowed", "brandsUnlimited", "brandsUsed", "ceiling"}
+ * PATCH /api/v1/workspaces               {"group", "customerName"}  keeps the customer's own (business) name for the staff dashboard; answers {"customerName"}
+ * GET  /api/v1/workspaces?group=...       the customer's workspaces: {"workspaces": [{id, externalId, name, website, archived}], "customerName", "brandsAllowed", "brandsUnlimited", "brandsUsed", "ceiling"}
  * GET  /api/v1/workspaces?externalId=...  the workspace and its connected channels (never their tokens)
  */
 import { channelLabel, channelsFor, type Channel } from '../../lib/channels.js';
-import { assertRoomForBrand, brandsAllowed, brandsUsed, BRANDS_CEILING, isUnlimited, type BrandSettings } from '../../lib/brands.js';
+import { assertRoomForBrand, brandsAllowed, brandsUsed, BRANDS_CEILING, groupKey, isUnlimited, withCustomerName, type BrandSettings } from '../../lib/brands.js';
 import { ensureWorkspace, findWorkspace, groupOf, isExternalId, setWorkspaceName, workspacesInGroup, type AddedClient, type ClientsFile } from '../../lib/clients.js';
 import { apiError, errorResponse } from '../../lib/api-error.js';
 import { json } from '../../lib/http.js';
@@ -25,7 +26,7 @@ import type { ScheduledPost } from '../../lib/schedule.js';
 import { productOf } from '../../lib/product-request.js';
 import { billingView, planNotices } from '../../lib/billing.js';
 import { brandIsPaused, isPaused, type PauseFile } from '../../lib/pauses.js';
-import { loadBrandSettings, loadChannels, loadClients, loadManual, loadOverrides, loadPauses, saveClients, storeConfigured } from '../../lib/store.js';
+import { loadBrandSettings, loadChannels, loadClients, loadManual, loadOverrides, loadPauses, saveBrandSettings, saveClients, storeConfigured } from '../../lib/store.js';
 
 const MAX_BODY_BYTES = 2 * 1024;
 
@@ -114,6 +115,7 @@ export async function PATCH(request: Request): Promise<Response> {
   if (Number(request.headers.get('content-length') ?? 0) > MAX_BODY_BYTES) return apiError(413, 'REQUEST_TOO_LARGE', 'request too large');
   const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
   if (typeof body !== 'object' || body === null) return apiError(400, 'INVALID_REQUEST', 'send JSON');
+  if (body['externalId'] === undefined && body['group'] !== undefined) return await nameCustomer(product.id, body['group'], body['customerName']);
   if (!isExternalId(body['externalId'])) return apiError(400, 'INVALID_EXTERNAL_ID', 'externalId is required');
 
   try {
@@ -151,6 +153,20 @@ export async function PATCH(request: Request): Promise<Response> {
   }
 }
 
+/** Keeps one customer's own name. Only a customer of this product, with at least one workspace, can be named. */
+async function nameCustomer(productId: string, group: unknown, name: unknown): Promise<Response> {
+  if (!isExternalId(group)) return apiError(400, 'INVALID_GROUP', 'group must be 1-64 letters, digits or . _ : -');
+  try {
+    const [{ file }, { settings, etag }] = await Promise.all([loadClients(), loadBrandSettings()]);
+    if (workspacesInGroup(file, productId, group).length === 0) return apiError(404, 'WORKSPACE_NOT_FOUND', 'no such customer');
+    const named = withCustomerName(settings, productId, group, name);
+    if (named !== settings) await saveBrandSettings(named, etag);
+    return json(200, { customerName: named.names[groupKey(productId, group)] });
+  } catch (error) {
+    return errorResponse(error, 'name the customer');
+  }
+}
+
 /** One customer's workspaces (only this product's, only those stored under this group) with how many brands are allowed and in use. */
 async function groupRead(productId: string, group: string | null): Promise<Response> {
   if (!isExternalId(group)) return apiError(400, 'INVALID_GROUP', 'group must be 1-64 letters, digits or . _ : -');
@@ -160,6 +176,8 @@ async function groupRead(productId: string, group: string | null): Promise<Respo
     const allowed = brandsAllowed(settings, productId, group);
     return json(200, {
       workspaces: members.map((w) => ({ id: w.brand, externalId: w.externalId ?? null, name: w.name ?? null, website: w.website ?? null, archived: w.archived === true })),
+      // What the staff dashboard calls the customer, or null until the product has said.
+      customerName: settings.names[groupKey(productId, group)] ?? null,
       brandsAllowed: allowed,
       brandsUnlimited: isUnlimited(allowed),
       brandsUsed: brandsUsed(members),

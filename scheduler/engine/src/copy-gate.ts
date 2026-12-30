@@ -146,12 +146,16 @@ function offeredBy(text: string, config: ClaimConfig, ctaTimeWords: readonly str
   return { text: normalizeForQuote(spelled), numbers: facts.numbers, prices: facts.prices, periods: facts.periods, qualifiers: facts.qualifiers, units: facts.units, words };
 }
 
+/** Short forms of the units of time, as they are stemmed, so "5 mins" and "5 minutes" are the same. */
+const SAME_UNIT: Readonly<Record<string, string>> = { min: 'minut', minute: 'minut', sec: 'second', hr: 'hour', yr: 'year', wk: 'week' };
+const unitOf = (stemmed: string): string => SAME_UNIT[stemmed] ?? stemmed;
+
 /** The unit may stand a word or two after the number in the evidence ("25 supported integrations"). */
 function hasUnit(offered: Offered, number: string, unit: string): boolean {
-  if (offered.units.some(([n, u]) => n === number && u === unit)) return true;
+  if (offered.units.some(([n, u]) => n === number && unitOf(u) === unitOf(unit))) return true;
   const words = offered.text.split(/\s+/);
   const at = words.findIndex((w) => extractFacts(w).numbers.includes(number));
-  return at >= 0 && words.slice(at + 1, at + 4).some((w) => stem(w.replace(/[^\p{L}]/gu, '')) === unit);
+  return at >= 0 && words.slice(at + 1, at + 4).some((w) => unitOf(stem(w.replace(/[^\p{L}]/gu, ''))) === unitOf(unit));
 }
 
 interface Fact {

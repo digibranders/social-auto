@@ -10,7 +10,8 @@ const ONLY_TAGS = /^(?:#[^\s#]+\s*)+$/;
 
 /** A caption's own words and the hashtags that close it: trailing paragraphs made only of #tags are the hashtags, everything before them the words. */
 export function splitTrailingHashtags(text: string): { body: string; hashtags: string[] } {
-  const paragraphs = text.trim().split(/\n{2,}/);
+  // A browser form sends line breaks as \r\n: read as they are, no blank line would be found and the hashtags would stay in the words.
+  const paragraphs = text.replace(/\r\n?/g, '\n').trim().split(/\n{2,}/);
   const tags: string[] = [];
   while (paragraphs.length > 1 && ONLY_TAGS.test((paragraphs.at(-1) as string).trim())) tags.unshift(...(paragraphs.pop() as string).trim().split(/\s+/));
   return { body: paragraphs.join('\n\n').trim(), hashtags: tags };

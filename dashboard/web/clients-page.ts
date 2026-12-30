@@ -102,6 +102,9 @@ function countSelect(label: string, brands: BrandsStatus, value: number): HTMLSe
   return h('select', { class: 'text-input limit-select', 'aria-label': label }, ...brandCounts(brands, value).map((n) => h('option', { value: String(n), ...(n === value ? { selected: 'selected' } : {}) }, brandCountLabel(n, brands)))) as HTMLSelectElement;
 }
 
+/** A customer's brands on one line, so two customers with a similar name can be told apart. */
+const brandNames = (list: BrandsStatus['customers'][number]['brands']): string => list.map((b) => (b.archived ? `${b.name} (put away)` : b.name)).join(', ');
+
 const logWhat = (what: string, customers: BrandsStatus['customers']): string => {
   if (what === 'default') return 'the default';
   const found = customers.find((c) => `${c.product}:${c.group}` === what);
@@ -144,6 +147,7 @@ export function brandsPanel(ctx: ClientsContext): HTMLElement | null {
       'li',
       { class: 'brands-row' },
       h('span', {}, h('strong', {}, customer.name), ` (${customer.product}) uses ${customer.brandsUsed} of ${brandCountLabel(customer.brandsAllowed, brands).toLowerCase()}${customer.brandsTotal > customer.brandsUsed ? `, ${customer.brandsTotal - customer.brandsUsed} put away` : ''}${customer.custom ? '' : ' (the default)'} `),
+      customer.brands.length > 0 ? h('div', { class: 'muted' }, brandNames(customer.brands)) : null,
       select,
       button('Save', 'btn', () => run(Number(select.value))),
       customer.custom ? button('Use the default', 'btn btn-quiet', () => run(null)) : null,

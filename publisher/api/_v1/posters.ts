@@ -12,6 +12,9 @@
  * POST /api/v1/posters   {"externalId", "action": "redraw", "id"}   draws one more picture for that network of the post, once per poster; 202 {"job", "created"}
  * POST /api/v1/posters   {"externalId", "action": "approve-topic", "batchId", "postId"}   approves every network's waiting picture of one topic: {"decisions": [...]}
  *
+ * PUT  /api/v1/posters/photo?externalId=...&id=...   a personal brand only: the person's own photo as the request body (JPEG, upright, 5 MB at most, at least 400 pixels each way) in place
+ *                        of that picture. A new waiting version with the same words; where and when it was taken is removed. An approved picture is withdrawn first. Answers {"poster"}.
+ *
  * `X-Social-Actor` names the customer's person and is required to decide. Repeating a decision gives the same answer.
  */
 import { actorOf, engineActor } from '../../lib/actor.js';
@@ -23,6 +26,7 @@ import { loadChannels, loadOverrides, loadPosted } from '../../lib/store.js';
 import { archivedAnswer, engineFor, workspaceFor } from '../../lib/product-workspace.js';
 
 const MAX_BODY_BYTES = 4 * 1024;
+const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
 const ACTIONS = ['approve', 'reject', 'withdraw', 'approve-topic', 'redraw', 'change-words'] as const;
 const MAX_CAPTION_LENGTH = 3000;
 /** The same per-customer cap on buying pictures as asking for a draw (see batches.ts), since a redraw buys one too. */
@@ -187,5 +191,27 @@ export async function POST(request: Request): Promise<Response> {
     return json(200, { decision: { ...(await engine.rejectPoster(version, body['reason'] as RejectionReason, comment, by)) } });
   } catch (error) {
     return errorResponse(error, 'record the decision');
+  }
+}
+
+/** The person's own photo in place of one picture. */
+export async function PHOTO(request: Request): Promise<Response> {
+  const params = new URL(request.url).searchParams;
+  if (Number(request.headers.get('content-length') ?? 0) > MAX_PHOTO_BYTES) return apiError(413, 'REQUEST_TOO_LARGE', 'the photo is larger than 5 MB');
+  const found = await workspaceFor(request, params.get('externalId'));
+  if (found instanceof Response) return found;
+  const away = archivedAnswer(found.workspace);
+  if (away) return away;
+  const id = params.get('id');
+  if (id === null) return apiError(400, 'INVALID_REQUEST', 'id is required');
+  const bytes = new Uint8Array(await request.arrayBuffer());
+  if (bytes.byteLength === 0) return apiError(400, 'INVALID_REQUEST', 'the photo is empty');
+  if (bytes.byteLength > MAX_PHOTO_BYTES) return apiError(413, 'REQUEST_TOO_LARGE', 'the photo is larger than 5 MB');
+  try {
+    const engine = engineFor(found.product.id, found.workspace.brand);
+    if (engine instanceof Response) return engine;
+    return json(200, { poster: { ...(await engine.usePosterPhoto(id, bytes, engineActor(found.product.id, actorOf(request)))) } });
+  } catch (error) {
+    return errorResponse(error, 'use your photo');
   }
 }

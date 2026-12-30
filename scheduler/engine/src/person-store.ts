@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFile
 import { join } from 'node:path';
 import type { EvidenceFact } from './evidence.ts';
 import { cleanMaterial, factsOfMaterial, type DroppedLine, type PersonLine, type Section } from './person-material.ts';
-import type { PersonProfile } from './person-writer.ts';
+import { PILLARS, type PersonProfile, type Pillar } from './person-writer.ts';
 
 export const PERSON_FILE = 'person.json';
 
@@ -20,6 +20,10 @@ export interface PersonRecord {
   aboutLines?: PersonLine[];
   /** Lines the person added to a section one by one; kept apart so neither a new resume nor a change to their details removes them. */
   addedLines?: PersonLine[];
+  /** What the person said about a topic of the week, one per topic, in their own words. */
+  views?: PersonTopicView[];
+  /** What the person answered when asked about one of their own lines, one per line, in their own words. */
+  stories?: PersonStory[];
   /** Lines left out (only the reasons are shown to the person; the text of private lines is not kept). */
   dropped: Array<{ reason: DroppedLine['reason'] }>;
   /** Fact ids the person confirmed (needed for an award, a result or a count) and ids they removed. */
@@ -27,16 +31,21 @@ export interface PersonRecord {
   removed: string[];
   /** Lines edited after a post was written about them, so the corrected words are not offered as something new to write. */
   spent?: string[];
+  /** What each edited line became (its id to the ids of the new words), so a post written from the first words is still found when the line changes again. */
+  became?: Record<string, string[]>;
   at: string;
 }
+
+export interface PersonTopicView { ideaId: string; topic: string; text: string }
+export interface PersonStory { factId: string; line: string; question: string; text: string }
 
 const PRIVATE_REASONS: ReadonlySet<DroppedLine['reason']> = new Set(['contact', 'private_section', 'personal_detail', 'link']);
 
 /** Every line the facts are made from: the resume's and the person's own typed ones. */
-export const allLines = (record: Pick<PersonRecord, 'lines' | 'aboutLines' | 'addedLines'>): PersonLine[] => {
+export const allLines = (record: Pick<PersonRecord, 'lines' | 'aboutLines' | 'addedLines' | 'views' | 'stories'>): PersonLine[] => {
   // The same words given twice are one line; the first one stands.
   const seen = new Set<string>();
-  return [...record.lines, ...(record.aboutLines ?? []), ...(record.addedLines ?? [])].filter((l) => {
+  return [...record.lines, ...(record.aboutLines ?? []), ...(record.addedLines ?? []), ...(record.views ?? []).map((v): PersonLine => ({ section: 'views', text: v.text })), ...(record.stories ?? []).map((s): PersonLine => ({ section: 'stories', text: s.text }))].filter((l) => {
     const key = l.text.toLowerCase();
     if (seen.has(key)) return false;
     seen.add(key);
@@ -108,10 +117,13 @@ export function savePerson(brandDir: string, input: { id: string; profile: Perso
     lines: resume?.lines ?? previous?.lines ?? [],
     aboutLines: about?.lines ?? previous?.aboutLines ?? [],
     ...(previous?.addedLines ? { addedLines: previous.addedLines } : {}),
+    ...(previous?.views ? { views: previous.views } : {}),
+    ...(previous?.stories ? { stories: previous.stories } : {}),
     dropped: resume || about ? [...(resume ? reasonsOf(resume.dropped) : []), ...(about ? reasonsOf(about.dropped) : [])] : previous?.dropped ?? [],
     confirmed: previous?.confirmed ?? [],
     removed: previous?.removed ?? [],
     ...(previous?.spent ? { spent: previous.spent } : {}),
+    ...(previous?.became ? { became: previous.became } : {}),
     at,
   };
   write(brandDir, record);
@@ -145,9 +157,9 @@ export function decideFact(brandDir: string, factId: string, decision: 'confirm'
 export const MAX_LINE_CHARS = 300;
 
 /** A line the person typed themself, tidied; private details, links, and a line too short to write from are refused in plain words. */
-function ownWords(text: string): string {
+function ownWords(text: string, max = MAX_LINE_CHARS): string {
   const words = text.replace(/\s+/g, ' ').trim();
-  if (words.length > MAX_LINE_CHARS) throw new PersonSetupError(`Keep the line under ${MAX_LINE_CHARS} characters.`);
+  if (words.length > max) throw new PersonSetupError(`Keep the line under ${max} characters.`);
   const cleaned = cleanMaterial(words);
   if (cleaned.dropped.some((d) => PRIVATE_REASONS.has(d.reason))) throw new PersonSetupError('Leave out contact details, links and other personal details.');
   if (cleaned.lines.length === 0) throw new PersonSetupError('Write a few more words, so there is something to write from.');
@@ -197,7 +209,9 @@ export function editFact(brandDir: string, factId: string, text: string): Person
     done = true;
     return { ...l, text: l.text.replace(old.text, () => wanted) };
   });
-  const changed = { lines: swap(record.lines), aboutLines: swap(record.aboutLines ?? []), addedLines: swap(record.addedLines ?? []) };
+  const swapViews = (views: readonly PersonTopicView[]): PersonTopicView[] => views.map((v) => ({ ...v, text: swap([{ section: 'views', text: v.text }])[0]?.text ?? v.text }));
+  const swapStories = (stories: readonly PersonStory[]): PersonStory[] => stories.map((s) => ({ ...s, text: swap([{ section: 'stories', text: s.text }])[0]?.text ?? s.text }));
+  const changed = { lines: swap(record.lines), aboutLines: swap(record.aboutLines ?? []), addedLines: swap(record.addedLines ?? []), views: swapViews(record.views ?? []), stories: swapStories(record.stories ?? []) };
   if (!done) throw new PersonSetupError('that line could not be changed: change it in your details instead');
   const known = new Set(before.map((f) => f.id));
   const fresh = factsOfMaterial(record.id, allLines(changed), record.at).map((f) => f.id).filter((id) => !known.has(id));
@@ -207,6 +221,89 @@ export function editFact(brandDir: string, factId: string, text: string): Person
     ...changed,
     confirmed: [...new Set([...record.confirmed.filter((id) => id !== factId), ...fresh])],
     ...(used ? { spent: [...new Set([...(record.spent ?? []), ...fresh])] } : {}),
+    ...(fresh.length > 0 ? { became: { ...record.became, [factId]: [...new Set([...(record.became?.[factId] ?? []), ...fresh])] } } : {}),
+  };
+  write(brandDir, next);
+  return next;
+}
+
+export const MAX_VIEW_CHARS = 600;
+const MIN_VIEW_WORDS = 8;
+/** The most views kept; the oldest go first, and what was written from them stays in the batches. */
+const MAX_VIEWS = 100;
+
+/** The facts one topic's view is made of (a view of several sentences is several facts), as the person has decided about them. */
+export function viewFacts(record: PersonRecord, ideaId: string): EvidenceFact[] {
+  const view = record.views?.find((v) => v.ideaId === ideaId);
+  if (view === undefined) return [];
+  const own = new Set(factsOfMaterial(record.id, [{ section: 'views', text: view.text }], record.at).map((f) => f.id));
+  return personFacts(record).filter((f) => own.has(f.id));
+}
+
+/** Whether a post was already written from the view of this topic. */
+export const viewIsWritten = (brandDir: string, record: PersonRecord, ideaId: string): boolean => {
+  const { factIds } = writtenSoFar(brandDir);
+  return viewFacts(record, ideaId).some((f) => factIds.has(f.id));
+};
+
+/** Keeps what the person says about a topic, in their own words, ready to be written about. They can say it again in other words until a post was written from it. */
+export function saveView(brandDir: string, idea: { id: string; topic: string }, text: string): PersonRecord {
+  const record = readPerson(brandDir);
+  if (record === null) throw new PersonSetupError('there is no personal brand set up here');
+  if (viewIsWritten(brandDir, record, idea.id)) throw new PersonSetupError('You already have a post on this topic.');
+  const words = ownWords(text, MAX_VIEW_CHARS);
+  if (words.split(/\s+/).length < MIN_VIEW_WORDS) throw new PersonSetupError('Write a little more: what do you think, or what have you seen yourself?');
+  const next: PersonRecord = { ...record, views: [...(record.views ?? []).filter((v) => v.ideaId !== idea.id), { ideaId: idea.id, topic: idea.topic, text: words }].slice(-MAX_VIEWS) };
+  const own = new Set(factsOfMaterial(record.id, [{ section: 'views', text: words }], record.at).map((f) => f.id));
+  if (own.size === 0) throw new PersonSetupError('Write a little more: what do you think, or what have you seen yourself?');
+  const saved: PersonRecord = { ...next, confirmed: [...new Set([...next.confirmed, ...own])], removed: next.removed.filter((id) => !own.has(id)) };
+  write(brandDir, saved);
+  return saved;
+}
+
+export const MAX_STORY_CHARS = 1200;
+const MIN_STORY_WORDS = 12;
+const TELL_MORE = 'Write a little more: what happened, in two or three sentences?';
+const MAX_STORIES = 100;
+
+const storyIds = (record: PersonRecord, text: string): Set<string> => new Set(factsOfMaterial(record.id, [{ section: 'stories', text }], record.at).map((f) => f.id));
+
+/** The facts one answer is made of, as the person has decided about them. */
+export function storyFacts(record: PersonRecord, story: PersonStory): EvidenceFact[] {
+  const own = storyIds(record, story.text);
+  return personFacts(record).filter((f) => own.has(f.id));
+}
+
+/** The answers no post was written from yet. One whose words the person has since removed is not written about. */
+export function unwrittenStories(brandDir: string, record: PersonRecord): PersonStory[] {
+  const { factIds } = writtenSoFar(brandDir);
+  return (record.stories ?? []).filter((story) => {
+    const facts = storyFacts(record, story);
+    return facts.length === storyIds(record, story.text).size && facts.length > 0 && !facts.some((f) => factIds.has(f.id));
+  });
+}
+
+/** Keeps what the person answered, all of it or nothing. An answer can be given again in other words until a post was written from it. */
+export function saveStories(brandDir: string, answers: readonly PersonStory[]): PersonRecord {
+  const record = readPerson(brandDir);
+  if (record === null) throw new PersonSetupError('there is no personal brand set up here');
+  const { factIds } = writtenSoFar(brandDir);
+  const said = answers.map((answer) => {
+    if (factIds.has(answer.factId)) throw new PersonSetupError('You already have a post about one of these lines.');
+    const raw = answer.text.trim();
+    if (raw.split(/\s+/).length < MIN_STORY_WORDS) throw new PersonSetupError(TELL_MORE);
+    if (raw.length > MAX_STORY_CHARS) throw new PersonSetupError(`Keep each answer under ${MAX_STORY_CHARS} characters.`);
+    const text = ownWords(raw, MAX_STORY_CHARS);
+    if (storyIds(record, text).size === 0) throw new PersonSetupError(TELL_MORE);
+    return { ...answer, text };
+  });
+  const again = new Set(said.map((s) => s.factId));
+  const own = new Set(said.flatMap((s) => [...storyIds(record, s.text)]));
+  const next: PersonRecord = {
+    ...record,
+    stories: [...(record.stories ?? []).filter((s) => !again.has(s.factId)), ...said].slice(-MAX_STORIES),
+    confirmed: [...new Set([...record.confirmed, ...own])],
+    removed: record.removed.filter((id) => !own.has(id)),
   };
   write(brandDir, next);
   return next;
@@ -279,14 +376,19 @@ export function personView(record: PersonRecord): { profile: PersonProfile; abou
   return { profile: record.profile, about: (record.aboutLines ?? []).map((l) => l.text).join('\n'), hasMaterial: allLines(record).length > 0, facts, leftOut };
 }
 
-/** What this person's written batches already used: the facts their posts were about, and the last day a post is planned for. A batch that cannot be read is skipped. */
-export function writtenSoFar(brandDir: string): { factIds: Set<string>; lastDay: string | null } {
+/** What this person's written batches already used: the facts their posts were about, the last day a post is planned for, and the kind of the last post in the turn of kinds. A batch that cannot be read is skipped. */
+export function writtenSoFar(brandDir: string): { factIds: Set<string>; lastDay: string | null; lastPillar: Pillar | null } {
   const factIds = new Set<string>(readPerson(brandDir)?.spent ?? []);
   let lastDay: string | null = null;
-  for (const name of existsSync(brandDir) ? readdirSync(brandDir).filter((n) => /^week-\d{2,4}\.json$/.test(n)) : []) {
+  let lastPillar: Pillar | null = null;
+  const batches = existsSync(brandDir) ? readdirSync(brandDir).filter((n) => /^week-\d{2,4}\.json$/.test(n)).sort((a, b) => Number(a.slice(5, -5)) - Number(b.slice(5, -5))) : [];
+  for (const name of batches) {
     try {
-      const plan = JSON.parse(readFileSync(join(brandDir, name), 'utf8')) as { posts?: Array<{ date?: unknown; factIds?: unknown }> };
-      for (const post of plan.posts ?? []) {
+      const plan = JSON.parse(readFileSync(join(brandDir, name), 'utf8')) as { posts?: Array<{ date?: unknown; factIds?: unknown; pillar?: unknown }> };
+      for (const [at, post] of (plan.posts ?? []).entries()) {
+        // Batches written before posts kept their kind always began with the first one, so the place in the batch tells it.
+        const kind = post.pillar === undefined ? PILLARS[at % PILLARS.length] : PILLARS.find((p) => p === post.pillar);
+        if (kind !== undefined) lastPillar = kind;
         for (const id of Array.isArray(post.factIds) ? post.factIds : []) if (typeof id === 'string') factIds.add(id);
         const day = typeof post.date === 'string' ? post.date.slice(0, 10) : null;
         if (day !== null && (lastDay === null || day > lastDay)) lastDay = day;
@@ -295,11 +397,12 @@ export function writtenSoFar(brandDir: string): { factIds: Set<string>; lastDay:
       // not a readable batch: nothing is known about it
     }
   }
-  return { factIds, lastDay };
+  return { factIds, lastDay, lastPillar };
 }
 
 /** How many of the person's ready lines no post has been written about yet. */
 export const linesLeft = (brandDir: string, record: PersonRecord): number => {
   const { factIds } = writtenSoFar(brandDir);
-  return personFacts(record).filter((f) => f.status === 'usable' && !factIds.has(f.id)).length;
+  // An answer is told as a story, never as one more line of a resume.
+  return personFacts(record).filter((f) => f.status === 'usable' && f.source.heading !== 'stories' && !factIds.has(f.id)).length;
 };
