@@ -23,6 +23,7 @@ import {
   closeCampaign,
   CrmError,
   dailyCap,
+  keptRoom,
   dueCampaigns,
   fillParams,
   recordCampaign,
@@ -112,7 +113,7 @@ export async function GET(request: Request): Promise<Response> {
     audiences,
     ...(await connectorsView(brand.brand)),
     flowSessions: await activeSessionCounts(brand.brand, Date.now()),
-    usage: { sentToday: sentToday(file, Date.now()), cap: dailyCap(process.env, file.metaLimit) },
+    usage: { sentToday: sentToday(file, Date.now()), cap: dailyCap(process.env, file.metaLimit), kept: keptRoom(file, dailyCap(process.env, file.metaLimit)) },
     leads: leadCounts(scopeMessages(messages, numbers, brand.brand)),
     events: events ? { url: events.url } : null,
   });
@@ -136,7 +137,7 @@ async function sendCampaign(brand: string, config: WhatsAppConfig, campaignId: u
     return { crm: taken.crm, extra: taken };
   });
   if (plan.problem === 'busy') throw new CrmError('This campaign is already being sent.', 409);
-  if (plan.problem === 'limit') throw new CrmError(`Today's limit of ${cap} messages is reached. The rest goes out tomorrow.`, 429);
+  if (plan.problem === 'limit') throw new CrmError(`Today's limit of ${cap - keptRoom(file, cap)} messages is reached. The rest goes out tomorrow.`, 429);
   if (plan.problem === 'nobody') throw new CrmError(plan.skipped > 0 ? `Nobody to send to: ${plan.skipped} contact(s) have not agreed to receive messages.` : 'Nobody to send to: the group has no contacts.', 409);
   const results: CampaignResult[] = [];
   let tokenFailed = false;

@@ -26,6 +26,8 @@ import { EMPTY_API_LOG, parseApiLogFile, type ApiLogFile } from './whatsapp-api-
 import { EMPTY_SESSIONS, parseSessionsFile, type SessionsFile } from './whatsapp-flow-sessions.js';
 import { EMPTY_CONNECTORS, parseConnectorsFile, type ConnectorsFile } from './whatsapp-connectors.js';
 import { EMPTY_USAGE, parseUsageFile, type UsageFile } from './whatsapp-connector-usage.js';
+import { EMPTY_STAFF, parseStaffFile, type StaffFile } from './whatsapp-staff-file.js';
+import { EMPTY_STORE, parseStoreFile, type StoreFile } from './whatsapp-store-file.js';
 import { EMPTY_FILES, parseFilesIndex, type FilesIndex } from './whatsapp-files.js';
 import { BRAND, EMPTY_NUMBERS, parseNumbersFile, type NumbersFile } from './whatsapp-numbers.js';
 import { EditError, isImageKey, parseOverrides, type OverrideMap } from './overrides.js';
@@ -485,6 +487,32 @@ export async function loadWhatsAppApiLog(brand: string): Promise<{ file: ApiLogF
 export function saveWhatsAppApiLog(brand: string, file: ApiLogFile, etag: string | null): Promise<void> {
   if (!BRAND.test(brand)) throw new Error(`whatsapp: "${brand}" is not a valid client name`);
   return writeJson(`whatsapp-api-log-${brand}.json`, file, etag);
+}
+
+/** One client's online store and its order updates (lib/whatsapp-store-file.ts). */
+export async function loadWhatsAppStore(brand: string): Promise<{ file: StoreFile; etag: string | null }> {
+  if (!BRAND.test(brand)) throw new Error(`whatsapp: "${brand}" is not a valid client name`);
+  if (!storeConfigured()) return { file: EMPTY_STORE, etag: null };
+  const { value, etag } = await readJson(`whatsapp-store-${brand}.json`);
+  return { file: value === null ? EMPTY_STORE : parseStoreFile(value), etag };
+}
+
+export function saveWhatsAppStore(brand: string, file: StoreFile, etag: string | null): Promise<void> {
+  if (!BRAND.test(brand)) throw new Error(`whatsapp: "${brand}" is not a valid client name`);
+  return writeJson(`whatsapp-store-${brand}.json`, file, etag);
+}
+
+/** One client's staff and the notices sent to them (lib/whatsapp-staff-file.ts). */
+export async function loadWhatsAppStaff(brand: string): Promise<{ file: StaffFile; etag: string | null }> {
+  if (!BRAND.test(brand)) throw new Error(`whatsapp: "${brand}" is not a valid client name`);
+  if (!storeConfigured()) return { file: EMPTY_STAFF, etag: null };
+  const { value, etag } = await readJson(`whatsapp-staff-${brand}.json`);
+  return { file: value === null ? EMPTY_STAFF : parseStaffFile(value), etag };
+}
+
+export function saveWhatsAppStaff(brand: string, file: StaffFile, etag: string | null): Promise<void> {
+  if (!BRAND.test(brand)) throw new Error(`whatsapp: "${brand}" is not a valid client name`);
+  return writeJson(`whatsapp-staff-${brand}.json`, file, etag);
 }
 
 /** One client's tracked website buttons: the saved addresses and the code of each send (lib/whatsapp-clicks.ts). */

@@ -16,6 +16,7 @@ import type { SafeRequest, SafeResponse } from './whatsapp-net.js';
 import { addContact, applyMetaStatuses, CrmError, exitOnReply, hasStopped, matchFlow, optOutWordsOf, optWordOf, pickDefaultReply, setContact, startContact, stopContact, type CrmFile, type EventsTarget, type OptWord, dueCampaigns } from './whatsapp-crm.js';
 import { brandConfig, brandOfNumber, type NumbersFile } from './whatsapp-numbers.js';
 import { chatIsQuiet, endFlowRun, executeFlowPlan, planFlowRun, runContactTriggers, runDueFlowTimers, type IncomingPlan } from './whatsapp-flows-run.js';
+import { runDueNotices } from './whatsapp-staff-run.js';
 import { aiModeOf, startAiAnswer } from './whatsapp-ai-run.js';
 import { sendButtons, sendText, type IncomingMessage, type TemplateUpdate, type WhatsAppConfig } from './whatsapp.js';
 
@@ -152,6 +153,12 @@ export async function runAllSequences(now: number): Promise<Record<string, { sen
       } catch (error) {
         console.error(`whatsapp automation: flow timers of ${entry.brand}: ${describeError(error)}`);
       }
+    }
+    try {
+      const notices = await runDueNotices(entry.brand, now);
+      if (notices > 0) console.log(`whatsapp automation: ${entry.brand}: sent ${notices} staff notice(s)`);
+    } catch (error) {
+      console.error(`whatsapp automation: staff notices of ${entry.brand}: ${describeError(error)}`);
     }
     if (!file.sequences.some((s) => s.enabled) && dueCampaigns(file, now).length === 0) continue;
     try {
