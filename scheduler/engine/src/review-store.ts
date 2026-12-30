@@ -140,6 +140,8 @@ export interface NewVersion {
   branding?: BrandingDecision;
   parentVersionId?: string;
   createdBy?: string;
+  /** The person chose this picture again after another one: it becomes the newest version, though an older one has the same picture and words. */
+  again?: boolean;
 }
 
 export interface ReviewItem {
@@ -147,6 +149,9 @@ export interface ReviewItem {
   status: ReviewStatus;
   decision?: Decision;
 }
+
+/** Who made a version whose picture is the person's own photo. */
+export const OWN_PHOTO = 'own-photo';
 
 export class ReviewStore {
   readonly brandDir: string;
@@ -281,11 +286,12 @@ export class ReviewStore {
     }
     return this.locked((owns) => {
       const items = this.fold().filter((i) => lineOf(i.version) === lineOf(input));
-      const same = items.find((i) => i.version.imageSha256 === imageSha256 && i.version.contentSha256 === contentSha256);
+      const latest = items.reduce((max, i) => Math.max(max, i.version.versionNumber), 0);
+      const same = items.find((i) => (!input.again || i.version.versionNumber === latest) && i.version.imageSha256 === imageSha256 && i.version.contentSha256 === contentSha256);
       if (same) return same.version;
       const target = join(this.brandDir, imageFile);
       if (!existsSync(target)) copyDurable(input.imagePath, target);
-      const versionNumber = items.reduce((max, i) => Math.max(max, i.version.versionNumber), 0) + 1;
+      const versionNumber = latest + 1;
       const version: PostVersion = {
         versionId: `${this.brand}.${sha256(`${input.postId}|${versionNumber}|${imageSha256}|${contentSha256}${input.network ? `|${input.network}` : ''}`).slice(0, 16)}`,
         brand: this.brand, postId: input.postId, planFile: input.planFile, versionNumber,
@@ -320,6 +326,22 @@ export class ReviewStore {
       postId: v.postId, planFile: v.planFile, ...(v.network ? { network: v.network } : {}), ...(v.width && v.height ? { width: v.width, height: v.height } : {}),
       headline: v.headline, caption, ctaUrl: v.ctaUrl, factIds: v.factIds, evidence: v.evidence, imagePath: join(this.brandDir, v.imageFile),
       validation: v.validation, attempts: v.attempts, costUsd: 0, ...(v.branding ? { branding: v.branding } : {}), parentVersionId: v.versionId, createdBy: by.trim().slice(0, 80),
+    });
+  }
+
+  /**
+   * A new version of a post with the person's own photo in place of the drawn picture: the same words, for that version's own network. It is pending, so it needs approving again.
+   * Nothing was drawn, so there is no drawing to check. An approved picture is taken back first.
+   */
+  addPhotoVersion(versionId: string, photo: { path: string; width: number; height: number }): PostVersion {
+    const item = this.get(versionId);
+    const v = item.version;
+    if (item.status === 'approved') throw new ReviewError('CONFLICT', 'this picture is approved: withdraw it first, then change it');
+    if (item.status === 'superseded') throw new ReviewError('STALE', 'a newer picture of this post exists');
+    return this.addVersion({
+      postId: v.postId, planFile: v.planFile, ...(v.network ? { network: v.network } : {}), width: photo.width, height: photo.height,
+      headline: v.headline, caption: v.caption, ctaUrl: v.ctaUrl, factIds: v.factIds, evidence: v.evidence, imagePath: photo.path,
+      validation: { accepted: true, readings: 0, defects: [], reportFile: 'own-photo' }, attempts: 1, costUsd: 0, parentVersionId: v.versionId, createdBy: OWN_PHOTO, again: true,
     });
   }
 

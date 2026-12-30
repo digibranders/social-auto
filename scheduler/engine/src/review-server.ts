@@ -24,7 +24,11 @@
  */
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { addLine, allLines, decideFact as decidePersonFact, editFact, ensurePersonBrand, linesLeft, PersonSetupError, personView, readPerson, savePerson, setMaterial, shareLink } from './person-store.ts';
+import { addLine, allLines, decideFact as decidePersonFact, editFact, ensurePersonBrand, isPersonBrand, linesLeft, PersonSetupError, personView, readPerson, savePerson, saveView, setMaterial, shareLink, viewIsWritten, personFacts, saveStories, writtenSoFar, type PersonRecord } from './person-store.ts';
+import { readTrends, type TrendIdea } from './person-trends.ts';
+import { linesToAsk, MAX_QUESTIONS, readQuestions, type PersonQuestion } from './person-questions.ts';
+import { cleanPhoto, PhotoError } from './own-photo.ts';
+import { DEFAULT_PERSON_COUNT, MAX_PERSON_COUNT } from './person-job.ts';
 import { MAX_MATERIAL_BYTES, readMaterialText, suggestFromResume } from './person-material.ts';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
@@ -40,7 +44,8 @@ import { editCopy, type SignoffDefaults } from './copy-edit.ts';
 import { displayDomain } from './ai-creative.ts';
 import { loadFacts } from './evidence-pipeline.ts';
 import { decideFact, FactsError, factsView } from './facts-view.ts';
-import { checkCopyWords, checkNewWords } from './copy-edit.ts';
+import { checkCopyWords, checkNewWords, type OwnWords } from './copy-edit.ts';
+import { recheckPosts } from './person-recheck.ts';
 import { JobError, JobStore, keyOf, type Job, type JobState } from './job-store.ts';
 import { CLIENT_NAME, registerManualRelease } from './manual-release.ts';
 import { requestRelease } from './release-request.ts';
@@ -151,7 +156,7 @@ function fail(res: ServerResponse, error: unknown): void {
 const FACTS_STATUS: Record<FactsError['code'], number> = { NOT_FOUND: 404, INVALID: 400, HELD: 409, LOCKED: 503 };
 /** Words that name a weekday or a relative day: a post that says them and is moved may now say the wrong day. */
 const NAMES_A_DAY = /\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tue|tues|wed|thu|thur|thurs|fri|sat|today|tonight|tomorrow|this weekend)\b/i;
-const COPY_STATUS: Record<CopyStageError['code'], number> = { NOT_FOUND: 404, INVALID: 400, ALREADY_DRAWN: 409, CLOSED: 409, REJECTED: 422, LOCKED: 503, CONFLICT: 409, LIMIT: 429, DAY_PASSED: 409, OUTSIDE_WEEK: 400 };
+const COPY_STATUS: Record<CopyStageError['code'], number> = { NOT_FOUND: 404, INVALID: 400, ALREADY_DRAWN: 409, CLOSED: 409, REJECTED: 422, PERSON_WORDS: 422, LOCKED: 503, CONFLICT: 409, LIMIT: 429, DAY_PASSED: 409, OUTSIDE_WEEK: 400 };
 
 const sameSecret = (given: Buffer, secret: string): boolean => {
   const wanted = Buffer.from(secret);
@@ -194,6 +199,11 @@ async function readJson(req: IncomingMessage, maxBytes: number = MAX_BODY_BYTES)
 }
 
 const text = (value: unknown, max = 200): string => (typeof value === 'string' ? value.trim().slice(0, max) : '');
+
+/** How often a person may look for topics in seven days: each look is a paid web search. */
+const MAX_TREND_SEARCHES_PER_WEEK = 3;
+/** How many times a person may be asked a new set of questions in a week. */
+const MAX_QUESTION_RUNS_PER_WEEK = 5;
 
 export function createReviewServer(options: ReviewServerOptions): Server {
   const root = resolve(options.brandsRoot);
@@ -294,6 +304,44 @@ export function createReviewServer(options: ReviewServerOptions): Server {
   const todayIst = (): string => new Date((options.now ?? (() => new Date()))().getTime() + 5.5 * 3_600_000).toISOString().slice(0, 10);
   /** The time now in milliseconds, by the clock this service was given. */
   const nowMs = (): number => (options.now ?? (() => new Date()))().getTime();
+  /** The topics of the week of a personal brand: where the search stands, what it found with what the person said about each, and whether they may search again. */
+  const trendsOf = (brand: string, dir: string, record: PersonRecord): { state: 'none' | 'finding' | 'ready' | 'failed'; canFind: boolean; ideas: Array<TrendIdea & { view: string; written: boolean }> } => {
+    const searches = jobs.list({ brand }).filter((j) => j.kind === 'trends');
+    const recent = searches.filter((j) => nowMs() - Date.parse(j.createdAt) < 7 * 86_400_000);
+    const last = searches[0]?.state;
+    const file = readTrends(dir);
+    return {
+      state: last === 'queued' || last === 'running' ? 'finding' : last === 'failed' ? 'failed' : file === null ? 'none' : 'ready',
+      // A search that failed is not counted against the person, up to a point: it may still have been paid for.
+      canFind: recent.filter((j) => j.state !== 'failed').length < MAX_TREND_SEARCHES_PER_WEEK && recent.length < 2 * MAX_TREND_SEARCHES_PER_WEEK,
+      ideas: (file?.ideas ?? []).map((idea) => ({ ...idea, view: record.views?.find((v) => v.ideaId === idea.id)?.text ?? '', written: viewIsWritten(dir, record, idea.id) })),
+    };
+  };
+  /** The questions about a person's own lines: where the asking stands, each question with what they answered, and whether they may be asked new ones. */
+  const storiesOf = (brand: string, dir: string, record: PersonRecord): { state: 'none' | 'finding' | 'ready' | 'failed'; canFind: boolean; questions: Array<PersonQuestion & { answer: string; written: boolean }> } => {
+    const runs = jobs.list({ brand }).filter((j) => j.kind === 'questions');
+    const recent = runs.filter((j) => nowMs() - Date.parse(j.createdAt) < 7 * 86_400_000);
+    const last = runs[0]?.state;
+    const file = readQuestions(dir);
+    // A question stands only as long as the line it is about does.
+    const usable = new Set(personFacts(record).filter((f) => f.status === 'usable').map((f) => f.id));
+    const { factIds } = writtenSoFar(dir);
+    return {
+      state: last === 'queued' || last === 'running' ? 'finding' : last === 'failed' ? 'failed' : file === null ? 'none' : 'ready',
+      canFind: recent.filter((j) => j.state !== 'failed').length < MAX_QUESTION_RUNS_PER_WEEK && recent.length < 2 * MAX_QUESTION_RUNS_PER_WEEK && linesToAsk(dir, record).length > 0,
+      questions: (file?.questions ?? []).filter((q) => usable.has(q.factId)).map((q) => ({ ...q, answer: record.stories?.find((s) => s.factId === q.factId)?.text ?? '', written: factIds.has(q.factId) })),
+    };
+  };
+  /** A person's own brand is edited in the person's own words; any other brand's words are checked against its facts. */
+  const ownWordsOf = (brand: string): { ownWords?: OwnWords } => {
+    const record = readPerson(join(root, brand));
+    return record === null ? {} : { ownWords: { avoid: record.profile.avoid } };
+  };
+  /** The person as they stand now. When something was changed (`before` is given), posts that still carry the old words are put back to undecided and counted in `affected`. */
+  const personAnswer = (brand: string, dir: string, record: PersonRecord, before?: PersonRecord | null): Record<string, unknown> => {
+    const affected = before ? recheckPosts({ brandDir: dir, brand, before, after: record, today: todayIst() }) : { waiting: 0, drawn: [] };
+    return { setUp: true, ...personView(record), linesLeft: linesLeft(dir, record), trends: trendsOf(brand, dir, record), stories: storiesOf(brand, dir, record), ...(affected.waiting + affected.drawn.length > 0 ? { affected } : {}) };
+  };
   // A post approved after its time has passed goes an hour from now instead of never. A failure here is logged and never undoes the approval.
   const retimeLate = (brand: string, planFile: string, postId: string): void => {
     try {
@@ -794,7 +842,7 @@ export function createReviewServer(options: ReviewServerOptions): Server {
           if (!brands().includes(brand)) throw new ReviewError('NOT_FOUND', 'no such brand');
           const body = await readJson(req);
           const facts = (await loadFacts(join(root, brand)))?.facts ?? [];
-          checkCopyWords({ brandDir: join(root, brand), planFile, postId, ...(typeof body['headline'] === 'string' ? { headline: body['headline'] } : {}), ...(typeof body['caption'] === 'string' ? { caption: body['caption'] } : {}), ...(typeof body['network'] === 'string' ? { network: body['network'] } : {}), facts });
+          checkCopyWords({ brandDir: join(root, brand), planFile, postId, ...(typeof body['headline'] === 'string' ? { headline: body['headline'] } : {}), ...(typeof body['caption'] === 'string' ? { caption: body['caption'] } : {}), ...(typeof body['network'] === 'string' ? { network: body['network'] } : {}), facts, ...ownWordsOf(brand) });
           return send(res, 200, { ok: true });
         }
         if (parts.length === 6 && req.method === 'PUT' && verb === 'edit') {
@@ -810,7 +858,7 @@ export function createReviewServer(options: ReviewServerOptions): Server {
           const brandName = typeof body['brandName'] === 'string' ? body['brandName'] : undefined;
           const domain = typeof body['domain'] === 'string' ? body['domain'] : undefined;
           const signoffDefaults = signoffDefaultsOf(brand);
-          return send(res, 200, { batch: editCopy({ brandDir, brand, planFile, postId, ...(headline !== undefined ? { headline } : {}), ...(caption !== undefined ? { caption } : {}), ...(network !== undefined ? { network } : {}), ...(brandName !== undefined ? { brandName } : {}), ...(domain !== undefined ? { domain } : {}), ...(signoffDefaults ? { signoffDefaults } : {}), by: scope.by(body['by']), facts }) });
+          return send(res, 200, { batch: editCopy({ brandDir, brand, planFile, postId, ...(headline !== undefined ? { headline } : {}), ...(caption !== undefined ? { caption } : {}), ...(network !== undefined ? { network } : {}), ...(brandName !== undefined ? { brandName } : {}), ...(domain !== undefined ? { domain } : {}), ...(signoffDefaults ? { signoffDefaults } : {}), by: scope.by(body['by']), facts, ...ownWordsOf(brand) }) });
         }
         return send(res, 404, { error: 'Not found' });
       }
@@ -943,7 +991,7 @@ export function createReviewServer(options: ReviewServerOptions): Server {
           if (caller.role === 'product' && owners.get(personBrand)?.productId !== caller.productId) return send(res, 200, { setUp: false });
           scope.guard(personBrand, false);
           const record = readPerson(personDir);
-          return send(res, 200, record === null ? { setUp: false } : { setUp: true, ...personView(record), linesLeft: linesLeft(personDir, record) });
+          return send(res, 200, record === null ? { setUp: false } : personAnswer(personBrand, personDir, record));
         }
         if (parts.length === 2 && req.method === 'POST') {
           // A full setup (three earlier posts and the typed lines) is longer than other requests, more so in a language with longer letters.
@@ -957,9 +1005,10 @@ export function createReviewServer(options: ReviewServerOptions): Server {
           if (body['consent'] !== true) throw new ReviewError('INVALID', 'confirm that this material is yours to use');
           try {
             const link = shareLink(typedLink);
+            const before = readPerson(personDir);
             const saved = savePerson(personDir, { id: `p-${Date.now().toString(36)}-${randomBytes(3).toString('hex')}`, profile: { ...profile, ...(link === undefined ? {} : { link }) }, material: typeof body['material'] === 'string' ? (body['material'] as string).slice(0, 6000) : '', ...(typeof body['about'] === 'string' ? { about: (body['about'] as string).slice(0, 3000) } : {}), consentBy: scope.by(body['by']) || profile.name, now: new Date(nowMs()) });
             ensurePersonBrand(personDir, profile);
-            return send(res, 200, { setUp: true, ...personView(saved.record), linesLeft: linesLeft(personDir, saved.record) });
+            return send(res, 200, personAnswer(personBrand, personDir, saved.record, before));
           } catch (error) {
             if (error instanceof PersonSetupError) throw new ReviewError('INVALID', error.message);
             throw error;
@@ -985,14 +1034,85 @@ export function createReviewServer(options: ReviewServerOptions): Server {
             await writeFile(file, Buffer.concat(chunks), { mode: 0o600 });
             const textOf = await readMaterialText({ path: file }).catch((error: unknown) => { throw new ReviewError('INVALID', error instanceof Error ? error.message : 'the file could not be read'); });
             if (scanOnly) return send(res, 200, { suggestion: suggestFromResume(textOf) });
+            const before = readPerson(personDir);
             const saved = setMaterial(personDir, textOf, new Date(nowMs()));
-            return send(res, 200, { setUp: true, ...personView(saved.record), linesLeft: linesLeft(personDir, saved.record) });
+            return send(res, 200, personAnswer(personBrand, personDir, saved.record, before));
           } catch (error) {
             if (error instanceof PersonSetupError) throw new ReviewError('INVALID', error.message);
             throw error;
           } finally {
             await rm(dir, { recursive: true, force: true });
           }
+        }
+        // Topics of the week: a web search the person asks for. It runs as a job, since only the job runner holds the key.
+        if (parts.length === 3 && parts[2] === 'trends' && req.method === 'POST') {
+          scope.guard(personBrand, true);
+          const body = await readJson(req);
+          const record = readPerson(personDir);
+          if (record === null) throw new ReviewError('INVALID', 'set up your personal brand first');
+          const now = trendsOf(personBrand, personDir, record);
+          if (now.state === 'finding') return send(res, 200, personAnswer(personBrand, personDir, record));
+          if (!now.canFind) throw new ReviewError('INVALID', 'You have looked for topics a few times this week. Try again next week.');
+          jobs.enqueue({ kind: 'trends', brand: personBrand, site: 'https://person.invalid', by: scope.by(body['by']) || 'person' });
+          return send(res, 202, personAnswer(personBrand, personDir, record));
+        }
+        // One question about each of a few of the person's own lines: asked as a job, since only the job runner holds the key.
+        if (parts.length === 3 && parts[2] === 'questions' && req.method === 'POST') {
+          scope.guard(personBrand, true);
+          const body = await readJson(req);
+          const record = readPerson(personDir);
+          if (record === null) throw new ReviewError('INVALID', 'set up your personal brand first');
+          const now = storiesOf(personBrand, personDir, record);
+          if (now.state === 'finding') return send(res, 200, personAnswer(personBrand, personDir, record));
+          if (linesToAsk(personDir, record).length === 0) throw new ReviewError('INVALID', 'There is nothing left to ask about. Add your resume or a few lines about yourself.');
+          if (!now.canFind) throw new ReviewError('INVALID', 'You have asked for new questions a few times this week. Try again next week.');
+          jobs.enqueue({ kind: 'questions', brand: personBrand, site: 'https://person.invalid', by: scope.by(body['by']) || 'person' });
+          return send(res, 202, personAnswer(personBrand, personDir, record));
+        }
+        // What the person answered, all of it or nothing: kept as their own words, and one post for each answer is asked for.
+        if (parts.length === 3 && parts[2] === 'stories' && req.method === 'POST') {
+          scope.guard(personBrand, true);
+          const body = await readJson(req, MAX_PERSON_BYTES);
+          const asked = readQuestions(personDir)?.questions ?? [];
+          const given = Array.isArray(body['answers']) ? (body['answers'] as unknown[]) : [];
+          if (given.length === 0 || given.length > MAX_QUESTIONS) throw new ReviewError('INVALID', 'Answer at least one question first.');
+          const answers = given.map((item) => {
+            const { factId, text: said } = (typeof item === 'object' && item !== null ? item : {}) as { factId?: unknown; text?: unknown };
+            const question = asked.find((q) => q.factId === factId);
+            if (question === undefined || typeof said !== 'string') throw new ReviewError('INVALID', 'One of these questions is no longer in your list. Reload the page and try again.');
+            return { ...question, text: said };
+          });
+          if (new Set(answers.map((a) => a.factId)).size !== answers.length) throw new ReviewError('INVALID', 'Answer each question once.');
+          if (jobs.list({ brand: personBrand }).some((j) => j.kind === 'person' && (j.state === 'queued' || j.state === 'running'))) throw new ReviewError('INVALID', 'Your posts are still being written. Try again when they are ready.');
+          let startDate: string | undefined;
+          try {
+            if (body['startDate'] !== undefined) startDate = checkStartDate(body['startDate'], nowMs());
+            saveStories(personDir, answers);
+          } catch (error) {
+            if (error instanceof RhythmError || error instanceof PersonSetupError) throw new ReviewError('INVALID', error.message);
+            throw error;
+          }
+          const { job, created } = jobs.enqueue({ kind: 'person', brand: personBrand, site: 'https://person.invalid', by: scope.by(body['by']) || 'person', networks: ['linkedin'], days: Math.min(answers.length, MAX_PERSON_COUNT), ...(startDate ? { startDate } : {}) });
+          return send(res, created ? 202 : 200, { job, created });
+        }
+        // What the person says about one of those topics: kept as their own line, and the next posts are asked for with this one first.
+        if (parts.length === 3 && parts[2] === 'view' && req.method === 'POST') {
+          scope.guard(personBrand, true);
+          const body = await readJson(req);
+          const idea = readTrends(personDir)?.ideas.find((i) => i.id === body['ideaId']);
+          if (idea === undefined) throw new ReviewError('INVALID', 'That topic is no longer in your list. Choose another.');
+          if (typeof body['text'] !== 'string') throw new ReviewError('INVALID', 'Write what you think about this topic first.');
+          if (jobs.list({ brand: personBrand }).some((j) => j.kind === 'person' && (j.state === 'queued' || j.state === 'running'))) throw new ReviewError('INVALID', 'Your posts are still being written. Try again when they are ready.');
+          let startDate: string | undefined;
+          try {
+            if (body['startDate'] !== undefined) startDate = checkStartDate(body['startDate'], nowMs());
+            saveView(personDir, idea, body['text']);
+          } catch (error) {
+            if (error instanceof RhythmError || error instanceof PersonSetupError) throw new ReviewError('INVALID', error.message);
+            throw error;
+          }
+          const { job, created } = jobs.enqueue({ kind: 'person', brand: personBrand, site: 'https://person.invalid', by: scope.by(body['by']) || 'person', networks: ['linkedin'], days: DEFAULT_PERSON_COUNT, topicId: idea.id, ...(startDate ? { startDate } : {}) });
+          return send(res, created ? 202 : 200, { job, created });
         }
         if (parts.length === 3 && parts[2] === 'facts' && req.method === 'POST') {
           scope.guard(personBrand, true);
@@ -1001,7 +1121,7 @@ export function createReviewServer(options: ReviewServerOptions): Server {
             if (typeof body['section'] !== 'string' || typeof body['text'] !== 'string') throw new ReviewError('INVALID', 'section and text are needed to add a line');
             try {
               const record = addLine(personDir, body['section'], body['text']);
-              return send(res, 200, { setUp: true, ...personView(record), linesLeft: linesLeft(personDir, record) });
+              return send(res, 200, personAnswer(personBrand, personDir, record));
             } catch (error) {
               if (error instanceof PersonSetupError) throw new ReviewError('INVALID', error.message);
               throw error;
@@ -1010,8 +1130,9 @@ export function createReviewServer(options: ReviewServerOptions): Server {
           if (typeof body['factId'] !== 'string' || (body['decision'] !== 'confirm' && body['decision'] !== 'remove' && body['decision'] !== 'edit')) throw new ReviewError('INVALID', 'factId and decision (confirm, remove or edit) are needed');
           if (body['decision'] === 'edit' && typeof body['text'] !== 'string') throw new ReviewError('INVALID', 'text is needed to edit a line');
           try {
+            const before = readPerson(personDir);
             const record = body['decision'] === 'edit' ? editFact(personDir, body['factId'], body['text'] as string) : decidePersonFact(personDir, body['factId'], body['decision']);
-            return send(res, 200, { setUp: true, ...personView(record), linesLeft: linesLeft(personDir, record) });
+            return send(res, 200, personAnswer(personBrand, personDir, record, before));
           } catch (error) {
             if (error instanceof PersonSetupError) throw new ReviewError('INVALID', error.message);
             throw error;
@@ -1174,7 +1295,7 @@ export function createReviewServer(options: ReviewServerOptions): Server {
 
       const versionId = decodeURIComponent(parts[2] ?? '');
       const action = parts[3];
-      scope.guard(versionId.split('.')[0] ?? '', action === 'approve' || action === 'reject' || action === 'redraw' || action === 'words');
+      scope.guard(versionId.split('.')[0] ?? '', action === 'approve' || action === 'reject' || action === 'redraw' || action === 'words' || action === 'photo');
       const store = storeOf(versionId);
       // A slide or a caption of a carousel is decided with the whole carousel, never on its own: the customer approves, rejects or redraws the set.
       if (caller.role === 'product' && (action === 'approve' || action === 'reject' || action === 'redraw' || action === 'words') && store.get(versionId).version.carousel) throw new ReviewError('CONFLICT', 'this belongs to a carousel; decide the carousel as a whole');
@@ -1209,12 +1330,37 @@ export function createReviewServer(options: ReviewServerOptions): Server {
         const item = store.get(versionId);
         const v = item.version;
         const facts = (await loadFacts(join(root, v.brand)))?.facts ?? [];
-        const { caption } = checkNewWords({ caption: body['caption'], wasHeadline: v.headline, wasCaption: v.caption, ...(v.network && isNetwork(v.network) ? { network: v.network } : {}), factIds: v.factIds, facts });
-        // The hashtags the version already carries stay; only the words change.
-        const { hashtags } = splitTrailingHashtags(v.caption);
+        const { caption } = checkNewWords({ caption: body['caption'], wasHeadline: v.headline, wasCaption: v.caption, ...(v.network && isNetwork(v.network) ? { network: v.network } : {}), factIds: v.factIds, facts, ...ownWordsOf(v.brand) });
+        // The hashtags the version already carries stay; only the words change. A person's are the ones they typed.
+        const { hashtags } = splitTrailingHashtags(isPersonBrand(join(root, v.brand)) ? body['caption'].trim() : v.caption);
         const created = store.addCaptionVersion(versionId, composeVariant({ caption, hashtags }), scope.by(body['by']));
         const made = store.get(created.versionId);
         return send(res, 200, { version: summary(made, redrawFor(made, jobs.list({ brand: v.brand }))) });
+      }
+      // The person's own photo instead of the drawn picture: the raw JPEG, cleaned of everything but the picture. Only a personal brand has this, and it needs approving again.
+      if (parts.length === 4 && action === 'photo' && req.method === 'PUT') {
+        const v = store.get(versionId).version;
+        if (!isPersonBrand(join(root, v.brand))) throw new ReviewError('CONFLICT', 'only a personal brand\'s post can carry your own photo');
+        const chunks: Buffer[] = [];
+        let size = 0;
+        for await (const chunk of req) {
+          size += (chunk as Buffer).length;
+          if (size > MAX_MATERIAL_BYTES) throw new ReviewError('INVALID', 'That photo is larger than 5 MB. Choose a smaller one.');
+          chunks.push(chunk as Buffer);
+        }
+        const dir = await mkdtemp(join(tmpdir(), 'own-photo-'));
+        try {
+          const photo = cleanPhoto(Buffer.concat(chunks));
+          const path = join(dir, 'photo.jpg');
+          await writeFile(path, photo.bytes, { mode: 0o600 });
+          const made = store.get(store.addPhotoVersion(versionId, { path, width: photo.width, height: photo.height }).versionId);
+          return send(res, 200, { version: summary(made, redrawFor(made, jobs.list({ brand: v.brand }))) });
+        } catch (error) {
+          if (error instanceof PhotoError) throw new ReviewError('INVALID', error.message);
+          throw error;
+        } finally {
+          await rm(dir, { recursive: true, force: true });
+        }
       }
       // Another picture for one network of a post: only the newest, not approved, and only as many times as the allowance says. Every picture still waits for approval.
       if (parts.length === 4 && action === 'redraw' && req.method === 'POST') {

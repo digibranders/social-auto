@@ -312,3 +312,46 @@ test('a line can be added to a section; a new resume and a change of details kee
     assert.ok(personView(editFact(s.dir, at(back)?.id as string, 'Won the state chess award in 2024')).facts.some((f) => f.text.includes('state chess')));
   } finally { s.done(); }
 });
+
+const writer = (caption: (item: { id: string; about: string; facts: string[]; topic?: string }) => string = () => goodCaption('the work'), seen: string[] = []) => (async (_url: unknown, init?: { body?: string }) => {
+  const user = JSON.parse(init?.body ?? '{}').messages?.[1]?.content as string;
+  seen.push(user);
+  const items = JSON.parse(user.slice(user.indexOf('Items:\n') + 7, user.indexOf('\n\nReturn JSON only'))) as Array<{ id: string; about: string; facts: string[]; topic?: string }>;
+  return Response.json({ choices: [{ message: { content: JSON.stringify({ posts: items.map((i) => ({ id: i.id, headline: 'A Plain Headline Here', caption: caption(i), hashtags: ['#Work'] })) }) } }], usage: { prompt_tokens: 1, completion_tokens: 1 } });
+}) as unknown as typeof fetch;
+const pillarsOf = (dir: string, file: string): Array<string | undefined> => (JSON.parse(readFileSync(join(dir, file), 'utf8')) as { posts: Array<{ pillar?: string }> }).posts.map((p) => p.pillar);
+
+test('each batch carries on with the kinds of post where the last one stopped', async () => {
+  const s = setup();
+  try {
+    savePerson(s.dir, { id: 'p1', profile, material: fixture('resume-engineer.txt'), consentBy: 'asha', now: NOW });
+    const run = async (): Promise<Array<string | undefined>> => pillarsOf(s.dir, (await runPersonJob({ brandDir: s.dir, brand: 'asha-verma', ai, count: 3, now: () => NOW, fetchFn: writer() })).planFile);
+    assert.deepEqual(await run(), ['what_i_do', 'what_i_learned', 'a_project']);
+    assert.deepEqual((await run()).slice(0, 2), ['how_i_work', 'outside_work']);
+  } finally { s.done(); }
+});
+
+test('a batch written before posts kept their kind still counts, so the next one carries on after it', async () => {
+  const s = setup();
+  try {
+    savePerson(s.dir, { id: 'p1', profile, material: fixture('resume-engineer.txt'), consentBy: 'asha', now: NOW });
+    writeFileSync(join(s.dir, 'week-01.json'), JSON.stringify({ posts: [1, 2, 3].map((n) => ({ date: `2026-12-2${n + 1}T10:00:00+05:30`, factIds: [`old-${n}`] })) }));
+    const made = await runPersonJob({ brandDir: s.dir, brand: 'asha-verma', ai, count: 2, now: () => NOW, fetchFn: writer() });
+    assert.deepEqual(pillarsOf(s.dir, made.planFile), ['how_i_work', 'outside_work']);
+  } finally { s.done(); }
+});
+
+test('one post can still be written when only the last kind has a line', () => {
+  const facts = factsOfMaterial('p1', [{ section: 'interests', text: 'I run a weekend cycling group in Pune.' }], NOW.toISOString());
+  assert.equal(assignPersonFacts(facts, 1).length, 1);
+});
+
+test('what the person did with others is never turned into something they did alone', () => {
+  const profile: PersonProfile = { name: 'Asha', role: 'Engineer', knownFor: '', audience: '', tone: '', samples: [], avoid: [] };
+  const assignment = { id: 'p1', pillar: 'my_view' as const, facts: [{ id: 'v1', text: 'We test every payment step before we test speed.' }] as never };
+  const rest = 'That order matters to me. It keeps the work calm and easy to reason about, and it gives me a clear place to start when something feels wrong. I like simple rules that hold up on a busy day. This one does. It also makes it easier to say no to a shortcut that looks tempting at the time. I come back to it often, and it has made me more patient with the slow parts of the work.';
+  const draft = (first: string) => ({ headline: 'Safe Before Fast', caption: `${first} ${rest}`, hashtags: ['#Work'] });
+  assert.match(problemWithPersonDraft(draft('I test every payment step before I test speed.'), assignment, profile) ?? '', /"we"/);
+  assert.doesNotMatch(problemWithPersonDraft(draft('We test every payment step before we test speed.'), assignment, profile) ?? '', /"we"/);
+  assert.doesNotMatch(problemWithPersonDraft(draft('I test every payment step.'), { ...assignment, facts: [{ id: 'v1', text: 'I test every payment step in the US.' }] as never }, profile) ?? '', /"we"/);
+});

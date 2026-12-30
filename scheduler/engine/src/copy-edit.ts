@@ -12,6 +12,11 @@ import { composeCaption } from './content.ts';
 import { splitTrailingHashtags } from './caption-text.ts';
 import { composeVariant, isNetwork, NETWORK_RULES, type Network } from './networks.ts';
 import { displayFact, type EvidenceFact } from './evidence.ts';
+import { EMAIL, hasPhone } from './person-material.ts';
+import { mentions } from './person-writer.ts';
+
+/** A person's own brand: what they type about themself is theirs to say, so it is not held against facts; only the words they asked never to use, and contact details, are refused. */
+export interface OwnWords { avoid: readonly string[] }
 
 export const MAX_HEADLINE_CHARS = 60;
 export const MAX_BRAND_NAME_CHARS = 40;
@@ -19,7 +24,7 @@ export const MAX_ADDRESS_CHARS = 60;
 export const MAX_CAPTION_CHARS = 1500;
 
 interface RawVariant { caption?: unknown; hashtags?: unknown; fallback?: unknown }
-interface RawPost { id?: unknown; signoff?: unknown; headline?: unknown; subline?: unknown; caption?: unknown; hashtags?: unknown; factIds?: unknown; variants?: Record<string, RawVariant> }
+interface RawPost { id?: unknown; imagePrompt?: unknown; signoff?: unknown; headline?: unknown; subline?: unknown; caption?: unknown; hashtags?: unknown; factIds?: unknown; variants?: Record<string, RawVariant> }
 
 /**
  * What a poster's sign-off says when the owner has not changed it: no brand name and no web address. `site` is the client's own website, which a typed
@@ -90,6 +95,7 @@ export function checkNewWords(input: {
   network?: Network;
   factIds: readonly string[];
   facts: readonly EvidenceFact[];
+  ownWords?: OwnWords;
 }): { plainHeadline: string; headline: string; caption: string } {
   // Emphasis marks (|) are the writer's way of picking words to stress; the owner types plain words, and the marks of the old headline do not carry over.
   const plainHeadline = (input.headline ?? input.wasHeadline).replaceAll('|', '').replace(/\s+/g, ' ').trim();
@@ -97,6 +103,20 @@ export function checkNewWords(input: {
   const headline = input.headline === undefined ? input.wasHeadline : plainHeadline;
   // The caption's own words: a closing run of #tags in what was typed is the hashtags again, which stay as the writer made them (they are not added twice).
   const caption = splitTrailingHashtags((input.caption ?? input.wasCaption).trim()).body;
+  if (input.ownWords) {
+    const refuse = (sentence: string): never => { throw new CopyStageError('PERSON_WORDS', sentence); };
+    const typed = [input.headline === undefined ? '' : plainHeadline, input.caption === undefined ? '' : input.caption].join('\n');
+    const most = input.network ? NETWORK_RULES[input.network].maxCaption : MAX_CAPTION_CHARS;
+    if (plainHeadline === '') refuse('Write a headline.');
+    if (input.headline !== undefined && plainHeadline.length > MAX_HEADLINE_CHARS) refuse(`Keep the headline under ${MAX_HEADLINE_CHARS} characters, so it fits on the picture. It is ${plainHeadline.length} now.`);
+    if (caption === '') refuse('Write what the post should say.');
+    if (input.caption !== undefined && caption.length > most) refuse(`Keep the post under ${most} characters. It is ${caption.length} characters now.`);
+    if (EMAIL.test(typed)) refuse('Leave out the email address. Anyone can read a post.');
+    if (hasPhone(typed)) refuse('Leave out the phone number. Anyone can read a post.');
+    const banned = input.ownWords.avoid.find((word) => mentions(typed, word));
+    if (banned !== undefined) refuse(`You asked us never to mention "${banned}". Take it out here, or change that in your details.`);
+    return { plainHeadline, headline, caption };
+  }
   if (plainHeadline === '') throw new CopyStageError('REJECTED', 'the headline cannot be empty');
   if (plainHeadline.length > MAX_HEADLINE_CHARS) throw new CopyStageError('REJECTED', `the headline is ${plainHeadline.length} characters; a poster can carry at most ${MAX_HEADLINE_CHARS}`);
   if (caption === '') throw new CopyStageError('REJECTED', 'the caption cannot be empty');
@@ -117,7 +137,7 @@ export function checkNewWords(input: {
 }
 
 /** Runs the same checks as an edit on words that have not been saved, changing nothing: the answer is that it returns, or the reason it throws. */
-export function checkCopyWords(input: { brandDir: string; planFile: string; postId: string; headline?: string; caption?: string; network?: string; facts: readonly EvidenceFact[] }): void {
+export function checkCopyWords(input: { brandDir: string; planFile: string; postId: string; headline?: string; caption?: string; network?: string; facts: readonly EvidenceFact[]; ownWords?: OwnWords }): void {
   if (!PLAN_FILE.test(input.planFile)) throw new CopyStageError('INVALID', 'that is not a plan file name');
   if (input.headline === undefined && input.caption === undefined) throw new CopyStageError('INVALID', 'give a headline or a caption');
   let raw: { posts?: RawPost[] };
@@ -140,6 +160,7 @@ export function checkCopyWords(input: { brandDir: string; planFile: string; post
     ...(network ? { network } : {}),
     factIds: Array.isArray(post.factIds) ? (post.factIds as unknown[]).filter((v): v is string => typeof v === 'string') : [],
     facts: input.facts,
+    ...(input.ownWords ? { ownWords: input.ownWords } : {}),
   });
 }
 
@@ -161,6 +182,7 @@ export function editCopy(input: {
   by: string;
   /** The facts the brand has, to check the new words against the ones this post was written from. */
   facts: readonly EvidenceFact[];
+  ownWords?: OwnWords;
 }): CopyBatch {
   if (!PLAN_FILE.test(input.planFile)) throw new CopyStageError('INVALID', 'that is not a plan file name');
   const changesSignoff = input.brandName !== undefined || input.domain !== undefined;
@@ -178,7 +200,8 @@ export function editCopy(input: {
 
   // Emphasis marks (|) are the writer's way of picking words to stress; the owner types plain words, and the marks of the old headline do not carry over.
   if (input.network !== undefined && !isNetwork(input.network)) throw new CopyStageError('INVALID', 'that is not a network');
-  const network: Network | undefined = input.network as Network | undefined;
+  // A person posts on LinkedIn only, so a change that names no network is a change of what LinkedIn gets.
+  const network: Network | undefined = (input.network as Network | undefined) ?? (input.ownWords && post.variants?.['linkedin'] ? 'linkedin' : undefined);
   // A caption for another network is that network's own version; Instagram's is the main caption.
   const variant = network && network !== 'instagram' ? post.variants?.[network] : undefined;
   if (network && network !== 'instagram' && (!variant || typeof variant.caption !== 'string' || !Array.isArray(variant.hashtags))) throw new CopyStageError('NOT_FOUND', `this post has no caption for ${network}`);
@@ -191,19 +214,25 @@ export function editCopy(input: {
     ...(network ? { network } : {}),
     factIds: ids,
     facts: input.facts,
+    ...(input.ownWords ? { ownWords: input.ownWords } : {}),
   });
 
   const signoff = changesSignoff && input.signoffDefaults
     ? checkSignoff({ ...(input.brandName !== undefined ? { brandName: input.brandName } : {}), ...(input.domain !== undefined ? { domain: input.domain } : {}) }, input.signoffDefaults, signoffOf(post.signoff))
     : undefined;
 
-  const hashtags = (post.hashtags as unknown[]).filter((h): h is string => typeof h === 'string');
+  // A person sees their hashtags in the box with the rest, so what they typed is what is kept, none included; elsewhere the writer's hashtags stay.
+  const typedTags = input.ownWords && input.caption !== undefined ? splitTrailingHashtags(input.caption.trim()).hashtags : undefined;
+  const hashtags = typedTags ?? (post.hashtags as unknown[]).filter((h): h is string => typeof h === 'string');
   // What the list shows for the main caption stays the main caption when only another network's caption changes.
-  const mainCaption = variant ? (post.caption as string).trim() : caption;
+  const mainCaption = variant && !input.ownWords ? (post.caption as string).trim() : caption;
   const composed = composeCaption({ caption: mainCaption, hashtags });
-  const networkText = variant ? composeVariant({ caption, hashtags: (variant.hashtags as unknown[]).filter((h): h is string => typeof h === 'string') })
+  const networkText = variant ? composeVariant({ caption, hashtags: typedTags ?? (variant.hashtags as unknown[]).filter((h): h is string => typeof h === 'string') })
     : network === 'instagram' && post.variants?.['instagram'] ? composed : undefined;
   return new CopyStage(input.brandDir, input.brand).edit(input.planFile, input.postId, { headline, caption: composed, ...(network && networkText !== undefined ? { network, networkCaption: networkText } : {}), ...(signoff !== undefined ? { signoff } : {}) }, input.by, () => {
+    // A picture brief that quotes the headline follows it, so the picture is not drawn about the old one.
+    const wasPlain = String(post.headline).replaceAll('|', '');
+    if (typeof post.imagePrompt === 'string' && wasPlain !== '') post.imagePrompt = post.imagePrompt.replaceAll(wasPlain, () => plainHeadline).replaceAll(String(post.headline), () => plainHeadline);
     post.headline = headline;
     if (signoff !== undefined) {
       if (signoff === null) delete post.signoff;
@@ -211,6 +240,12 @@ export function editCopy(input: {
     }
     if (variant) {
       variant.caption = caption;
+      if (typedTags) variant.hashtags = typedTags;
+      // A person's post has one text: the main one follows, so no older words are left behind in it.
+      if (input.ownWords) {
+        post.caption = caption;
+        post.hashtags = hashtags;
+      }
       delete variant.fallback;
     } else {
       post.caption = caption;

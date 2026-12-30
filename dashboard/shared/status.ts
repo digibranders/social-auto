@@ -146,7 +146,7 @@ export interface BrandsStatus {
   ceiling: number;
   /** The value that means no limit, or null from an older publisher that has none. */
   unlimited: number | null;
-  customers: Array<{ product: string; group: string; name: string; brandsAllowed: number; brandsUsed: number; brandsTotal: number; custom: boolean }>;
+  customers: Array<{ product: string; group: string; name: string; brands: Array<{ name: string; archived: boolean }>; brandsAllowed: number; brandsUsed: number; brandsTotal: number; custom: boolean }>;
   log: Array<{ at: string; by: string; what: string; old: number | null; new: number | null }>;
 }
 
@@ -322,7 +322,12 @@ function brandsOf(raw: unknown): BrandsStatus | null {
     const used = wholeOrNull(e['brandsUsed']);
     const total = wholeOrNull(e['brandsTotal']);
     if (typeof e['product'] !== 'string' || typeof e['group'] !== 'string' || typeof e['name'] !== 'string' || allowed === null || used === null || total === null) return [];
-    return [{ product: e['product'], group: e['group'], name: e['name'], brandsAllowed: allowed, brandsUsed: used, brandsTotal: total, custom: e['custom'] === true }];
+    // An older publisher does not list the brands.
+    const brands = (Array.isArray(e['brands']) ? e['brands'] : []).flatMap((b: unknown): Array<{ name: string; archived: boolean }> => {
+      const one = b as { name?: unknown; archived?: unknown } | null;
+      return typeof one?.name === 'string' ? [{ name: one.name, archived: one.archived === true }] : [];
+    });
+    return [{ product: e['product'], group: e['group'], name: e['name'], brands, brandsAllowed: allowed, brandsUsed: used, brandsTotal: total, custom: e['custom'] === true }];
   });
   const log = (Array.isArray(r['log']) ? r['log'] : []).flatMap((l): BrandsStatus['log'] => {
     if (typeof l !== 'object' || l === null) return [];

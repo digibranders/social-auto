@@ -343,7 +343,7 @@ export function allBrands(planned: Iterable<string>, file: ClientsFile): Set<str
 }
 
 const EXTERNAL_ID = /^[A-Za-z0-9_.:-]{1,64}$/;
-const MAX_NAME_LENGTH = 80;
+export const MAX_NAME_LENGTH = 80;
 
 export const isExternalId = (value: unknown): value is string => typeof value === 'string' && EXTERNAL_ID.test(value);
 

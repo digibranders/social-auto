@@ -14,7 +14,7 @@ import { flatTextEvidence, type EvidenceFact, type ReasonCode } from './evidence
 
 const run = promisify(execFile);
 
-export type Section = 'summary' | 'experience' | 'education' | 'skills' | 'projects' | 'achievements' | 'interests' | 'about' | 'other';
+export type Section = 'summary' | 'experience' | 'education' | 'skills' | 'projects' | 'achievements' | 'interests' | 'about' | 'other' | /** What the person said about a topic of the week. */ 'views' | /** What the person answered when asked about one of their lines. */ 'stories';
 export const personUrl = (id: string): string => `person-material:${id}`;
 export const isPersonFact = (fact: Pick<EvidenceFact, 'source'>): boolean => fact.source.url.startsWith('person-material:');
 
@@ -39,10 +39,10 @@ const SECTION_HEADS: ReadonlyArray<[RegExp, Section | 'private']> = [
   [/^(references?|declaration|personal (details|information|particulars)|contact( details| information)?|referees)$/i, 'private'],
 ];
 
-const EMAIL = /[^\s@]+@[^\s@]+\.[a-z]{2,}/i;
+export const EMAIL = /[^\s@]+@[^\s@]+\.[a-z]{2,}/i;
 const PHONE_SHAPE = /\+?\d[\d\s().-]{8,}\d/g;
 /** A phone number: a run of digits and separators holding at least ten digits. A year range ("2019 - 2022") has eight. */
-const hasPhone = (text: string): boolean => (text.match(PHONE_SHAPE) ?? []).some((run) => run.replace(/\D/g, '').length >= 10);
+export const hasPhone = (text: string): boolean => (text.match(PHONE_SHAPE) ?? []).some((run) => run.replace(/\D/g, '').length >= 10);
 const LINK = /https?:\/\/|www\.[a-z0-9-]+\.[a-z]{2,}|\b(?:linkedin|github|twitter|instagram|facebook)\.com\b|\b[a-z0-9-]+\.(?:com|in|io|dev|me|org|net|co)\/[^\s]*/i;
 /** A link inside a line, with the words that only lead to it ("see", "at", "Portfolio:", "for more details"), so what is left still reads. A name such as Booking.com or Node.js is not a link. */
 const URL_PART = String.raw`(?:https?:\/\/\S+|www\.\S+|(?:[a-z]{2,3}\.)?(?:linkedin|github|gitlab|twitter|x|instagram|facebook|medium|behance|dribbble)\.(?:com|net)\/\S*|[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|in|io|dev|me|org|net|co|app|design)\/\S+)`;
@@ -54,7 +54,8 @@ const withoutLinks = (text: string): { text: string; had: boolean } => {
   return { text: rest, had: rest !== text };
 };
 const PERSONAL_DETAIL = /\b(date of birth|d\.?o\.?b\.?|born on|nationality|marital status|passport|aadhaar|aadhar|pan (no|number|card)|driving licen[cs]e|religion|gender|father'?s name|mother'?s name|visa status|current ctc|expected ctc|salary|notice period|residential address|permanent address|address)\b\s*[:\-]/i;
-const PIN_CODE = /\b\d{6}\b|\b[A-Z]{1,2}\d[A-Z\d]? ?\d[A-Z]{2}\b/;
+/** A postal code. Six digits followed by a plain word ("250000 orders"), a plus or a percent sign, or after a currency, are a count or an amount. */
+const PIN_CODE = /\b[Pp][Ii][Nn](?:\s*[Cc][Oo][Dd][Ee])?\b\D{0,5}\d{6}\b|(?<!(?:[₹$€£]|\b(?:[Rr][Ss]|INR|USD)\.?)\s*)\b[1-9]\d{5}\b(?!\s*(?:[+%]|(?!(?:and|or|is|in|near|since|where|with)\b)[a-z]))|\b[A-Z]{1,2}\d[A-Z\d]? ?\d[A-Z]{2}\b/;
 
 /** Statements a person's own typing cannot prove: kept, but held until the person confirms them. */
 const NEEDS_CONFIRM: ReadonlyArray<RegExp> = [
@@ -170,6 +171,8 @@ export interface ResumeSuggestion { name: string; role: string; knownFor: string
 
 /** Cuts at a word boundary so a suggestion fits its box. */
 const fit = (text: string, max: number): string => (text.length <= max ? text : `${text.slice(0, max + 1).replace(/\s+\S*$/, '')}`.slice(0, max));
+/** What a document calls itself at the top: never the person's name. */
+const DOCUMENT_TITLE = /^(?:my\s+)?(?:curriculum vitae|resume|résumé|cv|bio-?data)$/i;
 const NAME = /^\p{Lu}[\p{L}.'-]*(?:\s+\p{Lu}[\p{L}.'-]*){1,3}$/u;
 
 /**
@@ -180,7 +183,8 @@ export function suggestFromResume(raw: string): ResumeSuggestion {
   const head: string[] = [];
   for (const line of raw.replace(/\r/g, '').split('\n').map((l) => l.trim()).filter(Boolean)) {
     if (headingOf(line) !== null || head.length === 6) break;
-    head.push(line.replace(BULLET, ''));
+    const words = line.replace(BULLET, '');
+    if (!DOCUMENT_TITLE.test(words)) head.push(words);
   }
   const usable = (text: string): boolean => text !== '' && !EMAIL.test(text) && !hasPhone(text) && !LINK.test(text) && !PERSONAL_DETAIL.test(text) && !PIN_CODE.test(text);
   const nameAt = head.findIndex((l) => NAME.test(l) && usable(l));

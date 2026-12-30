@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { POST as clientsPost } from '../api/clients.ts';
-import { GET as workspacesGet, POST as workspacesPost } from '../api/_v1/workspaces.ts';
+import { GET as workspacesGet, PATCH as workspacesPatch, POST as workspacesPost } from '../api/_v1/workspaces.ts';
 import { call, withProducts } from '../dev/product-test-kit.ts';
-import { UNLIMITED_BRANDS, brandsFeed, NO_BRAND_SETTINGS, withDefaultBrands, withGroupBrands } from './brands.ts';
+import { UNLIMITED_BRANDS, brandsFeed, NO_BRAND_SETTINGS, parseBrandSettings, withDefaultBrands, withGroupBrands } from './brands.ts';
 import type { ClientsFile } from './clients.ts';
-import { loadBrandSettings } from './store.ts';
+import { loadBrandSettings, loadClients } from './store.ts';
 
 const NOW = Date.parse('2026-11-20T10:00:00Z');
 const clients: ClientsFile = {
@@ -23,8 +23,8 @@ test('the staff feed lists each product customer with their allowance and use, t
   const feed = brandsFeed(settings, clients);
   assert.deepEqual([feed.defaultBrands, feed.ceiling], [2, 100]);
   assert.deepEqual(feed.customers, [
-    { product: 'brandbasket', group: 'biz-2', name: 'Asha Salon', brandsAllowed: 2, brandsUsed: 1, brandsTotal: 1, custom: false },
-    { product: 'brandbasket', group: 'biz-1', name: 'Om Sweets', brandsAllowed: 4, brandsUsed: 1, brandsTotal: 2, custom: true },
+    { product: 'brandbasket', group: 'biz-2', name: 'Asha Salon', brands: [{ name: 'Asha Salon', archived: false }], brandsAllowed: 2, brandsUsed: 1, brandsTotal: 1, custom: false },
+    { product: 'brandbasket', group: 'biz-1', name: 'Om Sweets', brands: [{ name: 'Om Sweets', archived: false }, { name: 'Om Cafe', archived: true }], brandsAllowed: 4, brandsUsed: 1, brandsTotal: 2, custom: true },
   ]);
   assert.deepEqual(feed.log.map((l) => [l.what, l.old, l.new]), [['brandbasket:biz-1', null, 4], ['default', 1, 2]], 'newest first, our own clients are not customers');
 });
@@ -72,4 +72,32 @@ test('the team sets the default and one customer\'s number from the dashboard; t
       else process.env['EDIT_SECRET'] = before;
     }
   });
+});
+
+test('a customer is shown under their own business name once the product gives it, however their first brand is renamed', async () => {
+  await withProducts(async () => {
+    await call(workspacesPost, '/api/v1/workspaces', { json: { externalId: 'biz-1', name: 'AlsoNotify' } });
+    const read = async (): Promise<unknown> => (await call(workspacesGet, '/api/v1/workspaces?group=biz-1')).body['customerName'];
+    const name = (json: unknown): Promise<{ status: number; body: Record<string, unknown> }> => call(workspacesPatch, '/api/v1/workspaces', { method: 'PATCH', json });
+    const shown = async (): Promise<string | undefined> => brandsFeed((await loadBrandSettings()).settings, (await loadClients()).file).customers[0]?.name;
+    assert.deepEqual([await read(), await shown()], [null, 'AlsoNotify'], 'the first brand stands in until then');
+
+    const kept = await name({ group: 'biz-1', customerName: '  G-corp ' });
+    assert.deepEqual([kept.status, kept.body], [200, { customerName: 'G-corp' }]);
+    assert.deepEqual([await read(), await shown()], ['G-corp', 'G-corp']);
+
+    // The limits and their log are not touched, and changing a limit keeps the name.
+    const { settings } = await loadBrandSettings();
+    assert.deepEqual([settings.groups, settings.log], [{}, []]);
+    assert.deepEqual(withGroupBrands(settings, 'brandbasket', 'biz-1', 10, 'owner', NOW).names, { 'brandbasket:biz-1': 'G-corp' });
+
+    assert.equal((await name({ group: 'biz-1', customerName: '  ' })).status, 400);
+    assert.equal((await name({ group: 'nobody', customerName: 'X' })).status, 404);
+    assert.equal((await name({ group: 'not an id!', customerName: 'X' })).status, 400);
+    assert.equal(await read(), 'G-corp');
+  });
+});
+
+test('an odd stored name is left out and never stops the limits from being read', () => {
+  assert.deepEqual(parseBrandSettings({ defaultBrands: 4, groups: { 'brandbasket:biz-1': 10 }, names: { 'brandbasket:biz-1': 7, 'brandbasket:biz-2': 'Asha' } }), { defaultBrands: 4, groups: { 'brandbasket:biz-1': 10 }, names: { 'brandbasket:biz-2': 'Asha' }, log: [] });
 });

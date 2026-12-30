@@ -91,7 +91,7 @@ test('GET /api/v1/workspaces?group= lists only this product\'s workspaces of tha
     // Another product sees only its own workspace under the same group id, and an unknown group is an empty list with the default allowance.
     const other = await call(workspacesGet, '/api/v1/workspaces?group=biz-1', { key: OTHER_KEY });
     assert.deepEqual((other.body['workspaces'] as Array<Record<string, unknown>>).map((w) => w['name']), ['Same id, another product']);
-    assert.deepEqual((await call(workspacesGet, '/api/v1/workspaces?group=nobody')).body, { workspaces: [], brandsAllowed: 1, brandsUnlimited: false, brandsUsed: 0, ceiling: 100 });
+    assert.deepEqual((await call(workspacesGet, '/api/v1/workspaces?group=nobody')).body, { workspaces: [], customerName: null, brandsAllowed: 1, brandsUnlimited: false, brandsUsed: 0, ceiling: 100 });
     expectError(await call(workspacesGet, '/api/v1/workspaces?group=bad%20group'), 400, 'INVALID_GROUP', 'a bad group');
     expectError(await call(workspacesGet, '/api/v1/workspaces'), 400, 'INVALID_EXTERNAL_ID', 'neither id nor group');
     expectError(await call(workspacesGet, '/api/v1/workspaces?group=biz-1', { key: null }), 401, 'UNAUTHORIZED', 'no key');

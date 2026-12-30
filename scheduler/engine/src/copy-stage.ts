@@ -16,7 +16,7 @@ import type { NotDrawn } from './not-drawn.ts';
 export type CopyState = 'pending' | 'kept' | 'dropped';
 
 export class CopyStageError extends Error {
-  readonly code: 'NOT_FOUND' | 'INVALID' | 'ALREADY_DRAWN' | 'CLOSED' | 'REJECTED' | 'LOCKED' | 'CONFLICT' | 'LIMIT' | 'DAY_PASSED' | 'OUTSIDE_WEEK';
+  readonly code: 'NOT_FOUND' | 'INVALID' | 'ALREADY_DRAWN' | 'CLOSED' | 'REJECTED' | /** A person's own words, refused with a sentence that is theirs to read. */ 'PERSON_WORDS' | 'LOCKED' | 'CONFLICT' | 'LIMIT' | 'DAY_PASSED' | 'OUTSIDE_WEEK';
   constructor(code: CopyStageError['code'], message: string) {
     super(message);
     this.name = 'CopyStageError';
@@ -38,6 +38,8 @@ export interface CopyPost {
   edited?: boolean;
   /** The owner's own sign-off wording for this poster: only what differs from the brand's name and the website's address; an empty string leaves that line off. */
   signoff?: { brandName?: string; domain?: string };
+  /** Set when the note says that something this post was written from has changed since: it goes once the owner keeps or edits the post. */
+  recheck?: true;
   /** A note for the owner, such as "weak headline: it tells the reader nothing specific". Advice only: the owner can still keep the post. */
   advice?: string;
   state: CopyState;
@@ -251,6 +253,11 @@ export class CopyStage {
       // A dropped post that was given a new topic cannot be taken back to undecided: the new topic stands in its place.
       if (state === 'pending' && batch.replacedBy?.[postId] !== undefined) throw new CopyStageError('CONFLICT', 'a new topic was already written for this post, so it cannot be put back');
       post.state = state;
+      // Keeping a post after being asked to read it again is the answer to that note.
+      if (state === 'kept' && post.recheck) {
+        delete post.recheck;
+        delete post.advice;
+      }
       // A topic she drops, or takes back, is no longer waiting for a picture.
       if (state !== 'kept' && batch.notDrawn?.[postId] !== undefined) {
         // It was never drawn, so it is no longer marked as sent either: without this it would be locked again, with no picture and no reason shown.
@@ -473,7 +480,27 @@ export class CopyStage {
       else if (words.signoff !== undefined) post.signoff = words.signoff;
       post.edited = true;
       delete post.advice;
+      delete post.recheck;
       return { batch, result: batch };
+    });
+  }
+
+  /** Puts waiting posts back to undecided with a note each, because something they were written from has changed. A dropped post and one already sent to be drawn are left as they are. Returns how many were changed. */
+  askAgain(planFile: string, notes: Readonly<Record<string, string>>): number {
+    return this.change(planFile, (batch) => {
+      if (!batch) throw new CopyStageError('NOT_FOUND', 'no copy batch for that plan');
+      let changed = 0;
+      for (const post of batch.posts) {
+        const note = notes[post.postId];
+        if (note === undefined || batch.closedAt || post.state === 'dropped' || postLocked(batch, post)) continue;
+        post.state = 'pending';
+        post.advice = note;
+        post.recheck = true;
+        delete post.decidedBy;
+        delete post.decidedAt;
+        changed += 1;
+      }
+      return { batch, result: changed };
     });
   }
 
