@@ -246,6 +246,9 @@ async function sendFile(request: Request): Promise<Response> {
   return json(200, { ok: true, id });
 }
 
+/** The longest name kept with a message we sent. */
+const MAX_CONTACT_NAME = 60;
+
 /**
  * Sends one approved template to one person from the chat: the way to reach someone whose 24-hour window has closed. The rules of a
  * campaign hold: nobody who sent STOP or said no, a marketing template only to someone who agreed, and within the daily limit.
@@ -279,7 +282,8 @@ async function sendApprovedTemplate(brand: string, body: Record<string, unknown>
     const params = fillParams(template, values, person, backups as Record<string, string>, extras, now);
     const id = await sendTemplate(config, to, template.name, template.language, params, template, extras);
     const words = `[template: ${template.name}] ${renderTemplate(template, params)}`;
-    await keepSent({ id, direction: 'out', contact: to, type: 'template', text: words, at: new Date(now).toISOString(), phoneNumberId: config.phoneNumberId, status: 'sent' });
+    const contactName = typeof body['contactName'] === 'string' ? body['contactName'].trim().slice(0, MAX_CONTACT_NAME) : '';
+    await keepSent({ id, direction: 'out', contact: to, ...(contactName ? { contactName } : {}), type: 'template', text: words, at: new Date(now).toISOString(), phoneNumberId: config.phoneNumberId, status: 'sent' });
     // The message has gone: a count that cannot be saved is logged, never reported as a failed send.
     await changeCrm(brand, (current) => ({ crm: countSent(current, 1, now), extra: null })).catch((error: unknown) => console.error(`whatsapp: could not count a template of ${brand}: ${describeError(error)}`));
     const messages = await loadWhatsApp();
