@@ -6,6 +6,7 @@ import { isAuthorized } from '../lib/http.js';
 import { productOf } from '../lib/product-request.js';
 import { PUBLIC_SEND_MAX_BYTES } from '../lib/whatsapp-api-keys.js';
 import { MAX_VIDEO_BYTES } from '../lib/whatsapp-files.js';
+import { STORE_HOOK_MAX_BYTES } from '../lib/whatsapp-store-orders.js';
 import { HOOK_MAX_BYTES } from '../lib/whatsapp-flow-hook.js';
 
 export type Handler = (request: Request) => Response | Promise<Response>;
@@ -111,6 +112,9 @@ export const routes: Record<string, Route | undefined> = {
   },
   '/api/public/v1/messages/send': { method: 'POST', maxBodyBytes: PUBLIC_SEND_MAX_BYTES, load: () => import('../api/_public/whatsapp-send.js').then((m) => m.POST) },
   '/api/public/v1/flows/hook': { method: 'POST', maxBodyBytes: HOOK_MAX_BYTES, load: () => import('../api/_public/whatsapp-flow-hook.js').then((m) => m.POST) },
+  '/api/public/v1/staff/notify': { method: 'POST', maxBodyBytes: PUBLIC_SEND_MAX_BYTES, load: () => import('../api/_public/whatsapp-staff-notify.js').then((m) => m.POST) },
+  // Public: an online store's calls about its orders, signed by the store.
+  '/api/public/v1/store/hook': { method: 'POST', maxBodyBytes: STORE_HOOK_MAX_BYTES, load: () => import('../api/_public/whatsapp-store-hook.js').then((m) => m.POST) },
   // Public: the redirect behind a template's website button that counts clicks.
   '/api/click': { method: 'ANY', maxBodyBytes: 1024, load: async () => { const m = await import('../api/_public/whatsapp-click.js'); return (request) => (request.method === 'GET' ? m.GET(request) : request.method === 'HEAD' ? m.HEAD(request) : new Response(null, { status: 405 })); } },
   '/api/whatsapp-media': { method: 'GET', load: () => import('../api/whatsapp-media.js').then((m) => m.GET) },
