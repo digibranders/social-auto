@@ -1,7 +1,10 @@
 import { isSignedIn } from './security.js';
 
 export type Platform = 'facebook' | 'linkedin' | 'instagram' | 'google';
-export type Outcome = 'connected' | 'denied' | 'failed' | 'expired' | 'nolocation' | 'inuse';
+export type Outcome = 'connected' | 'denied' | 'failed' | 'expired' | 'nolocation' | 'nopage' | 'noaccount' | 'inuse';
+
+/** Why a connection failed, as a product is told it in `reason`. The other outcomes need no reason. */
+const REASON: Partial<Record<Outcome, string>> = { expired: 'EXPIRED', nolocation: 'NO_LOCATION', nopage: 'NO_PAGE', noaccount: 'NO_ACCOUNT', inuse: 'ACCOUNT_IN_USE' };
 
 const NAME: Record<Platform, string> = { facebook: 'Facebook', linkedin: 'LinkedIn', instagram: 'Instagram', google: 'Google Business listing' };
 
@@ -25,6 +28,10 @@ function messageFor(platform: Platform, outcome: Outcome): { title: string; body
       return { title: 'This link has run out of time', body: 'Please open the link you were sent again and press Allow. If it keeps failing, tell the person who sent it.' };
     case 'nolocation':
       return { title: 'No business listing found', body: 'That Google account does not manage a business listing. Please open the link again and sign in with the account that manages it. If it keeps failing, tell the person who sent it.' };
+    case 'nopage':
+      return { title: 'No Facebook Page was chosen', body: 'Facebook only lets us post to a Page, not to a personal profile. Please open the link again and tick the Page you manage. If you do not have one yet, make it on Facebook first.' };
+    case 'noaccount':
+      return { title: 'No business account was chosen', body: 'Instagram only lets us post to a Business or Creator account. Please switch your account to a professional one in Instagram, then open the link again and choose it.' };
     case 'inuse':
       return { title: 'That account is already connected', body: `This ${name} is already connected somewhere else, so we did not change anything. Go back and choose whether to move it, or connect a different account.` };
     case 'failed':
@@ -56,14 +63,11 @@ export function finishConnect(options: {
   if (options.returnUrl) {
     const back = new URL(options.returnUrl);
     // A product only knows connected, denied or failed; why it failed rides along as `reason` for a product that wants to say so.
-    back.searchParams.set('social', outcome === 'expired' || outcome === 'nolocation' || outcome === 'inuse' ? 'failed' : outcome);
+    const reason = REASON[outcome];
+    back.searchParams.set('social', reason ? 'failed' : outcome);
     back.searchParams.set('channel', platform);
-    if (outcome === 'expired') back.searchParams.set('reason', 'EXPIRED');
-    if (outcome === 'nolocation') back.searchParams.set('reason', 'NO_LOCATION');
-    if (outcome === 'inuse') {
-      back.searchParams.set('reason', 'ACCOUNT_IN_USE');
-      if (options.heldBy) back.searchParams.set('heldBy', options.heldBy);
-    }
+    if (reason) back.searchParams.set('reason', reason);
+    if (outcome === 'inuse' && options.heldBy) back.searchParams.set('heldBy', options.heldBy);
     headers.set('Location', back.toString());
     return new Response(null, { status: 302, headers });
   }

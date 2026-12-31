@@ -6,6 +6,7 @@
  */
 import { guardFor, refusal } from '../../lib/connect-guard.js';
 import { connectLog, type ConnectLogFields, type ConnectReason } from '../../lib/connect-log.js';
+import { backUrl, clearedReturnCookie } from '../../lib/connect-return.js';
 import { describeError } from '../../lib/http.js';
 import { callbackUrl, clearedConnectCookie, CONNECT_COOKIE, parseConnectCookie, readModeCookie, statesMatch } from '../../lib/facebook-flow.js';
 import { finishConnect, type Outcome } from '../../lib/connect-result.js';
@@ -26,7 +27,7 @@ function wrongAccount(request: Request, reason: 'WRONG_ACCOUNT' | 'SAME_ACCOUNT'
 }
 
 const finish = (request: Request, outcome: Outcome, brand?: string, returnUrl: string | null = null, heldBy?: string): Response =>
-  finishConnect({ request, platform: 'facebook', outcome, clearCookie: clearedConnectCookie(), ...(brand ? { brand } : {}), returnUrl, ...(heldBy ? { heldBy } : {}) });
+  finishConnect({ request, platform: 'facebook', outcome, clearCookie: clearedConnectCookie(), extraCookies: [clearedReturnCookie(CONNECT_COOKIE)], ...(brand ? { brand } : {}), returnUrl: returnUrl ?? backUrl(request, CONNECT_COOKIE), ...(heldBy ? { heldBy } : {}) });
 
 /** Writes what was decided to the server log, with the reason when it was not a success. */
 const record = (outcome: Outcome, reason?: ConnectReason, extra: Pick<ConnectLogFields, 'brand' | 'status' | 'providerError'> = {}): void =>
@@ -83,6 +84,11 @@ export async function GET(request: Request): Promise<Response> {
     if (refused) {
       record('inuse', 'publisher-refused', { brand: saved.brand, status: response.status });
       return finish(request, 'inuse', saved.brand, saved.returnUrl, refused.heldBy);
+    }
+    // The person approved, but gave nothing we can post to: the publisher's 422.
+    if (response.status === 422) {
+      record('nopage', 'publisher-refused', { brand: saved.brand, status: response.status });
+      return finish(request, 'nopage', saved.brand, saved.returnUrl);
     }
     if (!response.ok) console.error(`facebook-connect answered ${response.status}`);
     record(response.ok ? 'connected' : 'failed', response.ok ? undefined : 'publisher-failed', { brand: saved.brand, status: response.status });

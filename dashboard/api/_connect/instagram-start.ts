@@ -6,7 +6,7 @@
 import { attachInvite } from '../../lib/connect-guard.js';
 import { connectLog } from '../../lib/connect-log.js';
 import { isBrand, newState } from '../../lib/facebook-flow.js';
-import { authorizeLink, callbackUrl, connectCookie, facebookLoginLink, usesFacebookLogin } from '../../lib/instagram-flow.js';
+import { authorizeLink, callbackUrl, connectCookie, facebookLoginLink, INSTAGRAM_COOKIE, usesFacebookLogin } from '../../lib/instagram-flow.js';
 import { verifyInvite } from '../../lib/linkedin-flow.js';
 import { isSignedIn } from '../../lib/security.js';
 
@@ -45,5 +45,5 @@ export function GET(request: Request): Response {
       'Set-Cookie': connectCookie(state, brand, invited?.returnUrl ?? null),
       'Cache-Control': 'no-store',
     },
-  }), token);
+  }), token, { cookie: INSTAGRAM_COOKIE, returnUrl: invited?.returnUrl ?? null });
 }
