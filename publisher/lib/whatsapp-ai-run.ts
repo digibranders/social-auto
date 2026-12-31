@@ -3,7 +3,8 @@
  *
  * The work is done after Meta has had its answer, so a slow model never holds up the webhook. Before anything is sent the chat is looked at
  * again: a person who took it over, a newer message or a STOP in the meantime wins. Limits: WHATSAPP_AI_MONTHLY_CAP questions a month for
- * each client, and 20 automatic answers a day to one person, so two robots cannot talk to each other for ever.
+ * each client, and 20 automatic answers a day to one person, so two robots cannot talk to each other for ever. The AI of another client here
+ * is not answered at all.
  */
 import { randomUUID } from 'node:crypto';
 import { changeTeamFile } from '../api/whatsapp.js';
@@ -13,11 +14,12 @@ import { EditError } from './overrides.js';
 import { loadWhatsApp, loadWhatsAppAi, loadWhatsAppCrm, loadWhatsAppNumbers, saveWhatsAppAi } from './store.js';
 import { AiError, aiFromEnv, answerPace, askModel, cleanSettings, monthOf, readDecision, transcriptOf, waitingDraft, type AiChat, type AiDraft, type AiFile, type AiLast, type AiSettings, type Decision, type Line } from './whatsapp-ai.js';
 import { hasStopped } from './whatsapp-crm.js';
+import { digitsOf } from './whatsapp-crm-contacts.js';
 import { chatIsQuiet } from './whatsapp-flows-run.js';
 import { sendAndKeep } from './whatsapp-keep.js';
-import { brandConfig, scopeMessages } from './whatsapp-numbers.js';
+import { brandConfig, scopeMessages, type NumberEntry, type NumbersFile } from './whatsapp-numbers.js';
 import { askForHuman } from './whatsapp-team.js';
-import { MAX_TEXT_LENGTH, sendText, showTyping, windowLeftMs, type IncomingMessage, type WhatsAppConfig, type WhatsAppMessage } from './whatsapp.js';
+import { describeNumber, MAX_TEXT_LENGTH, sendText, showTyping, windowLeftMs, type IncomingMessage, type WhatsAppConfig, type WhatsAppMessage } from './whatsapp.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MAX_DAILY_ANSWERS = 20;
@@ -101,6 +103,47 @@ async function stillOurs(brand: string, message: IncomingMessage): Promise<Whats
   return hasStopped((await loadWhatsAppCrm(brand)).file, message.from) ? null : messages;
 }
 
+/** How long a number Meta would not describe is left alone before it is asked for again. */
+const NUMBER_RETRY_MS = 10 * 60 * 1000;
+/** The phone number behind each of our number ids, in digits. It never changes for an id, so it is asked for once. */
+const knownNumbers = new Map<string, { digits: string | null; askAgainAt: number }>();
+
+/** Empties what is remembered about our numbers. */
+export const forgetNumbers = (): void => knownNumbers.clear();
+
+async function digitsOfNumber(numbers: NumbersFile, entry: NumberEntry): Promise<string | null> {
+  const known = knownNumbers.get(entry.phoneNumberId);
+  if (known && (known.digits !== null || known.askAgainAt > Date.now())) return known.digits;
+  const config = brandConfig(numbers, entry.brand);
+  let digits: string | null = null;
+  try {
+    // Without the business account, which is not needed here and would be a second question to Meta.
+    if (config) digits = digitsOf((await describeNumber({ phoneNumberId: config.phoneNumberId, token: config.token })).displayPhoneNumber) || null;
+  } catch (error) {
+    console.error(`whatsapp ai: ${entry.brand}: its phone number could not be read: ${describeError(error)}`);
+  }
+  knownNumbers.set(entry.phoneNumberId, { digits, askAgainAt: Date.now() + NUMBER_RETRY_MS });
+  return digits;
+}
+
+/** Whether the one writing is another client's number that the AI answers for too. Answering it would be two robots talking to each other. */
+async function isAnotherRobot(brand: string, contact: string): Promise<boolean> {
+  const { file: numbers } = await loadWhatsAppNumbers();
+  const isRobot = async (entry: NumberEntry): Promise<boolean> => (await loadWhatsAppAi(entry.brand)).file.settings.mode === 'auto' && (await digitsOfNumber(numbers, entry)) === contact;
+  const found = await Promise.all(
+    numbers.numbers
+      .filter((entry) => entry.brand !== brand)
+      // What is wrong with another client's file must not stop this client's answers.
+      .map((entry) =>
+        isRobot(entry).catch((error: unknown) => {
+          console.error(`whatsapp ai: ${entry.brand}: could not look at its AI settings: ${describeError(error)}`);
+          return false;
+        }),
+      ),
+  );
+  return found.includes(true);
+}
+
 const note = (brand: string, contact: string, action: AiLast['action'], now: number): Promise<unknown> =>
   changeAi(brand, (file) => ({ file: withChat(file, contact, ({ draft: _old, ...chat }) => ({ ...chat, last: { action, at: new Date(now).toISOString() } })), extra: null }));
 
@@ -142,6 +185,10 @@ async function answer(brand: string, config: WhatsAppConfig, message: IncomingMe
   const { file } = await loadWhatsAppAi(brand);
   const model = aiFromEnv();
   if (file.settings.mode === 'off' || !model) return;
+  if (file.settings.mode === 'auto' && (await isAnotherRobot(brand, message.from))) {
+    console.log(`whatsapp ai: ${brand}: not answered, the sender is another client whose AI answers by itself`);
+    return;
+  }
   if (FILES.has(message.type)) return toPerson(brand, config, message, file.settings.mode, true);
   const lately = (file.chats[message.from]?.sentAt ?? []).filter((at) => Date.parse(at) > Date.now() - DAY_MS);
   if (lately.length >= MAX_DAILY_ANSWERS) return toPerson(brand, config, message, file.settings.mode, false);

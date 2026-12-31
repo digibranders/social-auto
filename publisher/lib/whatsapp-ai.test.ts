@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, afterEach, before, beforeEach, test } from 'node:test';
@@ -12,8 +12,8 @@ delete process.env['WHATSAPP_AUTOMATION'];
 delete process.env['WHATSAPP_GRAPH_URL'];
 
 const { aiFromEnv, answerPace, cleanSettings, DEFAULT_AI, inventedFact, monthOf, parseAiFile, plainWords, readDecision, transcriptOf } = await import('./whatsapp-ai.ts');
-const { aiIdle, changeAi, discardAiDraft, sendAiDraft, tryAi } = await import('./whatsapp-ai-run.ts');
-const { loadWhatsApp, loadWhatsAppAi, loadWhatsAppTeam, saveClients, saveWhatsApp, saveWhatsAppAi, saveWhatsAppNumbers, saveWhatsAppTeam, saveWhatsAppCrm } = await import('./store.ts');
+const { aiIdle, changeAi, forgetNumbers, discardAiDraft, sendAiDraft, tryAi } = await import('./whatsapp-ai-run.ts');
+const { loadWhatsApp, loadWhatsAppAi, loadWhatsAppNumbers, loadWhatsAppTeam, saveClients, saveWhatsApp, saveWhatsAppAi, saveWhatsAppNumbers, saveWhatsAppTeam, saveWhatsAppCrm } = await import('./store.ts');
 const { onIncoming } = await import('./whatsapp-automation.ts');
 const { applyEvents, EMPTY_WHATSAPP } = await import('./whatsapp.ts');
 const { EMPTY_CRM } = await import('./whatsapp-crm.ts');
@@ -33,6 +33,9 @@ let modelStatus = 200;
 let stopReason = 'end_turn';
 let whileThinking: (() => Promise<void>) | null = null;
 let counter = 0;
+/** What Meta says each number looks like; a number missing here cannot be read. */
+let shownAs: Record<string, string> = {};
+let numberReads: string[] = [];
 const realFetch = globalThis.fetch;
 
 before(async () => {
@@ -46,6 +49,11 @@ before(async () => {
   await saveClients({ clients: [] }, null);
   await saveWhatsAppNumbers({ numbers: [{ brand: BRAND, phoneNumberId: '111222333', wabaId: '999000111', token: encrypt('BB-TOKEN', Buffer.from('07'.repeat(32), 'hex')) }] }, null);
   globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    if (init?.body === undefined) {
+      const id = new URL(String(input)).pathname.split('/').at(-1)!;
+      numberReads.push(id);
+      return shownAs[id] ? Response.json({ id, display_phone_number: shownAs[id] }) : Response.json({ error: { message: 'no' } }, { status: 500 });
+    }
     const body = JSON.parse(String(init?.body));
     if (String(input).startsWith('https://model.test')) {
       assert.equal(String(input), 'https://model.test/v1/messages');
@@ -330,6 +338,66 @@ test('the monthly limit and the limit for one person are kept', async () => {
   await writes('Three');
   assert.equal(asked.length, 0, 'two robots talking to each other stop');
   assert.ok((await loadWhatsAppTeam(BRAND)).file.chats[LEAD]?.askedHumanAt);
+});
+
+const OTHER = 'alsonotify';
+const ours = { brand: BRAND, phoneNumberId: '111222333', wabaId: '999000111', token: encrypt('BB-TOKEN', Buffer.from('07'.repeat(32), 'hex')) };
+
+/** A second client whose own number is the one writing to us. */
+async function withOtherClient(mode: AiSettings['mode'], run: () => Promise<void>): Promise<void> {
+  shownAs = { '444555666': '+91 98000 00001' };
+  numberReads = [];
+  forgetNumbers();
+  await saveWhatsAppNumbers({ numbers: [ours, { ...ours, brand: OTHER, phoneNumberId: '444555666' }] }, (await loadWhatsAppNumbers()).etag);
+  await saveWhatsAppAi(OTHER, { settings: { ...settings, mode }, chats: {} }, (await loadWhatsAppAi(OTHER)).etag);
+  try {
+    await run();
+  } finally {
+    await saveWhatsAppNumbers({ numbers: [ours] }, (await loadWhatsAppNumbers()).etag);
+    forgetNumbers();
+  }
+}
+
+test('the AI does not talk to the AI of another client, and Meta is asked for that number once', async () => {
+  await withOtherClient('auto', async () => {
+    await writes('We build websites. What do you do?');
+    await writes('Hello?');
+    assert.deepEqual([asked.length, sent.length], [0, 0]);
+    assert.deepEqual(numberReads, ['444555666']);
+    assert.equal((await loadWhatsAppAi(BRAND)).file.usage, undefined, 'it does not count as a question');
+  });
+});
+
+test('another client whose AI does not answer by itself is a person, and gets an answer', async () => {
+  for (const mode of ['off', 'draft'] as const) {
+    sent = [];
+    await withOtherClient(mode, async () => {
+      await writes('How much?');
+      assert.equal(sent.length, 1, mode);
+      assert.deepEqual(numberReads, [], 'no need to ask Meta');
+    });
+  }
+});
+
+test('someone else is answered while another client is on automatic, also when its number cannot be read', async () => {
+  await withOtherClient('auto', async () => {
+    shownAs = { '444555666': '+1 555-155-1903' };
+    await writes('How much?');
+    assert.equal(sent.length, 1);
+    forgetNumbers();
+    shownAs = {};
+    numberReads = [];
+    await writes('And then?');
+    await writes('Hello?');
+    assert.equal(sent.length, 3);
+    assert.deepEqual(numberReads, ['444555666'], 'a number that cannot be read is not asked for at every message');
+    const file = join(dir, `whatsapp-ai-${OTHER}.json`);
+    const whole = await readFile(file, 'utf8');
+    await writeFile(file, '{"settings":');
+    await writes('Still there?');
+    await writeFile(file, whole);
+    assert.equal(sent.length, 4, 'a broken file of another client does not stop this one');
+  });
 });
 
 test('trying it answers a question and sends nothing', async () => {
