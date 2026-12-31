@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { aiConfigFromEnv } from './ai.ts';
 import type { PlannedPost } from './content.ts';
+import type { Tile } from './logo-tiles.ts';
 import { problemWithSketch, sketchDeps, sketchHtml, type Sketch } from './person-sketch.ts';
 
 const CAPTION = 'Our menu had 64 dishes. We threw away food every night.\n\nI cut it to 22. My mother asked, “where is the fish curry?”\n\nIt went back on the next day.';
@@ -75,21 +76,23 @@ test('drawing again gives a different kind of drawing, and one that keeps failin
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('a painting is looked at before it is used: one that will not do is painted once more as another scene, and after three the words are shown instead', async () => {
+test('a painting is looked at before it is used: one that will not do is painted once more as another scene, and after four the words are shown instead', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'person-paint-'));
-  const fine = { looksLike: 'a pot of food', texts: ['Where is the', 'fish curry?'], lineTrue: true, people: false, logo: false, photo: false, broken: false, fits: true };
+  const fine = { looksLike: 'a pot of food', texts: ['Where is the', 'fish curry?'], lineTrue: true, people: false, logo: false, photo: false, broken: false, astray: '', told: true, fits: true };
   const scene = (n: number, label = '') => ({ kind: 'scene', subject: 'fish curry', scene: `A clay pot of fish curry on counter ${n}`, label, line: 'Where is the fish curry?' });
-  const run = async (brand: string, answers: unknown[]): Promise<{ prompts: string[]; asked: string[]; page: string }> => {
+  const run = async (brand: string, answers: unknown[], caption = CAPTION, named: unknown[] = [], found: number[] = []): Promise<{ prompts: string[]; asked: string[]; page: string }> => {
     const prompts: string[] = [];
     const asked: string[] = [];
     let page = '';
     const fetchFn = (async (_url: unknown, init: RequestInit) => {
-      asked.push(String(init.body));
-      return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(answers.shift()) } }], usage: { prompt_tokens: 1, completion_tokens: 1 } }), { status: 200, headers: { 'content-type': 'application/json' } });
+      const reading = String(init.body).includes('know by their logo');
+      if (!reading) asked.push(String(init.body));
+      return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(reading ? { tools: named } : answers.shift()) } }], usage: { prompt_tokens: 1, completion_tokens: 1 } }), { status: 200, headers: { 'content-type': 'application/json' } });
     }) as typeof fetch;
     const deps = sketchDeps({
-      layoutsOnly: false, ai: aiConfigFromEnv({ OPENAI_API_KEY: 'sk-test-key-1234', AI_PROVIDER: 'openai' }), brandDir: join(dir, brand), posts: [post], fetchFn,
+      layoutsOnly: false, ai: aiConfigFromEnv({ OPENAI_API_KEY: 'sk-test-key-1234', AI_PROVIDER: 'openai' }), brandDir: join(dir, brand), posts: [{ ...post, caption }], fetchFn,
       paint: async (prompt, out) => { prompts.push(prompt); writeFileSync(out, 'jpg'); }, capture: async (html, png) => { page = html; writeFileSync(png, 'png'); }, toJpeg: async (_png, jpg) => writeFileSync(jpg, 'jpg'),
+      findTiles: async (picture) => ({ picture, tiles: Array.from({ length: found.shift() ?? named.length }, (_, i): Tile => [[100 + i * 200, 100], [220 + i * 200, 100], [220 + i * 200, 220], [100 + i * 200, 220]]) }),
     });
     await deps.scene!('prompt', join(dir, 'person-01-1.attempt1.jpg'), { shape: 'square', width: 1080, height: 1080 });
     return { prompts, asked, page };
@@ -121,13 +124,58 @@ test('a painting is looked at before it is used: one that will not do is painted
     assert.match(aside.asked[1] ?? '', /Our menu had 64 dishes/, 'the look over reads the post itself');
     assert.match(aside.asked[2] ?? '', /a birthday cake/, 'the next scene is told what the first one looked like');
 
+    // The picture and its line have to tell what happened, not only show a thing the post names.
+    const vague = await run('asha', [scene(1), { ...fine, told: false }, scene(2), { ...fine, astray: 'a leaf drawn on the menu' }, scene(3), fine]);
+    assert.equal(vague.prompts.length, 3);
+    assert.match(vague.asked[2] ?? '', /does not tell what happened/);
+    assert.match(vague.asked[4] ?? '', /a leaf drawn on the menu/, 'the next scene is told what had nothing to do with the post');
+
+    const spare = await run('asha', [scene(1), { ...fine, people: true }, scene(2), { ...fine, told: false }, scene(3), { ...fine, broken: true }, scene(4), { ...fine, logo: true }]);
+    assert.ok(spare.prompts.length === 4 && readFileSync(join(dir, 'person-01-1.attempt1.jpg'), 'utf8') === 'jpg' && spare.asked.length === 8, 'a painting that is only not clear enough goes before a card, which is not asked for');
+
+    const ideas = await run('asha', [{ point: 'the fish curry was missed', ideas: [{ ...scene(1), told: 2 }, { ...scene(2), told: 9 }, { ...scene(3), line: 'We saved 35% of our food', told: 10 }] }, fine]);
+    assert.match(ideas.prompts[0] ?? '', /counter 2\.\n/, 'of several ideas the clearest one that keeps to the post is painted');
+
     const labelled = await run('asha', [scene(1, 'Fish curry'), { ...fine, texts: ['WHERE IS THE FISH CURRY?', 'FISH CURRY'] }]);
     assert.equal(labelled.prompts.length, 1, 'the one label asked for may be read');
     assert.match(labelled.prompts[0] ?? '', /"Fish curry"/);
 
-    const words = await run('asha', [scene(1), { ...fine, texts: ['Where is the fish cury?'] }, scene(2), { ...fine, people: true }, scene(3), { ...fine, broken: true }, good[0]]);
-    assert.equal(words.prompts.length, 3, 'no more than three are paid for');
+    const words = await run('asha', [scene(1), { ...fine, texts: ['Where is the fish cury?'] }, scene(2), { ...fine, people: true }, scene(3), { ...fine, broken: true }, scene(4), { ...fine, fits: false }, good[0]]);
+    assert.equal(words.prompts.length, 4, 'no more than four are paid for');
     assert.ok(!words.page.includes('data:image') && words.page.includes('22 dishes'));
+
+    // A post that names tools has their real logos on the painted thing itself: the painter leaves blank tiles there, and code sets each logo on its tile.
+    assert.ok(!first.page.includes('<svg') && !/magenta/.test(first.prompts[0] ?? ''), 'no tool in the post, no tile and no logo');
+    const scan = { ...scene(1), subject: 'medical imaging', scene: 'A scan of medical imaging on a laptop', line: 'I work on medical imaging', place: 'as app icons in a row at the foot of the laptop screen' };
+    const useful = { ...fine, texts: ['I work on medical imaging', 'Python', 'Postgres'] };
+    const says = 'I work on medical imaging with Python and Postgres.';
+    const both = [{ written: 'Python', brand: 'Python' }, { written: 'Postgres', brand: 'PostgreSQL' }];
+    const tools = await run('asha', [scan, useful], says, both);
+    assert.equal(tools.prompts.length, 1, 'the names of the logos are not strange writing');
+    assert.equal(tools.page.match(/<svg /g)?.length, 2);
+    assert.equal(tools.page.match(/matrix3d\(/g)?.length, 2, 'each logo lies on its own tile');
+    assert.match(tools.asked[0] ?? '', /Python, Postgres are set on small blank tiles/, 'the scene is chosen with a place for them');
+    assert.match(tools.asked[1] ?? '', /small white tiles with the logos of Python, Postgres/);
+    assert.match(tools.prompts[0] ?? '', /Exactly two small blank square tiles.*as app icons in a row at the foot of the laptop screen\..*magenta/);
+    const missed = await run('asha', [scan, useful], says, both, [1, 2]);
+    assert.equal(missed.prompts.length, 2, 'a painting without a tile for each logo is painted again');
+    assert.equal(missed.asked.length, 2, 'the same scene, not another one');
+    const twice = await run('asha', [scan, scan, useful], says, both, [1, 0, 2]);
+    assert.match(twice.asked[1] ?? '', /0 blank tiles large enough to use instead of 2/, 'a scene that fails twice is given up');
+
+    // A post that is only about the tools has their logos as its picture; one that names fewer, or tells a story, does not.
+    const three = ['Python', 'PyTorch', 'LangChain'].map((brand) => ({ written: brand, brand }));
+    const mine = 'I build with Python, PyTorch and LangChain.';
+    const stack = await run('asha', [{ ...scene(1), line: 'I build with Python', stack: true }, { ...fine, texts: ['I build with Python'] }], mine, three);
+    assert.match(stack.prompts[0] ?? '', /closed lid of a laptop/);
+    assert.ok(!/fish curry|magenta/.test(stack.prompts[0] ?? ''));
+    assert.equal(stack.page.match(/<svg /g)?.length, 3);
+    const few = await run('asha', [{ ...scene(1), stack: true }, fine], `${CAPTION} We use Python.`, three);
+    assert.ok(!/laptop/.test(few.prompts[0] ?? ''), 'one logo is no picture of its own');
+    const card = await run('asha', [{ kind: 'x' }, { kind: 'x' }, { kind: 'x' }, { kind: 'x' }, { kind: 'x' }, { kind: 'x' }, { kind: 'x' }, { kind: 'x' }, { kind: 'x' }], mine, three);
+    assert.ok(!card.page.includes('data:image') && card.page.match(/<svg viewBox="0 0 24 24"/g)?.length === 3, 'the card that stands in carries the logos too');
+    assert.ok(card.page.indexOf('role="img"') < card.page.indexOf('I build with'), 'above its words');
+    assert.ok(!/(?:^|[}\s,])svg path\{/m.test(card.page), 'the pen that draws the arrow never goes over a logo');
 
     const hand = (prompt = ''): string => prompt.split('\n')[0] ?? '';
     assert.equal(hand(again.prompts[1]), hand(first.prompts[0]), 'a person keeps one way of painting');

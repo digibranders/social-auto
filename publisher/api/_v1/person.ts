@@ -3,8 +3,8 @@
  * lines taken from it, and ask for posts. The posts are written in the first person from those lines only, for LinkedIn only, and the person approves each one: nothing is approved for them.
  *
  * GET  /api/v1/person?externalId=...        {"setUp": false} or {"setUp": true, "hasMaterial", "profile", "facts": [{id, section, text, state: "ready" | "confirm" | "removed"}], "leftOut": {reason: count}}
- * POST /api/v1/person                       {"externalId", "name", "role", "knownFor"?, "audience"?, "tone"?, "samples"?: [up to 3 texts], "avoid"?: [...], "link"?: "github.com/asha", "material"?: "pasted text", "about"?: "more about yourself, typed", "consent": true}
- *                                           saves or edits the setup (consent must be true) and answers as GET does. Editing keeps the resume lines and the decisions made on them.
+ * POST /api/v1/person                       {"externalId", "name", "role", "knownFor"?, "audience"?, "tone"?, "samples"?: [up to 3 texts], "avoid"?: [...], "links"?: ["github.com/asha", "asha.dev"] (up to 5), "material"?: "pasted text", "about"?: "more about yourself, typed", "consent": true}
+ *                                           saves or edits the setup (consent must be true) and answers as GET does. "link" is still taken for one link alone. Editing keeps the resume lines and the decisions made on them.
  *                                           "about" left out keeps what was typed before; an empty one clears it.
  * PUT  /api/v1/person/material?externalId=...&name=resume.pdf   the file itself as the request body (PDF, Word .docx or text, 5 MB at most). It is read to text, cleaned and thrown away;
  *                                           lines that are private (contact details, address, ID numbers, date of birth, salary, references) are dropped and never shown back. Answers as GET.
@@ -64,7 +64,7 @@ export async function POST(request: Request): Promise<Response> {
   const { externalId: _id, ...rest } = body;
   try {
     // Only the fields of the setup are passed on; the engine checks them and says in plain words what is missing.
-    const fields = ['name', 'role', 'knownFor', 'audience', 'tone', 'samples', 'avoid', 'link', 'material', 'about', 'consent'];
+    const fields = ['name', 'role', 'knownFor', 'audience', 'tone', 'samples', 'avoid', 'links', 'link', 'material', 'about', 'consent'];
     return json(200, await ready.engine.personSave(ready.by, Object.fromEntries(Object.entries(rest).filter(([key]) => fields.includes(key)))));
   } catch (error) {
     return errorResponse(error, 'save your personal brand');

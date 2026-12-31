@@ -6,7 +6,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { CopyStage, postLocked, type CopyPost } from './copy-stage.ts';
-import { personFacts, type PersonRecord } from './person-store.ts';
+import { personFacts, type PersonRecord, linksOf } from './person-store.ts';
 import { mentions } from './person-writer.ts';
 
 export interface AffectedPosts {
@@ -46,9 +46,10 @@ export function recheckPosts(input: { brandDir: string; brand: string; before: P
   const gone = new Set([...usable(input.before)].filter((id) => !still.has(id)));
   const had = new Set(input.before.profile.avoid.map((a) => a.toLowerCase()));
   const avoid = input.after.profile.avoid.filter((a) => !had.has(a.toLowerCase()));
-  const link = input.before.profile.link !== input.after.profile.link ? input.before.profile.link : undefined;
+  const kept = linksOf(input.after.profile);
+  const links = linksOf(input.before.profile).filter((link) => !kept.includes(link));
   const affected: AffectedPosts = { waiting: 0, drawn: [] };
-  if (gone.size === 0 && avoid.length === 0 && link === undefined) return affected;
+  if (gone.size === 0 && avoid.length === 0 && links.length === 0) return affected;
 
   const stage = new CopyStage(input.brandDir, input.brand);
   for (const batch of stage.list()) {
@@ -58,7 +59,8 @@ export function recheckPosts(input: { brandDir: string; brand: string; before: P
       const text = [post.headline, post.caption, ...Object.values(post.captions ?? {}).map((c) => c.text)].join('\n');
       if (avoid.some((word) => mentions(text, word))) return NOTE.avoid;
       if ([...everyIdOf(facts.get(post.postId) ?? [], input.before.became ?? {})].some((id) => gone.has(id))) return NOTE.line;
-      return link !== undefined && text.includes(link) ? NOTE.link : null;
+      // Whole addresses only: github.com/asha is not in github.com/asha/orders.
+      return text.split(/\s+/).some((word) => links.includes(word)) ? NOTE.link : null;
     };
     const notes: Record<string, string> = {};
     for (const post of batch.posts) {
