@@ -6,7 +6,7 @@
  */
 import { attachInvite } from '../../lib/connect-guard.js';
 import { connectLog } from '../../lib/connect-log.js';
-import { authorizeLink, callbackUrl, connectCookie, isBrand, modeCookieFor, newState } from '../../lib/facebook-flow.js';
+import { authorizeLink, callbackUrl, CONNECT_COOKIE, connectCookie, isBrand, modeCookieFor, newState } from '../../lib/facebook-flow.js';
 import { verifyInvite } from '../../lib/linkedin-flow.js';
 import { isSignedIn } from '../../lib/security.js';
 
@@ -43,7 +43,7 @@ export function GET(request: Request): Response {
   const response = attachInvite(new Response(null, {
     status: 302,
     headers: { Location: link, 'Set-Cookie': connectCookie(state, brand, invited?.returnUrl ?? null), 'Cache-Control': 'no-store' },
-  }), token);
+  }), token, { cookie: CONNECT_COOKIE, returnUrl: invited?.returnUrl ?? null });
   // Only a team member may ask for the same/different check; a customer's own link never carries it.
   const asked = params.get('mode');
   // Every start sets or clears the choice, so one made earlier can never apply to a later connection.

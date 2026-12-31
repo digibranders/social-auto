@@ -5,7 +5,7 @@
  */
 import { attachInvite } from '../../lib/connect-guard.js';
 import { isBrand, newState } from '../../lib/facebook-flow.js';
-import { authorizeLink, callbackUrl, connectCookie } from '../../lib/google-flow.js';
+import { authorizeLink, callbackUrl, connectCookie, GOOGLE_COOKIE } from '../../lib/google-flow.js';
 import { verifyInvite } from '../../lib/linkedin-flow.js';
 import { isSignedIn } from '../../lib/security.js';
 
@@ -33,5 +33,5 @@ export function GET(request: Request): Response {
   return attachInvite(new Response(null, {
     status: 302,
     headers: { Location: authorizeLink({ clientId, redirectUri: callbackUrl(request), state }), 'Set-Cookie': connectCookie(state, brand, invited?.returnUrl ?? null), 'Cache-Control': 'no-store' },
-  }), token);
+  }), token, { cookie: GOOGLE_COOKIE, returnUrl: invited?.returnUrl ?? null });
 }

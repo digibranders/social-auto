@@ -6,6 +6,7 @@
  * the dashboard; a client with no login sees plain pages.
  */
 import { guardFor, refusal } from '../../lib/connect-guard.js';
+import { backUrl, clearedReturnCookie } from '../../lib/connect-return.js';
 import { describeError } from '../../lib/http.js';
 import { statesMatch } from '../../lib/facebook-flow.js';
 import { finishConnect, type Outcome } from '../../lib/connect-result.js';
@@ -15,7 +16,7 @@ import { isSignedIn, readCookie } from '../../lib/security.js';
 const TIMEOUT_MS = 25_000;
 
 const finish = (request: Request, outcome: Outcome, brand?: string, returnUrl: string | null = null, heldBy?: string): Response =>
-  finishConnect({ request, platform: 'google', outcome, clearCookie: clearedConnectCookie(), ...(brand ? { brand } : {}), returnUrl, ...(heldBy ? { heldBy } : {}) });
+  finishConnect({ request, platform: 'google', outcome, clearCookie: clearedConnectCookie(), extraCookies: [clearedReturnCookie(GOOGLE_COOKIE)], ...(brand ? { brand } : {}), returnUrl: returnUrl ?? backUrl(request, GOOGLE_COOKIE), ...(heldBy ? { heldBy } : {}) });
 
 /** Several locations were found: a team member picks in the dashboard, a client (or a product's customer) on a plain page. */
 function choose(request: Request, brand: string, sealed: string, returnUrl: string | null): Response {
@@ -34,7 +35,9 @@ export async function GET(request: Request): Promise<Response> {
   if (params.get('error')) return finish(request, 'denied', undefined, saved?.returnUrl ?? null);
 
   const code = params.get('code');
-  if (!saved || !code || !statesMatch(params.get('state'), saved.state)) return finish(request, 'failed', undefined, saved?.returnUrl ?? null);
+  // No cookie at all means the 30 minutes ran out (or the page was reopened in another browser).
+  if (!saved) return finish(request, 'expired');
+  if (!code || !statesMatch(params.get('state'), saved.state)) return finish(request, 'failed', undefined, saved.returnUrl);
 
   const target = process.env['EDIT_URL'];
   const secret = process.env['EDIT_SECRET'];

@@ -52,7 +52,7 @@ test('a callback with no saved state, or a client with nothing waiting to choose
   setup();
   const lost = await GET(call('/api/google/callback?code=x&state=y'));
   assert.equal(lost.status, 400);
-  assert.match(await lost.text(), /That did not work/);
+  assert.match(await lost.text(), /run out of time/);
   const gone = await GET(call('/api/google/choose'));
   assert.equal(gone.status, 400);
   assert.match(await gone.text(), /run out of time/);

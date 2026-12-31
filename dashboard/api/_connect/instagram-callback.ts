@@ -6,6 +6,7 @@
  */
 import { guardFor, refusal } from '../../lib/connect-guard.js';
 import { connectLog, type ConnectLogFields, type ConnectReason } from '../../lib/connect-log.js';
+import { backUrl, clearedReturnCookie } from '../../lib/connect-return.js';
 import { describeError } from '../../lib/http.js';
 import { parseConnectCookie, statesMatch } from '../../lib/facebook-flow.js';
 import { callbackUrl, clearedConnectCookie, INSTAGRAM_COOKIE, usesFacebookLogin } from '../../lib/instagram-flow.js';
@@ -15,7 +16,7 @@ import { readCookie } from '../../lib/security.js';
 const TIMEOUT_MS = 25_000;
 
 const finish = (request: Request, outcome: Outcome, brand?: string, returnUrl: string | null = null, heldBy?: string): Response =>
-  finishConnect({ request, platform: 'instagram', outcome, clearCookie: clearedConnectCookie(), ...(brand ? { brand } : {}), returnUrl, ...(heldBy ? { heldBy } : {}) });
+  finishConnect({ request, platform: 'instagram', outcome, clearCookie: clearedConnectCookie(), extraCookies: [clearedReturnCookie(INSTAGRAM_COOKIE)], ...(brand ? { brand } : {}), returnUrl: returnUrl ?? backUrl(request, INSTAGRAM_COOKIE), ...(heldBy ? { heldBy } : {}) });
 
 /** Writes what was decided to the server log, with the reason when it was not a success. */
 const record = (outcome: Outcome, reason?: ConnectReason, extra: Pick<ConnectLogFields, 'brand' | 'status' | 'providerError'> = {}): void =>
@@ -32,9 +33,10 @@ export async function GET(request: Request): Promise<Response> {
   }
 
   const code = params.get('code');
+  // No cookie at all means the 30 minutes ran out (or the page was reopened in another browser).
   if (!saved) {
-    record('failed', 'no-cookie');
-    return finish(request, 'failed', undefined, null);
+    record('expired', 'no-cookie');
+    return finish(request, 'expired');
   }
   if (!code) {
     record('failed', 'no-code', { brand: saved.brand });
@@ -63,6 +65,11 @@ export async function GET(request: Request): Promise<Response> {
     if (refused) {
       record('inuse', 'publisher-refused', { brand: saved.brand, status: response.status });
       return finish(request, 'inuse', saved.brand, saved.returnUrl, refused.heldBy);
+    }
+    // The person approved, but gave nothing we can post to: the publisher's 422.
+    if (response.status === 422) {
+      record('noaccount', 'publisher-refused', { brand: saved.brand, status: response.status });
+      return finish(request, 'noaccount', saved.brand, saved.returnUrl);
     }
     if (!response.ok) console.error(`instagram-connect answered ${response.status}`);
     record(response.ok ? 'connected' : 'failed', response.ok ? undefined : 'publisher-failed', { brand: saved.brand, status: response.status });

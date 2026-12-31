@@ -5,7 +5,7 @@
  */
 import { attachInvite } from '../../lib/connect-guard.js';
 import { isBrand, newState } from '../../lib/facebook-flow.js';
-import { authorizeLink, callbackUrl, connectCookie, pagesOn, verifyInvite } from '../../lib/linkedin-flow.js';
+import { authorizeLink, callbackUrl, connectCookie, LINKEDIN_COOKIE, pagesOn, verifyInvite } from '../../lib/linkedin-flow.js';
 import { isSignedIn } from '../../lib/security.js';
 
 const page = (status: number, message: string): Response =>
@@ -38,5 +38,5 @@ export function GET(request: Request): Response {
       'Set-Cookie': connectCookie(state, brand, invited?.returnUrl ?? null),
       'Cache-Control': 'no-store',
     },
-  }), token);
+  }), token, { cookie: LINKEDIN_COOKIE, returnUrl: invited?.returnUrl ?? null });
 }

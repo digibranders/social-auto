@@ -1513,23 +1513,27 @@ function readNoticeFromAddress(): void {
     connected: { kind: 'ok', text: 'Facebook connected. Posts from now on will also go to the approved Pages.' },
     denied: { kind: 'warn', text: 'Facebook was not connected: the approval was cancelled.' },
     failed: { kind: 'warn', text: 'Facebook could not be connected. Try again, and choose at least one Page you manage.' },
+    nopage: { kind: 'warn', text: 'No Facebook Page was approved. Try again, and choose at least one Page you manage.' },
     expired: { kind: 'warn', text: 'The Facebook approval took longer than 30 minutes, so it was stopped. Click Add channel and start again.' },
   };
   const linkedinMessages: Record<string, { kind: 'ok' | 'warn'; text: string }> = {
     connected: { kind: 'ok', text: 'LinkedIn connected. Posts from now on will also go to that profile.' },
     denied: { kind: 'warn', text: 'LinkedIn was not connected: the approval was cancelled.' },
     failed: { kind: 'warn', text: 'LinkedIn could not be connected. Try again and press Allow.' },
+    expired: { kind: 'warn', text: 'The LinkedIn approval took longer than 30 minutes, so it was stopped. Start again.' },
   };
   const instagramMessages: Record<string, { kind: 'ok' | 'warn'; text: string }> = {
     connected: { kind: 'ok', text: 'Instagram connected. Posts from now on will also go to that account.' },
     denied: { kind: 'warn', text: 'Instagram was not connected: the approval was cancelled.' },
     failed: { kind: 'warn', text: 'Instagram could not be connected. It must be a Business or Creator account. Try again and press Allow.' },
+    noaccount: { kind: 'warn', text: 'No Instagram Business or Creator account was chosen. Switch the account to a professional one, then try again.' },
     expired: { kind: 'warn', text: 'The Instagram approval took longer than 30 minutes, so it was stopped. Start again.' },
   };
   const googleMessages: Record<string, { kind: 'ok' | 'warn'; text: string }> = {
     connected: { kind: 'ok', text: 'Google connected. Posts from now on will also go to the listing as updates.' },
     denied: { kind: 'warn', text: 'Google was not connected: the approval was cancelled.' },
     failed: { kind: 'warn', text: 'Google could not be connected. Try again with the account that manages the listing.' },
+    expired: { kind: 'warn', text: 'The Google approval took longer than 30 minutes, so it was stopped. Start again.' },
     nolocation: { kind: 'warn', text: 'That Google account manages no business location. The client must add it as a manager first.' },
   };
   const adsMessages: Record<string, { kind: 'ok' | 'warn'; text: string }> = {
