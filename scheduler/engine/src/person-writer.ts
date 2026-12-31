@@ -28,7 +28,9 @@ export interface PersonProfile {
   samples: string[];
   /** Things never to mention. */
   avoid: string[];
-  /** A link the person chose to share (never taken from a resume); it goes at the end of one post of a batch. The writer never sees it. */
+  /** The links the person chose to share, such as their GitHub, portfolio or blog (never taken from a resume). They take turns at the end of one post of a batch. The writer never sees them. */
+  links?: string[];
+  /** The first of them: the only one a setup saved before there could be several has. */
   link?: string;
 }
 

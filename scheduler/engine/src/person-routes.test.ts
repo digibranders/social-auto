@@ -153,6 +153,23 @@ test('the link to share is saved, shown back, changed and cleared; a wrong one i
   } finally { await s.done(); }
 });
 
+test('several links are saved in their order, each once; a wrong one is named, and a product that sends one link still can', async () => {
+  const s = await start();
+  try {
+    const asha = s.as('person-asha');
+    const save = (more: object) => asha('/review/person', { body: { ...profile, consent: true, ...more } });
+    const read = async (r: Response) => { const { links, link } = ((await r.json()) as { profile: { links?: string[]; link?: string } }).profile; return { links, link }; };
+    assert.deepEqual(await read(await save({ links: ['github.com/asha', '', 'https://asha.dev/', 'github.com/asha/'] })), { links: ['https://github.com/asha', 'https://asha.dev'], link: 'https://github.com/asha' });
+    const bad = await save({ links: ['asha.dev', 'my site'] });
+    assert.equal(bad.status, 400);
+    assert.match(((await bad.json()) as { error: string }).error, /"my site" is not a web address/);
+    assert.equal((await save({ links: Array.from({ length: 6 }, (_, i) => `asha.dev/${i}`) })).status, 400);
+    assert.deepEqual((await read(await asha('/review/person'))).links, ['https://github.com/asha', 'https://asha.dev'], 'a refused save changes nothing');
+    assert.deepEqual(await read(await save({ link: 'asha.blog' })), { links: ['https://asha.blog'], link: 'https://asha.blog' });
+    assert.deepEqual(await read(await save({ links: [] })), { links: undefined, link: undefined });
+  } finally { await s.done(); }
+});
+
 const IDEA = { id: 't-0123456789', topic: 'Smaller review queues', question: 'What has helped your team read changes sooner?', url: 'https://news.example.com/a', site: 'news.example.com' };
 type Trends = { state: string; canFind: boolean; ideas: Array<{ id: string; view: string; written: boolean }> };
 

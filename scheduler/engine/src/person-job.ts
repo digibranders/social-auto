@@ -11,7 +11,7 @@ import { CopyStage } from './copy-stage.ts';
 import { registerManualRelease } from './manual-release.ts';
 import { composeVariant, type Network, type PostVariant } from './networks.ts';
 import { scheduleDates } from './planner.ts';
-import { ensurePersonBrand, personFacts, readPerson, PersonSetupError, storyFacts, unwrittenStories, viewFacts, writtenSoFar, type PersonRecord } from './person-store.ts';
+import { ensurePersonBrand, personFacts, readPerson, PersonSetupError, storyFacts, unwrittenStories, viewFacts, writtenSoFar, type PersonRecord, linksOf, nextLink } from './person-store.ts';
 import { assignPersonFacts, PILLARS, STORY_PILLAR, VIEW_PILLAR, writePersonPosts, type PersonAssignment, type PersonPost, type Pillar } from './person-writer.ts';
 
 export const PERSON_NETWORKS: readonly Network[] = ['linkedin'];
@@ -93,8 +93,8 @@ export async function runPersonJob(input: PersonJobInput): Promise<{ planFile: s
   if (written.posts.length === 0) throw new PersonSetupError(`no post passed the checks (${written.left.map((l) => l.reason).join('; ')})`);
   for (const l of written.left) log(`    ${l.id} was left out: ${l.reason}`);
 
-  // The person's own link goes at the end of one post of the batch: the one about a project when there is one, else the last. Never under a story or a view, which it has nothing to do with.
-  const link = record.profile.link;
+  // One of the person's own links, in turn, goes at the end of one post of the batch: the one about a project when there is one, else the last. Never under a story or a view, which it has nothing to do with.
+  const link = nextLink(input.brandDir, linksOf(record.profile));
   if (link !== undefined) {
     const bearer = written.posts.find((p) => p.pillar === 'a_project') ?? written.posts.filter((p) => p.pillar !== STORY_PILLAR && p.pillar !== VIEW_PILLAR).at(-1);
     if (bearer) bearer.caption = `${bearer.caption}\n\n${link}`;

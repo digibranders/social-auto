@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { aiConfigFromEnv } from './ai.ts';
@@ -9,7 +9,7 @@ import { parseBrand } from './content.ts';
 import { CopyStage } from './copy-stage.ts';
 import { cleanMaterial, factsOfMaterial } from './person-material.ts';
 import { runPersonJob } from './person-job.ts';
-import { addLine, decideFact, editFact, ensurePersonBrand, isPersonBrand, linesLeft, personFacts, personView, readPerson, savePerson, setMaterial, shareLink } from './person-store.ts';
+import { addLine, decideFact, editFact, ensurePersonBrand, isPersonBrand, linesLeft, personFacts, personView, readPerson, savePerson, setMaterial, shareLink, linksOf, nextLink } from './person-store.ts';
 import { assignPersonFacts, problemWithPersonDraft, type PersonProfile } from './person-writer.ts';
 import { ReviewStore } from './review-store.ts';
 
@@ -285,6 +285,22 @@ test('the link ends one post of the batch, on its own line, and the writer never
     assert.deepEqual(posts.map((p) => p.variants.linkedin.caption.endsWith('\n\nhttps://github.com/asha')), [false, false, true]);
     assert.equal(posts[2]?.caption, posts[2]?.variants.linkedin.caption);
     assert.ok(!seen.includes('github.com/asha'));
+  } finally { s.done(); }
+});
+
+test('several links take turns, one in each batch', () => {
+  const s = setup();
+  try {
+    mkdirSync(s.dir, { recursive: true });
+    const links = ['https://github.com/asha', 'https://asha.dev', 'https://asha.blog'];
+    const turns = [1, 2, 3, 4].map((n) => {
+      const link = nextLink(s.dir, links) as string;
+      writeFileSync(join(s.dir, `week-0${n}.json`), JSON.stringify({ posts: [{ caption: 'No link here.' }, { caption: `About my work.\n\n${link}` }] }));
+      return link;
+    });
+    assert.deepEqual(turns, [...links, links[0]]);
+    assert.equal(nextLink(s.dir, []), undefined);
+    assert.deepEqual(linksOf({ link: links[0]! }), [links[0]], 'a setup saved with one link still has it');
   } finally { s.done(); }
 });
 

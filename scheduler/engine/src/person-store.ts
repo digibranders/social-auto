@@ -80,6 +80,7 @@ function write(brandDir: string, record: PersonRecord): void {
 export class PersonSetupError extends Error {}
 
 export const MAX_LINK_CHARS = 200;
+export const MAX_LINKS = 5;
 
 /** The link as it will be posted: a public web address, with https:// added when it was left out. An empty box is no link. */
 export function shareLink(value: string): string | undefined {
@@ -96,6 +97,44 @@ export function shareLink(value: string): string | undefined {
   // A real public site name: not a mail address, an IP number, a local name or an address with a password in it.
   if ((url.protocol !== 'https:' && url.protocol !== 'http:') || url.username !== '' || url.password !== '' || !/^(?:[a-z0-9-]+\.)+[a-z][a-z0-9-]+$/i.test(url.hostname) || /\.(?:local|localhost|internal|invalid|test)$/i.test(url.hostname)) throw wrong;
   return url.href.replace(/\/$/, '');
+}
+
+/** Every link as it will be posted, each once and in the person's order. One that is wrong is named. */
+export function shareLinks(values: readonly string[]): string[] {
+  const links = new Set<string>();
+  for (const value of values) {
+    try {
+      const link = shareLink(value);
+      if (link !== undefined) links.add(link);
+    } catch (error) {
+      if (!(error instanceof PersonSetupError)) throw error;
+      throw new PersonSetupError(`"${value.trim().slice(0, 60)}" is not a web address. Write it like github.com/yourname.`);
+    }
+  }
+  if (links.size > MAX_LINKS) throw new PersonSetupError(`Add up to ${MAX_LINKS} links.`);
+  return [...links];
+}
+
+/** The links of a setup, also of one saved when there could be only one. */
+export const linksOf = (profile: Pick<PersonProfile, 'link' | 'links'>): string[] => profile.links ?? (profile.link === undefined ? [] : [profile.link]);
+
+/** The link whose turn it is: one that ends no post yet, else the one that did so longest ago. */
+export function nextLink(brandDir: string, links: readonly string[]): string | undefined {
+  const last = new Map<string, number>();
+  let at = 0;
+  for (const name of planFiles(brandDir)) {
+    try {
+      const plan = JSON.parse(readFileSync(join(brandDir, name), 'utf8')) as { posts?: Array<{ caption?: unknown }> };
+      for (const { caption } of plan.posts ?? []) {
+        at += 1;
+        const end = typeof caption === 'string' ? (caption.trimEnd().split(/\s+/).at(-1) ?? '') : '';
+        if (links.includes(end)) last.set(end, at);
+      }
+    } catch {
+      // not a readable batch: nothing is known about it
+    }
+  }
+  return [...links].sort((a, b) => (last.get(a) ?? 0) - (last.get(b) ?? 0))[0];
 }
 
 /**
@@ -376,12 +415,15 @@ export function personView(record: PersonRecord): { profile: PersonProfile; abou
   return { profile: record.profile, about: (record.aboutLines ?? []).map((l) => l.text).join('\n'), hasMaterial: allLines(record).length > 0, facts, leftOut };
 }
 
+/** The person's batches, the oldest first. */
+const planFiles = (brandDir: string): string[] => (existsSync(brandDir) ? readdirSync(brandDir).filter((n) => /^week-\d{2,4}\.json$/.test(n)).sort((a, b) => Number(a.slice(5, -5)) - Number(b.slice(5, -5))) : []);
+
 /** What this person's written batches already used: the facts their posts were about, the last day a post is planned for, and the kind of the last post in the turn of kinds. A batch that cannot be read is skipped. */
 export function writtenSoFar(brandDir: string): { factIds: Set<string>; lastDay: string | null; lastPillar: Pillar | null } {
   const factIds = new Set<string>(readPerson(brandDir)?.spent ?? []);
   let lastDay: string | null = null;
   let lastPillar: Pillar | null = null;
-  const batches = existsSync(brandDir) ? readdirSync(brandDir).filter((n) => /^week-\d{2,4}\.json$/.test(n)).sort((a, b) => Number(a.slice(5, -5)) - Number(b.slice(5, -5))) : [];
+  const batches = planFiles(brandDir);
   for (const name of batches) {
     try {
       const plan = JSON.parse(readFileSync(join(brandDir, name), 'utf8')) as { posts?: Array<{ date?: unknown; factIds?: unknown; pillar?: unknown }> };
