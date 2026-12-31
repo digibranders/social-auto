@@ -24,7 +24,7 @@
  */
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { addLine, allLines, decideFact as decidePersonFact, editFact, ensurePersonBrand, isPersonBrand, linesLeft, PersonSetupError, personView, readPerson, savePerson, saveView, setMaterial, shareLink, viewIsWritten, personFacts, saveStories, writtenSoFar, type PersonRecord } from './person-store.ts';
+import { addLine, allLines, decideFact as decidePersonFact, editFact, ensurePersonBrand, isPersonBrand, linesLeft, PersonSetupError, personView, readPerson, savePerson, saveView, setMaterial, shareLinks, viewIsWritten, personFacts, saveStories, writtenSoFar, type PersonRecord } from './person-store.ts';
 import { readTrends, type TrendIdea } from './person-trends.ts';
 import { linesToAsk, MAX_QUESTIONS, readQuestions, type PersonQuestion } from './person-questions.ts';
 import { cleanPhoto, PhotoError } from './own-photo.ts';
@@ -1000,13 +1000,14 @@ export function createReviewServer(options: ReviewServerOptions): Server {
           scope.guard(personBrand, true);
           const strings = (v: unknown, max: number, each: number): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string').map((x) => x.trim().slice(0, each)).filter(Boolean).slice(0, max) : []);
           const profile = { name: text(body['name'], 80), role: text(body['role'], 160), knownFor: text(body['knownFor'], 240), audience: text(body['audience'], 240), tone: text(body['tone'], 160), samples: strings(body['samples'], 3, 900), avoid: strings(body['avoid'], 10, 80) };
-          const typedLink = typeof body['link'] === 'string' ? body['link'] : '';
+          // "links" is the whole list; "link" is what a product sends that knows of one only.
+          const typedLinks = Array.isArray(body['links']) ? body['links'].filter((x): x is string => typeof x === 'string').slice(0, 20) : typeof body['link'] === 'string' ? [body['link']] : [];
           if (profile.name === '') throw new ReviewError('INVALID', 'say your name');
           if (body['consent'] !== true) throw new ReviewError('INVALID', 'confirm that this material is yours to use');
           try {
-            const link = shareLink(typedLink);
+            const links = shareLinks(typedLinks);
             const before = readPerson(personDir);
-            const saved = savePerson(personDir, { id: `p-${Date.now().toString(36)}-${randomBytes(3).toString('hex')}`, profile: { ...profile, ...(link === undefined ? {} : { link }) }, material: typeof body['material'] === 'string' ? (body['material'] as string).slice(0, 6000) : '', ...(typeof body['about'] === 'string' ? { about: (body['about'] as string).slice(0, 3000) } : {}), consentBy: scope.by(body['by']) || profile.name, now: new Date(nowMs()) });
+            const saved = savePerson(personDir, { id: `p-${Date.now().toString(36)}-${randomBytes(3).toString('hex')}`, profile: { ...profile, ...(links[0] === undefined ? {} : { links, link: links[0] }) }, material: typeof body['material'] === 'string' ? (body['material'] as string).slice(0, 6000) : '', ...(typeof body['about'] === 'string' ? { about: (body['about'] as string).slice(0, 3000) } : {}), consentBy: scope.by(body['by']) || profile.name, now: new Date(nowMs()) });
             ensurePersonBrand(personDir, profile);
             return send(res, 200, personAnswer(personBrand, personDir, saved.record, before));
           } catch (error) {

@@ -162,7 +162,8 @@ test('a new resume, a new word to avoid and a changed link are followed too', ()
     assert.equal(at({ tone: 'warm' }).waiting, 0);
     assert.equal(at({ avoid: ['AI'] }).waiting, 0);
     assert.equal(at({ avoid: ['AI', 'delivery'] }).waiting, 1);
-    assert.equal(at({ link: 'https://asha.dev' }).waiting, 1);
+    assert.equal(at({ links: ['https://asha.dev', 'https://github.com/asha'] }).waiting, 0, 'one more link changes nothing');
+    assert.equal(at({ links: ['https://github.com/asha/orders'] }).waiting, 1);
     assert.equal(at({}, 'Experience\nRan the support desk for two years').waiting, 1);
   } finally { s.done(); }
 });
