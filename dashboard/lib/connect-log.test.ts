@@ -63,7 +63,7 @@ test('the Instagram start page logs a start for an invite, and says why it could
 test('the Instagram callback logs the reason, and never the code or the state', async () => {
   delete process.env['INSTAGRAM_LOGIN'];
   const noCookie = await logged(() => GET(call('/api/connect?step=instagram-callback&code=SECRETCODE&state=SECRETSTATE')));
-  assert.deepEqual(noCookie, ['connect platform=instagram step=callback mode=instagram result=failed reason=no-cookie']);
+  assert.deepEqual(noCookie, ['connect platform=instagram step=callback mode=instagram result=expired reason=no-cookie']);
 
   const state = 'a'.repeat(32);
   const other = 'b'.repeat(32);

@@ -6,9 +6,10 @@
  */
 import { guardFor } from '../../lib/connect-guard.js';
 import { describeError } from '../../lib/http.js';
-import { finishConnect, viaPage, type Outcome } from '../../lib/connect-result.js';
+import { finishConnect, viaPage } from '../../lib/connect-result.js';
+import { backUrl, clearedReturnCookie } from '../../lib/connect-return.js';
 import { chooserPage } from '../../lib/google-choose.js';
-import { clearedPickCookie, DONE_COOKIE, doneCookie, parseDoneCookie, parsePickCookie, PICK_COOKIE } from '../../lib/google-flow.js';
+import { clearedPickCookie, DONE_COOKIE, doneCookie, GOOGLE_COOKIE, parseDoneCookie, parsePickCookie, PICK_COOKIE, type DoneOutcome } from '../../lib/google-flow.js';
 import { askPublisher, parseChoices } from '../../lib/google-publisher.js';
 import { isSameOriginForm, readCookie } from '../../lib/security.js';
 
@@ -25,10 +26,10 @@ const waiting = (request: Request): { brand: string; sealed: string; returnUrl: 
 const expired = (request: Request, returnUrl: string | null = null): Response => {
   const earlier = parseDoneCookie(readCookie(request.headers.get('cookie'), DONE_COOKIE));
   if (earlier) return finishConnect({ request, platform: 'google', outcome: earlier.outcome, clearCookie: clearedPickCookie(), returnUrl: earlier.returnUrl });
-  return finishConnect({ request, platform: 'google', outcome: 'expired', clearCookie: clearedPickCookie(), returnUrl });
+  return finishConnect({ request, platform: 'google', outcome: 'expired', clearCookie: clearedPickCookie(), extraCookies: [clearedReturnCookie(GOOGLE_COOKIE)], returnUrl: returnUrl ?? backUrl(request, GOOGLE_COOKIE) });
 };
-const done = (request: Request, pending: { brand: string; returnUrl: string | null }, outcome: Outcome, withBrand = true, heldBy?: string): Response =>
-  finishConnect({ request, platform: 'google', outcome, clearCookie: clearedPickCookie(), extraCookies: [doneCookie(outcome, pending.returnUrl)], ...(withBrand ? { brand: pending.brand } : {}), returnUrl: pending.returnUrl, ...(heldBy ? { heldBy } : {}) });
+const done = (request: Request, pending: { brand: string; returnUrl: string | null }, outcome: DoneOutcome, withBrand = true, heldBy?: string): Response =>
+  finishConnect({ request, platform: 'google', outcome, clearCookie: clearedPickCookie(), extraCookies: [doneCookie(outcome, pending.returnUrl), clearedReturnCookie(GOOGLE_COOKIE)], ...(withBrand ? { brand: pending.brand } : {}), returnUrl: pending.returnUrl, ...(heldBy ? { heldBy } : {}) });
 
 export async function GET(request: Request): Promise<Response> {
   const pending = waiting(request);

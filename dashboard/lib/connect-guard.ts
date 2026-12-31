@@ -1,3 +1,4 @@
+import { returnCookie } from './connect-return.js';
 import { verifyInvite } from './linkedin-flow.js';
 import { isSignedIn, readCookie } from './security.js';
 
@@ -29,8 +30,12 @@ export function guardFor(request: Request): GuardOptions {
   return own?.moveFrom ? { guard: true, moveFrom: own.moveFrom } : { guard: true };
 }
 
-/** Adds the link cookie to the redirect that sends the person to the network, when they came through a link. */
-export function attachInvite(response: Response, token: string | null): Response {
+/**
+ * Adds what is remembered beside the connection to the redirect that sends the person to the network: the link they came through, if any, and where a
+ * product's customer goes back to even when the connection itself has run out of time.
+ */
+export function attachInvite(response: Response, token: string | null, back: { cookie: string; returnUrl: string | null }): Response {
+  response.headers.append('Set-Cookie', returnCookie(back.cookie, back.returnUrl));
   if (token) response.headers.append('Set-Cookie', inviteCookie(token));
   return response;
 }
